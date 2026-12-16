@@ -1,6 +1,6 @@
 // The console's pure parts, over plain values.
 import { describe, expect, test } from 'bun:test';
-import { HistoryRing, LOAD_REFUSAL, MemoryTabFiles, SAVE_REFUSAL, Transcript, commandFor, helpLines, promptEcho, scriptOf } from '../src/scripts/console.ts';
+import { HistoryRing, LOAD_REFUSAL, MemoryTabFiles, SAVE_REFUSAL, Transcript, commandFor, helpLines, pastedScript, promptEcho, scriptOf } from '../src/scripts/console.ts';
 import { parseLine } from '../src/scripts/sim-protocol.ts';
 import type { SessionEvent } from '../src/scripts/sim-session.ts';
 
@@ -150,7 +150,9 @@ describe('the echo and the help', () => {
       expect(line.startsWith('# ')).toBe(true);
       expect(parseLine(line)).toEqual({ ok: false, reason: 'empty' });
     }
-    const verbs = lines.slice(1).map((l) => l.slice(2).trim().split(' ')[0]);
+    // Two notes lead: how values are written, and what a pasted script does.
+    expect(lines[1]).toContain('paste');
+    const verbs = lines.slice(2).map((l) => l.slice(2).trim().split(' ')[0]);
     expect(verbs).toEqual(['pins', 'set', 'get', 'dump', 'eval', 'run', 'reset', 'quit', 'mems', 'peek', 'poke', 'mem', 'clear', 'load', 'save', 'help']);
   });
 });
@@ -201,5 +203,30 @@ describe('commandFor spells the protocol line and its reply', () => {
   test('a rebuild is a reset; an end is nothing', () => {
     expect(commandFor({ kind: 'rebuilt' }, session)).toEqual(['> reset', 'ok']);
     expect(commandFor({ kind: 'destroyed' }, session)).toEqual([]);
+  });
+});
+
+describe('a pasted script', () => {
+  test('one line is ordinary text for the prompt', () => {
+    expect(pastedScript('', 'set a 1')).toBeNull();
+    expect(pastedScript('set ', 'a 1')).toBeNull();
+  });
+
+  test('every whole line runs, and the unfinished one stays in the prompt', () => {
+    expect(pastedScript('', 'set a 1\nset b 0\nget out')).toEqual({ lines: ['set a 1', 'set b 0'], rest: 'get out' });
+    expect(pastedScript('', 'set a 1\nget out\n')).toEqual({ lines: ['set a 1', 'get out'], rest: '' });
+  });
+
+  test('what was typed before the caret joins the first line', () => {
+    expect(pastedScript('set a ', '1\nget out\n')).toEqual({ lines: ['set a 1', 'get out'], rest: '' });
+  });
+
+  test('blank lines go, comments stay, and every line ending is read', () => {
+    expect(pastedScript('', '# load\r\n\r\nset a 1\r   \nget out\n')).toEqual({ lines: ['# load', 'set a 1', 'get out'], rest: '' });
+  });
+
+  test('the lines are the ones scriptOf gives back from the log', () => {
+    const script = pastedScript('', '# a program\nset a 1\nget out\n')!;
+    expect(scriptOf(script.lines.map(promptEcho))).toEqual(['# a program', 'set a 1', 'get out']);
   });
 });

@@ -253,7 +253,7 @@ export class SimSession {
     const runtime = await init.load(init.bytes);
     const session = new SimSession(init, runtime);
     try {
-      session.applyPreloads({ silent: true });
+      session.applyPreloads({ silent: true, rams: true });
       if (init.bootLow) session.bootLow();
       return session;
     } catch (error) {
@@ -450,13 +450,18 @@ export class SimSession {
    * A face's call says what it wrote (a `load` or a `clear` per image); the
    * build and `reset` apply silently, because the handshake is the record
    * of those moments.
+   *
+   * `rams` is for those two moments alone. It also writes each ram's kept
+   * image, so a ram that has one starts from it and a reset restores it. A
+   * ram with no kept image is never written here and so comes up empty. A
+   * face's call after an edit leaves every ram as the circuit has it.
    */
-  applyPreloads(opts: { silent?: boolean } = {}): ApplyResult {
+  applyPreloads(opts: { silent?: boolean; rams?: boolean } = {}): ApplyResult {
     if (!this.rt.hasMemory) return { applied: [], errors: new Map() };
-    const plan = romPlan(this.images, this.roms);
+    const plan = romPlan(this.images, this.roms, { rams: opts.rams });
     const result = applyRomImages(this.rt, plan, this.roms);
     if (this.importedImages) {
-      const imported = applyImportedImages(this.rt, this.importedImages);
+      const imported = applyImportedImages(this.rt, this.importedImages, { rams: opts.rams });
       result.applied.push(...imported.applied);
       for (const [name, error] of imported.errors) result.errors.set(name, error);
     }
@@ -500,7 +505,7 @@ export class SimSession {
         this.didNotSettle = false;
         this.observeRuntimeFailure(fresh);
         old.destroy();
-        const preloads = this.applyPreloads({ silent: true });
+        const preloads = this.applyPreloads({ silent: true, rams: true });
         this.emit({ kind: 'rebuilt' });
         this.emitLifecycle({ kind: 'reset-finished', preloads });
       } catch (error) {

@@ -285,9 +285,21 @@ browser having no process, no working directory and no stdin.
   the file picker and hex editor, and the image is kept. On a RAM it opens a
   file picker and writes the file into the running circuit; a `reset` empties
   the RAM again, as it does after a `load`. `Save` downloads `<mem>.bin` with
-  the bytes `save` would write. Preloads are the memory panel's ROM images:
-  they are applied when the session is built and again on every `reset`, as
-  `--mem` is.
+  the bytes `save` would write.
+- **A RAM keeps an image only when asked.** `Keep image` on a RAM snapshots
+  the words it holds, up to the last known one, and the panel then reads
+  `kept image · N words · a reset restores it`. `Forget image` drops the
+  snapshot, and the panel reads `no kept image · a reset empties this ram`.
+  Preloads are the ROM images and the kept RAM images. A ROM image is applied
+  when the session is built, on every `reset`, and after each edit. A kept
+  RAM image is applied when the session is built and on every `reset`, as
+  `--mem` is, and at no other time, so nothing rewrites a RAM while the
+  circuit runs. An image belongs to the file that declares the memory and
+  reaches every instance of it, imported ones included. A Share link carries
+  the project's images with its source.
+- **A paste of several lines is a script.** Each whole line runs in order,
+  echoed and answered as if typed; blank lines are dropped. Text after the
+  last newline stays in the prompt.
 - **`help` is a browser-only verb.** It prints the command table as `#`
   comment lines. The CLI answers `help` itself with `err E_PROTO malformed
   command`, so a copied script that contains it prints one error and goes on.

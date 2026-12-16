@@ -19,7 +19,12 @@ export function legendFor(mem: Pick<MemorySymbol, 'addrWidth'>, addressed: numbe
 }
 
 export function imageLine(mem: Pick<MemorySymbol, 'kind'>, meta: { file: string | null; words: number } | null): string {
-  if (mem.kind === 'ram') return 'contents live in the circuit';
+  if (mem.kind === 'ram') {
+    // The two kinds of ram a reader can have, said apart: one a reset
+    // restores, one a reset empties.
+    if (!meta || meta.words === 0) return 'no kept image · a reset empties this ram';
+    return `kept image · ${meta.words} word${meta.words === 1 ? '' : 's'} · a reset restores it`;
+  }
   if (!meta || meta.words === 0) return 'no image · the rom starts undefined';
   return `image · ${meta.file ?? 'hex bytes'} · ${meta.words} word${meta.words === 1 ? '' : 's'}`;
 }

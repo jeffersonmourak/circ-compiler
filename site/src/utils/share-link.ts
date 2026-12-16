@@ -4,6 +4,10 @@
 // `#src0=` carries plain base64url, for a browser with no `CompressionStream`.
 // A reader who pastes either one gets their circuit back.
 //
+// A project that keeps memory images adds a second pair, `&img=` and `&img0=`,
+// encoded the same two ways: a JSON object of file name → declaration → hex
+// bytes. The source and the images share the one cap.
+//
 // The codec is injected rather than reached for, so a test can exercise both
 // paths: `CompressionStream` is undefined under bun, and a test supplies a
 // `node:zlib` codec instead. Nothing here throws — every failure is a value,
@@ -11,10 +15,29 @@
 //
 // No DOM, no `location`, no storage.
 
-/** Characters of payload. Past this the Share button offers the raw source. */
+/** Characters of payload, source and images together. Past this the Share
+ *  button offers the raw source. */
 export const SHARE_CAP = 8192;
 
 export type ShareKey = 'src' | 'src0';
+export type ImageKey = 'img' | 'img0';
+
+/** file name → declaration → canonical hex bytes. */
+export type ShareImages = Record<string, Record<string, string>>;
+
+const HEX_BYTES = /^(?:[0-9a-f]{2})*$/;
+
+/** Drop the files and declarations with nothing in them, and sort, so one
+ *  project always makes one link. */
+function tidyImages(images: ShareImages | undefined): ShareImages | null {
+  if (!images) return null;
+  const out: ShareImages = {};
+  for (const file of Object.keys(images).sort()) {
+    const kept = Object.entries(images[file]).filter(([, hex]) => hex.length > 0).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    if (kept.length > 0) out[file] = Object.fromEntries(kept);
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
 
 export interface DeflateCodec {
   deflateRaw(bytes: Uint8Array<ArrayBufferLike>): Promise<Uint8Array>;
@@ -80,8 +103,12 @@ export function fromBase64Url(s: string): Uint8Array | null {
 }
 
 export type EncodeResult =
-  | { ok: true; key: ShareKey; payload: string; fragment: string; chars: number }
+  | { ok: true; key: ShareKey; payload: string; fragment: string; chars: number; imageChars: number }
   | { ok: false; reason: 'too-large'; key: ShareKey; chars: number; cap: number };
+
+export type ImageDecodeResult =
+  | { ok: true; images: ShareImages }
+  | { ok: false; reason: Exclude<DecodeReason, 'unknown-key'> | 'bad-json' };
 
 export type DecodeReason = 'no-key' | 'unknown-key' | 'bad-base64' | 'bad-deflate' | 'bad-utf8' | 'no-codec';
 
@@ -89,30 +116,44 @@ export type DecodeResult =
   | { ok: true; key: ShareKey; source: string }
   | { ok: false; reason: DecodeReason };
 
+/** Text to a payload: deflated when a codec is there and works, plain otherwise. */
+async function pack(text: string, codec?: DeflateCodec | null): Promise<{ deflated: boolean; payload: string }> {
+  const utf8 = new TextEncoder().encode(text);
+  // Widened on purpose: a codec may hand back a view over any buffer kind, and
+  // the encoder's own output is narrower than that.
+  let bytes: Uint8Array<ArrayBufferLike> = utf8;
+  let deflated = false;
+  if (codec) {
+    try {
+      bytes = await codec.deflateRaw(utf8);
+      deflated = true;
+    } catch {
+      // A codec that fails at runtime is the same as not having one.
+      bytes = utf8;
+    }
+  }
+  return { deflated, payload: toBase64Url(bytes) };
+}
+
+/**
+ * `images` are the project's kept memory images, by file name. They ride in a
+ * second key, and `chars` counts both payloads, because the cap is on the link.
+ */
 export async function encodeShare(
   source: string,
   codec?: DeflateCodec | null,
   cap: number = SHARE_CAP,
+  images?: ShareImages,
 ): Promise<EncodeResult> {
-  const utf8 = new TextEncoder().encode(source);
-  let key: ShareKey = 'src0';
-  // Widened on purpose: a codec may hand back a view over any buffer kind, and
-  // the encoder's own output is narrower than that.
-  let bytes: Uint8Array<ArrayBufferLike> = utf8;
-  if (codec) {
-    try {
-      bytes = await codec.deflateRaw(utf8);
-      key = 'src';
-    } catch {
-      // A codec that fails at runtime is the same as not having one.
-      bytes = utf8;
-      key = 'src0';
-    }
-  }
-  const payload = toBase64Url(bytes);
-  const chars = payload.length;
+  const src = await pack(source, codec);
+  const key: ShareKey = src.deflated ? 'src' : 'src0';
+  const tidy = tidyImages(images);
+  const img = tidy ? await pack(JSON.stringify(tidy), codec) : null;
+  const imageChars = img ? img.payload.length : 0;
+  const chars = src.payload.length + imageChars;
   if (chars > cap) return { ok: false, reason: 'too-large', key, chars, cap };
-  return { ok: true, key, payload, fragment: `#${key}=${payload}`, chars };
+  const tail = img ? `&${img.deflated ? 'img' : 'img0'}=${img.payload}` : '';
+  return { ok: true, key, payload: src.payload, fragment: `#${key}=${src.payload}${tail}`, chars, imageChars };
 }
 
 /**
@@ -126,6 +167,8 @@ export async function encodeShare(
  */
 export interface HashIntent {
   src?: { key: ShareKey; payload: string };
+  /** The kept memory images; `#img=` beats `#img0=`, as with `src`. */
+  img?: { key: ImageKey; payload: string };
   pick?: string;
   /** Present but unrecognised; still owed a fall-through note. */
   unknown?: readonly string[];
@@ -137,6 +180,7 @@ export function readHash(hash: string): HashIntent {
   const intent: HashIntent = {};
   const unknown: string[] = [];
   let src0: string | null = null;
+  let img0: string | null = null;
 
   for (const part of body.split('&')) {
     if (part === '') continue;
@@ -145,11 +189,14 @@ export function readHash(hash: string): HashIntent {
     const value = eq === -1 ? '' : part.slice(eq + 1);
     if (name === 'src') intent.src = { key: 'src', payload: value };
     else if (name === 'src0') src0 = value;
+    else if (name === 'img') intent.img = { key: 'img', payload: value };
+    else if (name === 'img0') img0 = value;
     else if (name === 'pick') intent.pick = decodeURIComponent(value);
     else unknown.push(name);
   }
   // `#src=` wins; `#src0=` only fills in when it is absent.
   if (!intent.src && src0 !== null) intent.src = { key: 'src0', payload: src0 };
+  if (!intent.img && img0 !== null) intent.img = { key: 'img0', payload: img0 };
   if (unknown.length > 0) intent.unknown = unknown;
   return intent;
 }
@@ -162,11 +209,20 @@ export async function decodeShare(hash: string, codec?: DeflateCodec | null): Pr
     return { ok: false, reason: 'no-key' };
   }
   const { key, payload } = intent.src;
+  const text = await unpack(payload, key === 'src', codec);
+  return text.ok ? { ok: true, key, source: text.text } : text;
+}
+
+async function unpack(
+  payload: string,
+  deflated: boolean,
+  codec?: DeflateCodec | null,
+): Promise<{ ok: true; text: string } | { ok: false; reason: 'bad-base64' | 'bad-deflate' | 'bad-utf8' | 'no-codec' }> {
   const bytes = fromBase64Url(payload);
   if (!bytes) return { ok: false, reason: 'bad-base64' };
 
   let utf8 = bytes;
-  if (key === 'src') {
+  if (deflated) {
     if (!codec) return { ok: false, reason: 'no-codec' };
     try {
       utf8 = await codec.inflateRaw(bytes);
@@ -176,10 +232,40 @@ export async function decodeShare(hash: string, codec?: DeflateCodec | null): Pr
   }
   try {
     // `fatal` is what turns invalid UTF-8 into a value instead of U+FFFD soup.
-    return { ok: true, key, source: new TextDecoder('utf-8', { fatal: true }).decode(utf8) };
+    return { ok: true, text: new TextDecoder('utf-8', { fatal: true }).decode(utf8) };
   } catch {
     return { ok: false, reason: 'bad-utf8' };
   }
+}
+
+/**
+ * The kept memory images a fragment carries. `no-key` is the ordinary case of
+ * a link with none. Anything that is not an object of objects of hex-byte
+ * strings is `bad-json`: a stranger wrote it, and nothing of it is used.
+ */
+export async function decodeShareImages(hash: string, codec?: DeflateCodec | null): Promise<ImageDecodeResult> {
+  const { img } = readHash(hash);
+  if (!img) return { ok: false, reason: 'no-key' };
+  const text = await unpack(img.payload, img.key === 'img', codec);
+  if (!text.ok) return text;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.text);
+  } catch {
+    return { ok: false, reason: 'bad-json' };
+  }
+  const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!isObject(raw)) return { ok: false, reason: 'bad-json' };
+  const images: ShareImages = {};
+  for (const [file, decls] of Object.entries(raw)) {
+    if (!isObject(decls)) return { ok: false, reason: 'bad-json' };
+    images[file] = {};
+    for (const [name, hex] of Object.entries(decls)) {
+      if (typeof hex !== 'string' || !HEX_BYTES.test(hex)) return { ok: false, reason: 'bad-json' };
+      images[file][name] = hex;
+    }
+  }
+  return { ok: true, images };
 }
 
 /** `href` with its fragment replaced; path and query are preserved. */

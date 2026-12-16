@@ -11,7 +11,11 @@ describe('terminal line', () => {
     expect(imageLine({ kind: 'rom' }, null)).toBe('no image · the rom starts undefined');
     expect(imageLine({ kind: 'rom' }, { file: 'lut.bin', words: 5 })).toBe('image · lut.bin · 5 words');
     expect(imageLine({ kind: 'rom' }, { file: null, words: 1 })).toBe('image · hex bytes · 1 word');
-    expect(imageLine({ kind: 'ram' }, null)).toBe('contents live in the circuit');
+    // A ram says which of the two it is: one a reset empties, one it restores.
+    expect(imageLine({ kind: 'ram' }, null)).toBe('no kept image · a reset empties this ram');
+    expect(imageLine({ kind: 'ram' }, { file: null, words: 0 })).toBe('no kept image · a reset empties this ram');
+    expect(imageLine({ kind: 'ram' }, { file: null, words: 8 })).toBe('kept image · 8 words · a reset restores it');
+    expect(imageLine({ kind: 'ram' }, { file: null, words: 1 })).toBe('kept image · 1 word · a reset restores it');
   });
   test('the memory header names the declared shape and capacity', () => {
     expect(memoryHeader({ kind: 'rom', width: 8, addrWidth: 4 }, 16)).toBe('rom[8,4] · 16 words');

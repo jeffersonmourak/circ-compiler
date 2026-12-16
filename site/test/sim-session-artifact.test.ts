@@ -90,6 +90,94 @@ describe.skipIf(skip)('the session over a compiled artifact', () => {
     session.destroy();
   });
 
+  // ---- kept ram images: restored on reset for a ram that has one, and for no other
+
+  const RAM_SOURCE = 'input[4] a\ninput[8] d\ninput we\ninput clk\nram data[8, 4](addr = a, din = d, we = we, clk = clk)\noutput[8] q(in = data.out)\n';
+  const ramShape = { name: 'data', kind: 'ram' as const, width: 8, addrWidth: 4 };
+  const compile = async (files: Record<string, string>, root: string) => {
+    const out = callOp(await lib(), 'compile', { root, files });
+    expect(out.status).toBe(0);
+    return out.bytes;
+  };
+  const cell = (session: SimSession, name: string, addr: bigint) => {
+    const r = session.peek(name, addr);
+    if (!r.ok) throw new Error(`peek ${name} failed`);
+    return r.value.defined === 0n ? null : Number(r.value.value);
+  };
+
+  test('a ram with a kept image starts from it, and a reset restores it', async () => {
+    const session = await SimSession.build({
+      bytes: await compile({ '/playground/main.circ': RAM_SOURCE }, '/playground/main.circ'),
+      load,
+      roms: [ramShape],
+      images: new Map([['data', 'e0 2f 74']]),
+    });
+    expect([0n, 1n, 2n, 3n].map((addr) => cell(session, 'data', addr))).toEqual([0xe0, 0x2f, 0x74, null]);
+    // The circuit runs: one word overwritten, one written past the image.
+    expect(session.poke('data', 1n, 0x11n, 0xffn).ok).toBe(true);
+    expect(session.poke('data', 5n, 0x55n, 0xffn).ok).toBe(true);
+    // A face re-applying images after an edit elsewhere leaves the ram as
+    // the circuit has it: only a build and a reset write a kept image.
+    expect(session.applyPreloads().applied).toEqual([]);
+    expect([1n, 5n].map((addr) => cell(session, 'data', addr))).toEqual([0x11, 0x55]);
+    await session.reset();
+    expect([0n, 1n, 2n, 3n, 5n].map((addr) => cell(session, 'data', addr))).toEqual([0xe0, 0x2f, 0x74, null, null]);
+    session.destroy();
+  });
+
+  test('a ram with no kept image starts empty, and a reset empties it', async () => {
+    const bytes = await compile({ '/playground/main.circ': RAM_SOURCE }, '/playground/main.circ');
+    // No image at all, and an image the reader emptied: the same ram.
+    for (const images of [new Map<string, string>(), new Map([['data', '']])]) {
+      const session = await SimSession.build({ bytes, load, roms: [ramShape], images });
+      expect(cell(session, 'data', 0n)).toBeNull();
+      expect(session.loadImage('data', new Uint8Array([0xab, 0xcd])).ok).toBe(true);
+      expect(cell(session, 'data', 1n)).toBe(0xcd);
+      await session.reset();
+      expect([0n, 1n].map((addr) => cell(session, 'data', addr))).toEqual([null, null]);
+      session.destroy();
+    }
+  });
+
+  test('a kept image reaches a ram inside an imported file, and a ram beside it without one stays empty', async () => {
+    const files = {
+      '/playground/store.circ': 'input[4] addr\ninput[8] d\ninput we, clk\nram cells[8, 4](addr = addr, din = d, we = we, clk = clk)\noutput[8] q(in = cells.out)\n',
+      '/playground/scratch.circ': 'input[4] addr\ninput[8] d\ninput we, clk\nram cells[8, 4](addr = addr, din = d, we = we, clk = clk)\noutput[8] q(in = cells.out)\n',
+      '/playground/main.circ': 'import store "store.circ"\nimport scratch "scratch.circ"\ninput[4] addr\ninput[8] d\ninput we, clk\nstore program(addr = addr, d = d, we = we, clk = clk)\nscratch work(addr = addr, d = d, we = we, clk = clk)\noutput[8] p(in = program.q)\noutput[8] w(in = work.q)\n',
+    };
+    const bytes = await compile(files, '/playground/main.circ');
+    const analysis = JSON.parse(new TextDecoder().decode(callOp(await lib(), 'analyze', { root: '/playground/main.circ', files }).bytes)) as { files: { file_id: number; path: string }[] };
+    const session = await SimSession.build({
+      bytes,
+      load,
+      importedImages: {
+        files: new Map(analysis.files.map((f) => [f.file_id, f.path])),
+        images: new Map([['/playground/store.circ', new Map([['cells', 'e02f7460']])]]),
+      },
+    });
+    // Neither ram is a root memory, so the pins are the way in.
+    const read = (pin: string, addr: bigint) => {
+      expect(session.set('addr', addr)).toEqual({ ok: true });
+      const r = session.get(pin);
+      if (!r.ok) throw new Error(`get ${pin} failed`);
+      return r.value.defined === 0n ? null : Number(r.value.value);
+    };
+    const write = (addr: bigint, value: bigint) => {
+      for (const [pin, v] of [['clk', 0n], ['addr', addr], ['d', value], ['we', 1n], ['clk', 1n], ['clk', 0n], ['we', 0n]] as const) {
+        expect(session.set(pin, v)).toEqual({ ok: true });
+      }
+    };
+    expect(session.mems).toEqual([]);
+    expect([0n, 3n, 4n].map((addr) => read('p', addr))).toEqual([0xe0, 0x60, null]);
+    expect(read('w', 0n)).toBeNull();
+    // Both rams take the same write; only the one with a kept image comes back.
+    write(0n, 0x99n);
+    expect([read('p', 0n), read('w', 0n)]).toEqual([0x99, 0x99]);
+    await session.reset();
+    expect([read('p', 0n), read('p', 3n), read('w', 0n)]).toEqual([0xe0, 0x60, null]);
+    session.destroy();
+  });
+
   test('bootLow is the page\'s boot, and reset is the protocol\'s', async () => {
     const session = await SimSession.build({ bytes: await artifact('and_gate.circ'), load, bootLow: true });
     for (const name of ['a', 'b', 'out']) {

@@ -204,12 +204,22 @@ export interface RomPlan {
  * new shape instead of writing stale bytes into a memory that has changed
  * underneath it. A name that is no longer a declared rom is skipped, and its
  * text is kept by the caller — restoring the declaration restores the image.
+ *
+ * A ram is driven by the circuit, so it is planned only when the caller asks
+ * with `rams`, which the session does at a build and at a reset and at no
+ * other time: writing a kept image again mid-run would undo what the circuit
+ * stored. Only a ram that HAS a kept image is planned. A ram with none, or
+ * with an empty one, gets no write and so starts empty.
  */
-export function romPlan(images: RomImageMap, roms: readonly MemorySymbol[]): RomPlan {
+export function romPlan(
+  images: RomImageMap,
+  roms: readonly MemorySymbol[],
+  opts: { rams?: boolean } = {},
+): RomPlan {
   const writes: RomWrite[] = [];
   const errors = new Map<string, string>();
   for (const mem of roms) {
-    if (mem.kind !== 'rom') continue; // a ram is driven by the circuit, not by us
+    if (mem.kind === 'ram' && !opts.rams) continue;
     const text = images.get(mem.name);
     if (text === undefined) continue;
     const parsed = parseRomImage(text, mem);
@@ -217,6 +227,7 @@ export function romPlan(images: RomImageMap, roms: readonly MemorySymbol[]): Rom
       errors.set(mem.name, parsed.message);
       continue;
     }
+    if (mem.kind === 'ram' && parsed.words === 0) continue;
     writes.push({ name: mem.name, bytes: parsed.words === 0 ? null : parsed.bytes });
   }
   return { writes, errors };
