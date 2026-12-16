@@ -53,7 +53,7 @@ message on stderr for a malformed request or an internal failure.
 ```
 
 - **`files`**: `file_id` to absolute path. Paths beginning `<builtin>/` are embedded macro sources with no on-disk file; consumers should skip them when mapping to editor URIs.
-- **`diagnostics`**: `severity` is `"error"` or `"warning"`. `code` is a validator code (`E001`-`E018`, `W001`-`W003`, a stable surface) or `"syntax"` for the synthetic truncation diagnostic (see below). `related` carries secondary spans (e.g. the first declaration in a collision).
+- **`diagnostics`**: `severity` is `"error"` or `"warning"`. `code` is a validator code (`E001`-`E018`, `W001`-`W003`, a stable surface) `"syntax"` for the synthetic truncation diagnostic, or `"logisim"` for a Logisim project in place of circ source (see below). `related` carries secondary spans (e.g. the first declaration in a collision).
 - **`symbols`**: `kind` is `input`, `output`, `and`, `not`, `led`, `rom`, `ram`, or `instance`. One entry per declaration. `addr_width` is present only on `rom`/`ram` symbols, where `width` is the data width `W` and `addr_width` the address width `A` of the `[W, A]` declaration; consumers must tolerate its absence on every other kind.
 - **`references`**: a navigable link from a use site (`range`) to a definition (`target_file` + `target_range`), with a `hover` string. Covers signal references (to the source component's declaration) and import aliases (to the imported file).
 
@@ -87,3 +87,13 @@ Only a source the parser cannot start on at all (an empty or
 whitespace-only buffer, or a hard parse failure) yields no symbols: a blank
 source returns an empty analysis with no diagnostics, and a hard failure
 returns one located `"syntax"` diagnostic and no builtin files.
+
+A Logisim (or Logisim-evolution) project is XML saved under the same
+`.circ` extension. The parser never runs on one: a source whose first
+markup is `<?xml` or `<project`, and that holds a `<circuit>` element or
+names Logisim near its head, yields no declarations and one `"logisim"`
+error over its first line of markup. `circ_compile`, `circ_preview` and
+`circ_truth_table` return it as status 1; the CLI prints it once on stderr
+and exits 1 in every mode. Other XML keeps the ordinary `"syntax"` errors.
+`tests/fixtures/foreign/logisim_project.circ` and
+`tests/fixtures/expected-analyze/logisim.json` pin the shape.

@@ -483,3 +483,55 @@ test "driver: ram and bad-preload truth tables are refused with the CLI's words"
         big.body,
     );
 }
+
+test "driver: a Logisim project is one logisim diagnostic in every mode" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const path = "tests/fixtures/foreign/logisim_project.circ";
+    const text = try std.fs.cwd().readFileAlloc(a, path, 1024 * 1024);
+    const files = [_]libcirc.File{.{ .path = "/v/main.circ", .text = text }};
+    const req: libcirc.Request = .{ .root = "/v/main.circ", .files = &files };
+
+    const outcomes = [_]libcirc.Outcome{
+        try libcirc.compile(a, req),
+        try libcirc.preview(a, req),
+        try libcirc.truthTable(a, req),
+    };
+    for (outcomes) |out| {
+        try std.testing.expectEqual(libcirc.Status.diagnostics, out.status);
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, out.body, .{});
+        const diags = parsed.value.object.get("diagnostics").?.array.items;
+        try std.testing.expectEqual(@as(usize, 1), diags.len);
+        try std.testing.expectEqualStrings("logisim", diags[0].object.get("code").?.string);
+        try std.testing.expectEqualStrings("error", diags[0].object.get("severity").?.string);
+        try std.testing.expectEqual(@as(i64, 1), diags[0].object.get("range").?.object.get("start_line").?.integer);
+    }
+
+    const an = try libcirc.analyze(a, req);
+    try std.testing.expectEqual(libcirc.Status.ok, an.status);
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, an.body, .{});
+    const diags = parsed.value.object.get("diagnostics").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), diags.len);
+    try std.testing.expectEqualStrings("logisim", diags[0].object.get("code").?.string);
+
+    // The CLI says the same thing once, on stderr, and emits nothing.
+    const modes = [_][]const []const u8{
+        &.{ "circ-compile", path, "-o", ".zig-cache/tmp/logisim_project.wasm" },
+        &.{ "circ-compile", path, "--preview" },
+        &.{ "circ-compile", path, "--truth-table" },
+        &.{ "circ-compile", path, "--inspect" },
+        &.{ "circ-compile", path, "--sim" },
+    };
+    for (modes) |argv| {
+        const run = try cli(a, argv);
+        try std.testing.expectEqual(@as(u8, 1), run.code);
+        try std.testing.expectEqualStrings("", run.stdout);
+        try std.testing.expectEqualStrings(
+            "tests/fixtures/foreign/logisim_project.circ:1:1: error: logisim: this is a Logisim project file, not circ source; circ is a separate text language that shares the .circ extension\n",
+            run.stderr,
+        );
+    }
+    try std.testing.expectError(error.FileNotFound, std.fs.cwd().access(".zig-cache/tmp/logisim_project.wasm", .{}));
+}

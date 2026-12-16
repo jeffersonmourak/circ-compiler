@@ -37,6 +37,12 @@ const cases = [_]Case{
         .expected_json_path = "tests/fixtures/expected-analyze/junk_line.json",
     },
     .{
+        .name = "logisim",
+        .overlay_path = "/virtual/logisim.circ",
+        .source = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<project source=\"2.7.1\" version=\"1.0\">\n  This file is intended to be loaded by Logisim (http://www.cburch.com/logisim/).\n  <circuit name=\"main\">\n    <wire from=\"(150,100)\" to=\"(200,100)\"/>\n  </circuit>\n</project>\n",
+        .expected_json_path = "tests/fixtures/expected-analyze/logisim.json",
+    },
+    .{
         .name = "empty",
         .overlay_path = "/virtual/empty.circ",
         .source = "",

@@ -7,8 +7,15 @@ pub const Span = @import("span.zig").Span;
 /// clean parse. Lets the --analyze surface report syntax errors while
 /// still handing back a partial AST for the valid declarations.
 pub const ErrorMark = struct {
+    /// `syntax` is a recovered parse error. `logisim` marks a whole file in
+    /// another tool's format: the parser never ran, and the file carries
+    /// this one mark and no declarations. The tag name is the diagnostic
+    /// code the analyze-api shape reports.
+    pub const Kind = enum { syntax, logisim };
+
     span: Span,
     message: []const u8,
+    kind: Kind = .syntax,
 };
 
 pub const File = struct {
