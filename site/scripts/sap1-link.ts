@@ -3,7 +3,9 @@
 //   bun run scripts/sap1-link.ts <path to circ-test>/circuits/sap1
 //
 // The link is every module of the SAP-1 with computer.circ last (the last
-// file is the root), and count.sim's program as ram.circ's kept image. Run
+// file is the root), count.sim's program as ram.circ's kept image, and the
+// panels a visitor needs open: Data in decimal, and Clock on the clock pin at
+// 200 Hz. Run
 // it again whenever a circuit in that directory changes; test/sap1-link.test.ts
 // then checks that the link still opens and compiles.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -18,6 +20,8 @@ const ORDER = [
   'output_register', 'control', 'computer',
 ];
 /** count.sim: OUT, ADD 15, JC 4, JMP 0, SUB 15, OUT, JZ 0, JMP 4, and a 1 at address 15. */
+/** What the link opens: the count shows in Data, and Clock waits for Start. */
+const PANELS = { view: 'live', data: true, base: 'decimal', clock: true, pin: 'clock', hz: 200 } as const;
 const COUNT = 'e02f74603fe08064' + '00'.repeat(7) + '01';
 
 const dir = process.argv[2];
@@ -30,7 +34,7 @@ const codec: DeflateCodec = {
   inflateRaw: async (bytes) => new Uint8Array(inflateRawSync(bytes)),
 };
 const files = ORDER.map((name) => ({ name: `${name}.circ`, body: readFileSync(resolve(dir, `${name}.circ`), 'utf8') }));
-const result = await encodeShare(joinFiles(files), codec, SHARE_CAP, { 'ram.circ': { cells: COUNT } });
+const result = await encodeShare(joinFiles(files), codec, SHARE_CAP, { 'ram.circ': { cells: COUNT } }, PANELS);
 if (!result.ok) {
   console.error(`the SAP-1 needs ${result.chars} characters; a link holds ${result.cap}`);
   process.exit(1);

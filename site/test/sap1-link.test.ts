@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { inflateRawSync, deflateRawSync } from 'node:zlib';
 import { SAP1_FRAGMENT } from '../src/content/sap1-link.ts';
 import { callOp, instantiateLibcirc } from '../src/scripts/libcirc-abi.ts';
-import { SHARE_CAP, decodeShare, decodeShareImages, readHash, type DeflateCodec } from '../src/utils/share-link.ts';
+import { SHARE_CAP, decodeShare, decodeShareImages, decodeShareUi, readHash, type DeflateCodec } from '../src/utils/share-link.ts';
 import { requestFor, splitFiles } from '../src/utils/split-files.ts';
 
 const codec: DeflateCodec = {
@@ -20,7 +20,11 @@ describe('the /sap1 link', () => {
   test('fits in a link', () => {
     const intent = readHash(SAP1_FRAGMENT);
     expect(intent.unknown).toBeUndefined();
-    expect(intent.src!.payload.length + intent.img!.payload.length).toBeLessThanOrEqual(SHARE_CAP);
+    expect(intent.src!.payload.length + intent.img!.payload.length + intent.ui!.length).toBeLessThanOrEqual(SHARE_CAP);
+  });
+
+  test('opens the panels a visitor needs: Data in decimal, and Clock on the clock pin at 200 Hz', () => {
+    expect(decodeShareUi(readHash(SAP1_FRAGMENT).ui)).toEqual({ view: 'live', data: true, base: 'decimal', clock: true, pin: 'clock', hz: 200 });
   });
 
   test('opens as the computer, root last, with the count program in the ram', async () => {
