@@ -1,0 +1,7 @@
+// The textbook SR latch: two nor macros, each reading the other.
+input r
+input s
+nor q_gate(a = r, b = qn_gate.out)
+nor qn_gate(a = s, b = q_gate.out)
+output q(in = q_gate.out)
+output qn(in = qn_gate.out)

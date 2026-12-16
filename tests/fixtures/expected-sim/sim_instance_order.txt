@@ -1,0 +1,8 @@
+ready proto=1 pins=2 warnings=0
+pin a in 1
+pin o out 1
+ok
+ok 0x0 0x1
+ok
+ok 0x1 0x1
+ok bye

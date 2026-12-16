@@ -50,6 +50,10 @@ pub const ComponentInstance = struct {
     instance_name: ?Identifier,
     ports: []const PortConnection,
     width_args: []const WidthSpec = &.{},
+    /// Written inline as a signal source, `not[8](in = a).out`: the only
+    /// form where a primitive takes its width after the type with no name
+    /// between, so the resolver reads `width_args[0]` as the gate's width.
+    anonymous: bool = false,
     span: Span,
 };
 

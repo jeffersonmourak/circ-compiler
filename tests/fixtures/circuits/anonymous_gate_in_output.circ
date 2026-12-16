@@ -1,0 +1,4 @@
+// An output is driven by an inline gate, with no wire between.
+input[8] a
+input[8] en
+output[8] o(in = and[8](a = a, b = en).out)

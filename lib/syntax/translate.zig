@@ -376,11 +376,18 @@ fn parseAnonymousComponent(ctx: *TranslationContext, node_id: u32) anyerror!*con
     try expectNamedNode(ctx, node_id, "AnonDecl");
     const seq = try firstChild(ctx, node_id);
     if (nodeType(ctx, seq) != .sequence) return error.InvalidAnonymousDeclaration;
-    if (childCount(ctx, seq) != 2) return error.InvalidAnonymousDeclaration;
+    const len = childCount(ctx, seq);
+    if (len != 2 and len != 3) return error.InvalidAnonymousDeclaration;
 
+    // `type(ports)` or `type[W](ports)`: the widths, when written, sit
+    // between the type and the connection list.
     const type_node = try childAt(ctx, seq, 0);
-    const bus_node = try childAt(ctx, seq, 1);
+    const bus_node = try childAt(ctx, seq, len - 1);
     const type_name_text = try parseComponentTypeText(ctx, type_node);
+    const width_args: []const ast.WidthSpec = if (len == 3)
+        try parseCallWidths(ctx, try childAt(ctx, seq, 1))
+    else
+        &.{};
     const ports = try parseBusType(ctx, bus_node);
 
     const generated_name = try std.fmt.allocPrint(ctx.allocator, "__anon_{d}", .{ctx.anonymous_counter});
@@ -391,6 +398,8 @@ fn parseAnonymousComponent(ctx: *TranslationContext, node_id: u32) anyerror!*con
         .type_name = .{ .text = type_name_text, .span = nodeSpan(ctx, type_node) },
         .instance_name = .{ .text = generated_name, .span = nodeSpan(ctx, node_id) },
         .ports = ports,
+        .width_args = width_args,
+        .anonymous = true,
         .span = nodeSpan(ctx, node_id),
     };
     return component;

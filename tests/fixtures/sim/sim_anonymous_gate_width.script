@@ -1,0 +1,5 @@
+set a 0x0f
+get o
+set a 0xa5
+get o
+quit

@@ -26,6 +26,10 @@ const ResolveContext = struct {
     components: std.ArrayList(ir.Component),
     connections: std.ArrayList(ir.Connection),
     pending_ports: std.ArrayList(PendingPorts),
+    /// First entry of `pending_ports` not yet wired. `resolvePendingPorts`
+    /// runs once for the declared components and again after the outputs,
+    /// whose inline gates join the list late.
+    pending_cursor: usize = 0,
     name_to_component: std.StringHashMap(ir.ComponentId),
     import_aliases: std.StringHashMap(void),
     next_component_id: u32,
@@ -124,8 +128,15 @@ fn addComponent(
         break :blk ir.ComponentKind{ .memory = memory };
     } else blk: {
         width = try widthFromSpec(ctx, component_ast.type_name.width);
-        break :blk if (isPrimitive(component_ast.type_name.text)) |primitive|
-            ir.ComponentKind{ .primitive = primitive }
+        break :blk if (isPrimitive(component_ast.type_name.text)) |primitive| prim: {
+            // An inline gate has no instance name to hang a width on, so
+            // `not[8](in = a)` carries it where a macro carries its call
+            // widths. A sub-circuit keeps them for specialization.
+            if (component_ast.anonymous and component_ast.width_args.len == 1) {
+                width = try widthFromSpec(ctx, component_ast.width_args[0]);
+            }
+            break :prim ir.ComponentKind{ .primitive = primitive };
+        }
         else if (ctx.import_aliases.contains(component_ast.type_name.text))
             ir.ComponentKind{
                 .sub_circuit_ref = .{
@@ -137,12 +148,21 @@ fn addComponent(
             ir.ComponentKind{ .unresolved_name = component_ast.type_name.text };
     };
 
+    const call_widths = try ctx.allocator.alloc(ir.WidthArg, component_ast.width_args.len);
+    for (component_ast.width_args, call_widths) |spec, *arg| {
+        arg.* = switch (spec) {
+            .literal => |n| .{ .literal = n },
+            .parameter => |name| .{ .parameter = name },
+        };
+    }
+
     try ctx.components.append(ctx.allocator, .{
         .id = id,
         .kind = kind,
         .instance_name = if (component_ast.instance_name) |name| name.text else null,
         .span = toIrSpan(component_ast.span),
         .width = width,
+        .call_widths = call_widths,
     });
 
     if (component_ast.instance_name) |name| {
@@ -263,9 +283,8 @@ fn isValidEndpoint(endpoint: ir.SignalEndpoint) bool {
 }
 
 fn resolvePendingPorts(ctx: *ResolveContext) anyerror!void {
-    var index: usize = 0;
-    while (index < ctx.pending_ports.items.len) : (index += 1) {
-        const pending = ctx.pending_ports.items[index];
+    while (ctx.pending_cursor < ctx.pending_ports.items.len) : (ctx.pending_cursor += 1) {
+        const pending = ctx.pending_ports.items[ctx.pending_cursor];
         for (pending.ports) |port_connection| {
             const from_endpoint = try resolveSource(ctx, port_connection.value);
             if (!isValidEndpoint(from_endpoint)) continue;
@@ -373,6 +392,10 @@ pub fn resolveWithBindings(
             .span = toIrSpan(output_decl.span),
         });
     }
+
+    // An output may be driven by an inline gate, `output o(in = and(...).out)`:
+    // its ports were queued while the outputs resolved, so wire them now.
+    try resolvePendingPorts(&ctx);
 
     return .{
         .file_id = .{ .value = file_id },

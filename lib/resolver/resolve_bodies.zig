@@ -53,6 +53,38 @@ fn diagnosticSpan(span: anytype) diagnostics.Span {
     };
 }
 
+fn collectInlineInstances(
+    allocator: std.mem.Allocator,
+    source: ast.SignalSource,
+    out: *std.ArrayList(ast.ComponentInstance),
+) anyerror!void {
+    switch (source) {
+        .named => {},
+        .anonymous => |instance| {
+            try out.append(allocator, instance.*);
+            for (instance.ports) |port| try collectInlineInstances(allocator, port.value, out);
+        },
+        .indexed => |idx| try collectInlineInstances(allocator, idx.source.*, out),
+        .sliced => |sl| try collectInlineInstances(allocator, sl.source.*, out),
+        .concat => |c| for (c.parts) |part| try collectInlineInstances(allocator, part, out),
+    }
+}
+
+/// Every instance a file declares: the named ones in source order, then
+/// the inline ones (`nor[8](...)` used as a signal source) they and the
+/// outputs contain.
+fn collectInstances(
+    allocator: std.mem.Allocator,
+    file: ast.File,
+    out: *std.ArrayList(ast.ComponentInstance),
+) !void {
+    try out.appendSlice(allocator, file.components);
+    for (file.components) |component| {
+        for (component.ports) |port| try collectInlineInstances(allocator, port.value, out);
+    }
+    for (file.outputs) |output| try collectInlineInstances(allocator, output.value, out);
+}
+
 fn checkParametricCalls(
     allocator: std.mem.Allocator,
     asts: []const ?ast.File,
@@ -63,7 +95,11 @@ fn checkParametricCalls(
         const caller = maybe_caller orelse continue;
         const file_id: u32 = @intCast(file_id_usize);
 
-        for (caller.components) |comp_instance| {
+        var instances: std.ArrayList(ast.ComponentInstance) = .{};
+        defer instances.deinit(allocator);
+        try collectInstances(allocator, caller, &instances);
+
+        for (instances.items) |comp_instance| {
             if (comp_instance.width_args.len == 0) continue;
 
             const target_file_id = for (import_table) |entry| {
@@ -119,12 +155,6 @@ fn stubModule(file_id: u32) ir.Module {
     };
 }
 
-fn countInputPins(file: ast.File) u32 {
-    var total: u32 = 0;
-    for (file.inputs) |decl| total += @intCast(decl.names.len);
-    return total;
-}
-
 fn collectParameters(allocator: std.mem.Allocator, file: ast.File) ![]const []const u8 {
     var names: std.ArrayList([]const u8) = .{};
     errdefer names.deinit(allocator);
@@ -176,7 +206,7 @@ const SpecWorkItem = struct {
 };
 
 fn resolveWidthArg(
-    spec_arg: ast.WidthSpec,
+    spec_arg: ir.WidthArg,
     caller_bindings: []const single_resolver.WidthBinding,
 ) ?u8 {
     return switch (spec_arg) {
@@ -238,15 +268,15 @@ fn specializeCallSites(
         const item = worklist.orderedRemove(0);
         defer if (item.bindings.len > 0) allocator.free(item.bindings);
 
-        const input_pin_count = countInputPins(item.ast_file);
         const caller_module = &modules_list.items[item.module_file_id];
         const caller_components = @constCast(caller_module.components);
 
-        for (item.ast_file.components, 0..) |ast_inst, ast_idx| {
-            const ir_comp_idx = input_pin_count + @as(u32, @intCast(ast_idx));
-            if (ir_comp_idx >= caller_components.len) continue;
-            const ir_comp = &caller_components[ir_comp_idx];
+        // Walk the IR, not the AST's top-level declarations: an inline
+        // instance (`nor[8](...)` inside a port list or an output) exists
+        // only as an IR component, and needs its specialization too.
+        for (caller_components) |*ir_comp| {
             if (ir_comp.kind != .sub_circuit_ref) continue;
+            const callee_name = ir_comp.kind.sub_circuit_ref.name;
 
             // Import lookup uses the ORIGINAL file_id the AST came from, not
             // the spec's synthetic module_file_id (which the import_table
@@ -254,7 +284,7 @@ fn specializeCallSites(
             const target_file_id_opt: ?u32 = blk: {
                 for (import_table) |entry| {
                     if (entry.importing_file != item.ast_source_file_id) continue;
-                    if (!std.mem.eql(u8, entry.alias, ast_inst.type_name.text)) continue;
+                    if (!std.mem.eql(u8, entry.alias, callee_name)) continue;
                     break :blk entry.target_file;
                 }
                 break :blk null;
@@ -265,15 +295,15 @@ fn specializeCallSites(
 
             const declared_params = try collectParameters(allocator, target_ast);
             defer allocator.free(declared_params);
-            const supplied = ast_inst.width_args;
+            const supplied = ir_comp.call_widths;
 
             if (supplied.len != 0 and supplied.len != declared_params.len) {
                 const message = try std.fmt.allocPrint(
                     allocator,
                     "parameter count mismatch: sub-circuit '{s}' declares {d} parameter(s), call site supplies {d}",
-                    .{ ast_inst.type_name.text, declared_params.len, supplied.len },
+                    .{ callee_name, declared_params.len, supplied.len },
                 );
-                var d = diagnostics.makeDiagnostic(.E016, diagnosticSpan(ast_inst.span));
+                var d = diagnostics.makeDiagnostic(.E016, diagnosticSpan(ir_comp.span));
                 d.message = message;
                 try diagnostic_list.append(allocator, d);
                 continue;
@@ -296,9 +326,9 @@ fn specializeCallSites(
                         const message = try std.fmt.allocPrint(
                             allocator,
                             "unbound parameter '{s}' at call site of '{s}'",
-                            .{ passed_name, ast_inst.type_name.text },
+                            .{ passed_name, callee_name },
                         );
-                        var d = diagnostics.makeDiagnostic(.E016, diagnosticSpan(ast_inst.span));
+                        var d = diagnostics.makeDiagnostic(.E016, diagnosticSpan(ir_comp.span));
                         d.message = message;
                         try diagnostic_list.append(allocator, d);
                         ok = false;
@@ -324,7 +354,7 @@ fn specializeCallSites(
                 bindings.items,
             ) catch |err| {
                 allocator.free(cache_key);
-                std.log.scoped(.resolver).warn("specialization failed for '{s}': {s}", .{ ast_inst.type_name.text, @errorName(err) });
+                std.log.scoped(.resolver).warn("specialization failed for '{s}': {s}", .{ callee_name, @errorName(err) });
                 continue;
             };
             // Record the original AST source so downstream lookups
@@ -358,7 +388,7 @@ fn specializeCallSites(
             const synthetic_path = try std.fmt.allocPrint(
                 allocator,
                 "<specialization:{s}@{s}>",
-                .{ ast_inst.type_name.text, file_paths[target_file_id] },
+                .{ callee_name, file_paths[target_file_id] },
             );
             try spec.paths.append(allocator, synthetic_path);
             try spec.sources.append(allocator, "");
@@ -377,6 +407,80 @@ fn specializeCallSites(
                 .ast_file = target_ast,
                 .bindings = owned_bindings,
             });
+        }
+    }
+}
+
+fn subCircuitTarget(
+    modules: []const ir.Module,
+    import_table: []const scan_imports.ResolvedImport,
+    module: ir.Module,
+    ref: ir.UnresolvedRef,
+) ?*const ir.Module {
+    if (ref.specialized_target_file) |spec| return &modules[spec.value];
+    const importing = module.effectiveSourceFileId().value;
+    for (import_table) |entry| {
+        if (entry.importing_file != importing) continue;
+        if (std.mem.eql(u8, entry.alias, ref.name)) return &modules[entry.target_file];
+    }
+    return null;
+}
+
+/// Width of the signal `endpoint` reads, or null when it is not known. A
+/// sub-circuit instance has one width per output port, declared in the
+/// callee, so `Component.width` cannot answer for it.
+fn sourceWidth(
+    modules: []const ir.Module,
+    import_table: []const scan_imports.ResolvedImport,
+    module: ir.Module,
+    endpoint: ir.SignalEndpoint,
+) ?u8 {
+    for (module.components) |component| {
+        if (component.id.value != endpoint.component.value) continue;
+        return switch (component.kind) {
+            .sub_circuit_ref => |ref| blk: {
+                const target = subCircuitTarget(modules, import_table, module, ref) orelse break :blk null;
+                for (target.outputs) |output| {
+                    if (std.mem.eql(u8, output.name, endpoint.port)) break :blk output.width;
+                }
+                break :blk null;
+            },
+            .unresolved_name => null,
+            else => component.width,
+        };
+    }
+    return null;
+}
+
+/// The single-file resolver sizes a concat from `Component.width` of each
+/// operand, which is 1 for every sub-circuit instance whatever its outputs
+/// declare. With the callees specialized, resize each concat from the port
+/// widths it really reads, so `{g.out, a}` over `or g[4]` is 4 + width(a).
+/// Components are in creation order, so a nested concat is sized before the
+/// one that contains it.
+fn resizeConcats(
+    modules: []ir.Module,
+    import_table: []const scan_imports.ResolvedImport,
+) void {
+    for (modules) |module| {
+        for (@constCast(module.components)) |*component| {
+            if (component.kind != .concat) continue;
+            var total: u16 = 0;
+            var reads_sub_circuit = false;
+            for (module.connections) |conn| {
+                if (conn.to.component.value != component.id.value) continue;
+                const width = sourceWidth(modules, import_table, module, conn.from) orelse 1;
+                total += width;
+                for (module.components) |source| {
+                    if (source.id.value == conn.from.component.value and source.kind == .sub_circuit_ref) {
+                        reads_sub_circuit = true;
+                    }
+                }
+            }
+            if (!reads_sub_circuit) continue;
+            // The engine holds at most 64 bits; a wider concat keeps its
+            // old width and the validator reports the mismatch.
+            if (total >= 1 and total <= 64) component.width = @intCast(total);
         }
     }
 }
@@ -517,6 +621,7 @@ pub fn resolveBodiesWithOverlay(
     }
 
     try specializeCallSites(allocator, &modules_list, file_paths, import_table, asts, &spec_result, diagnostic_list);
+    resizeConcats(modules_list.items, import_table);
 
     var project_imports = try allocator.alloc(ir.ResolvedImport, import_table.len);
     for (import_table, 0..) |entry, idx| {

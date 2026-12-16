@@ -67,7 +67,7 @@ subscript    = "[" integer ".." integer "]" | "[" integer "]" .
 base-ref     = anonymous-component "." identifier
              | identifier [ "." identifier ] .            (* "name" or "name.port" *)
 anonymous-component
-             = type bindings .
+             = type [ call-widths ] bindings .            (* not[8](in = a) *)
 
 connection   = signal "<>" signal .                       (* parsed, then discarded *)
 
@@ -365,11 +365,21 @@ and g(
 
 Anonymous nesting may nest arbitrarily deep. It is pure syntactic sugar:
 the resolver lowers it to an unnamed component instance with the same wiring
-rules as a named one. Any component's port binding (`and`, `not`, `wire`,
-`led`, a macro, a sub-circuit) accepts it; an `output` declaration does
-**not**: `output o(in = and(a = a, b = b).out)` loses the nested gate's
-bindings and fails with `E004`. When an output needs one, name the gate or
-route it through a `wire`.
+rules as a named one. Every binding accepts it: a port of `and`, `not`,
+`wire`, `led`, a macro, or a sub-circuit, and the binding of an `output`
+(`output o(in = and(a = a, b = b).out)`). The nested component may itself be
+a gate, a macro, or a sub-circuit.
+
+An anonymous component has no instance name, so its width follows the type.
+A gate takes one width and a macro or sub-circuit takes its call widths, in
+the same brackets:
+
+```
+wire[8] w(in = not[8](in = a).out)             // an 8-bit inverter
+output[8] o(in = nor[8](a = a, b = b).out)     // an 8-bit macro
+```
+
+Without brackets the component is 1 bit wide, as a named one is.
 
 ### 4.1 Validation Rules
 
@@ -471,6 +481,15 @@ the rest), which expand to gates. A sub-circuit that hands an input straight
 to an output stays transparent along that path, and a loop through it is
 `E008` (`E008_loop_through_subcircuit`, `E008_loop_through_bypass`).
 `--inspect` checks one file alone and assumes every instance is transparent.
+
+Two instances may therefore feed each other directly, with no `wire`
+between them, and an instance may read one declared after it. The SR latch
+is two `nor` macros (`sr_latch_nor.circ`):
+
+```
+nor q_gate(a = r, b = qn_gate.out)
+nor qn_gate(a = s, b = q_gate.out)
+```
 
 The check says nothing about whether such a ring settles: a ring with an odd
 number of inverters compiles and oscillates at run time.
@@ -610,6 +629,11 @@ Pass the width of a macro or sub-circuit instance in *instance* position, as
 call-widths (`n[8]`), exactly as for a user sub-circuit (§6.3). A `[N]` in
 *type* position (`nor[8] n(...)`) sizes only primitives; on a macro it leaves
 the callee at width 1, and the call fails with `E014`.
+
+An output of a macro or sub-circuit instance is as wide as the callee
+declares it. After `or g[4](a = a, b = b)`, `g.out` is 4 bits: `g.out[3]`
+and `g.out[1..3]` are in range, `{g.out, a}` adds 4 to the width of `a`, and
+`g.out[4]` is `E002`.
 
 ### 6.5 Memories (`rom`/`ram`)
 

@@ -1,0 +1,11 @@
+set a 0x8
+set b 0x1
+get top
+get mid
+get joined
+set a 0x2
+set b 0x4
+get top
+get mid
+get joined
+quit

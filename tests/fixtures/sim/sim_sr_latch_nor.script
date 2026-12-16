@@ -1,0 +1,15 @@
+# reset, hold, set, hold
+set s 0
+set r 1
+get q
+get qn
+set r 0
+get q
+get qn
+set s 1
+get q
+get qn
+set s 0
+get q
+get qn
+quit

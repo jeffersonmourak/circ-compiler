@@ -152,6 +152,9 @@ pub fn run(
             continue;
         }
         const source = findSliceSource(module, comp.id) orelse continue;
+        // A sub-circuit instance has one width per output port, known only
+        // with the project in hand: sub_circuit_validation checks that slice.
+        if (source.kind == .sub_circuit_ref or source.kind == .unresolved_name) continue;
         if (slice.hi > source.width) {
             const message = try std.fmt.allocPrint(
                 allocator,

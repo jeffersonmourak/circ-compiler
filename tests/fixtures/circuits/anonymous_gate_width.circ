@@ -1,0 +1,4 @@
+// An inline gate takes its width after the type: not[8](...).
+input[8] a
+wire[8] w(in = not[8](in = a).out)
+output[8] o(in = w.out)

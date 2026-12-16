@@ -1,0 +1,6 @@
+// g.out is 4 bits wide: bit 4 and the range 2..6 read past it.
+input[4] a
+input[4] b
+or g[4](a = a, b = b)
+output o(in = g.out[4])
+output[4] p(in = g.out[2..6])

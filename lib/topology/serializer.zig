@@ -61,16 +61,34 @@ const ExpanderState = struct {
     components: std.ArrayList(format.ComponentRecord),
     connections: std.ArrayList(format.ConnectionRecord),
     next_global_id: u32,
+    /// Boundary connections waiting on a sibling's outputs. Each
+    /// `expandModule` call drains the entries its own children added.
+    pending: std.ArrayList(PendingBoundary) = .{},
 
     pub fn deinit(self: *ExpanderState) void {
         self.components.deinit(self.allocator);
         self.connections.deinit(self.allocator);
+        self.pending.deinit(self.allocator);
     }
 };
 
+/// What drives one input of a sub-circuit instance. `pending` is set when
+/// the driver is the output of a sibling instance that has not been expanded
+/// yet (declared later, or cross-coupled with this one): the child still
+/// emits its boundary connection, with a placeholder source, and the parent
+/// patches it once every sibling's outputs are known.
 const BoundInput = struct {
     global_from_id: u32,
+    pending: ?ir.SignalEndpoint = null,
 };
+
+/// A boundary connection emitted with a placeholder source.
+const PendingBoundary = struct {
+    connection_index: usize,
+    source: ir.SignalEndpoint,
+};
+
+const placeholder_global_id: u32 = std.math.maxInt(u32);
 
 pub const PinMapping = struct {
     name: []const u8,
@@ -257,6 +275,8 @@ fn expandModule(
         }
     }
 
+    const pending_base = state.pending.items.len;
+
     // 1b. Sub-circuit recursion. Runs after every in-module primitive,
     //     slice, and concat has been registered in `local_to_global`, so
     //     each child module's parent_input_bindings can resolve any
@@ -282,8 +302,12 @@ fn expandModule(
                 errdefer input_bindings.deinit();
                 for (module.connections) |conn| {
                     if (conn.to.component.value == comp.id.value) {
-                        const from_global_id = try resolveSignalGlobalId(module, conn.from, local_to_global, sub_output_map);
-                        try input_bindings.put(conn.to.port, .{ .global_from_id = from_global_id });
+                        if (isUnexpandedSibling(module, conn.from, sub_output_map)) {
+                            try input_bindings.put(conn.to.port, .{ .global_from_id = placeholder_global_id, .pending = conn.from });
+                        } else {
+                            const from_global_id = try resolveSignalGlobalId(module, conn.from, local_to_global, sub_output_map);
+                            try input_bindings.put(conn.to.port, .{ .global_from_id = from_global_id });
+                        }
                     }
                 }
 
@@ -294,6 +318,17 @@ fn expandModule(
             else => {},
         }
     }
+
+    // 1c. Patch the boundary connections that were waiting on a sibling:
+    //     every instance of this module is expanded now, so each source
+    //     resolves. This is what lets two instances feed each other (an SR
+    //     latch from two `nor`s) and lets an instance read one declared
+    //     after it.
+    for (state.pending.items[pending_base..]) |entry| {
+        state.connections.items[entry.connection_index].from_id =
+            try resolveSignalGlobalId(module, entry.source, local_to_global, sub_output_map);
+    }
+    state.pending.shrinkRetainingCapacity(pending_base);
 
     // 2. Second pass: Handle module-level connections (rewiring primitives, slices, concats)
     for (module.connections) |conn| {
@@ -318,6 +353,12 @@ fn expandModule(
         for (module.inputs) |input| {
             if (bindings.get(input.name)) |binding| {
                 const to_global_id = local_to_global.get(input.component.value) orelse return error.InternalError;
+                if (binding.pending) |source| {
+                    try state.pending.append(state.allocator, .{
+                        .connection_index = state.connections.items.len,
+                        .source = source,
+                    });
+                }
                 try state.connections.append(state.allocator, .{
                     .from_id = binding.global_from_id,
                     .to_id = to_global_id,
@@ -352,6 +393,17 @@ fn expandModule(
     }
 
     return module_outputs;
+}
+
+/// True when `endpoint` reads the output of a sub-circuit instance whose
+/// expansion has not run yet, so its driver has no global id so far.
+fn isUnexpandedSibling(
+    module: *const ir.Module,
+    endpoint: ir.SignalEndpoint,
+    sub_output_map: std.AutoHashMap(u32, std.StringHashMap(u32)),
+) bool {
+    const comp = findComponent(module, endpoint.component) orelse return false;
+    return comp.kind == .sub_circuit_ref and !sub_output_map.contains(endpoint.component.value);
 }
 
 fn resolveSignalGlobalId(

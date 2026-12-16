@@ -1,0 +1,10 @@
+ready proto=1 pins=3 warnings=0
+pin a in 8
+pin en in 8
+pin o out 8
+ok
+ok
+ok 0x30 0xff
+ok
+ok 0x3c 0xff
+ok bye

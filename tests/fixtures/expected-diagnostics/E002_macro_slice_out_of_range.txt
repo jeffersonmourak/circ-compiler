@@ -1,0 +1,2 @@
+tests/fixtures/circuits/E002_macro_slice_out_of_range.circ:5:20: error: E002: slice range [4..5) exceeds source width 4
+tests/fixtures/circuits/E002_macro_slice_out_of_range.circ:6:23: error: E002: slice range [2..6) exceeds source width 4
