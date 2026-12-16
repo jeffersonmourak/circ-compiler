@@ -140,6 +140,7 @@ regression_led_out_drives_gate opaque I0=0 I1=0 I2=0 I3=0 X=1 B=6 S=2/4 C=0 F=0 
 rom_basic opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=46x3
 rom_lookup opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=46x3
 rom_lookup_8bit opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=46x3
+sim_ram_stale_read opaque I0=0 I1=0 I2=0 I3=0 X=3 B=4 S=3/5 C=2 F=0 size=36x13
 sim_ram_write_read opaque I0=0 I1=0 I2=0 I3=0 X=2 B=6 S=2/5 C=0 F=0 size=43x15
 sim_rom_pc_walk opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=48x3
 single_gate opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=27x3
@@ -244,4 +245,4 @@ project-stress_deep_subcircuit opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 
 project-stress_deep_subcircuit expanded I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=257/257 C=0 F=0 size=2577x3
 project-two_file opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=34x3
 project-two_file expanded I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=17x3
-# totals: fixture-modes=244 skipped=79 I0=0 I1=0 I2=0 I3=0 X=5518 B=4714 S=2064/3939 C=6180 F=0
+# totals: fixture-modes=245 skipped=79 I0=0 I1=0 I2=0 I3=0 X=5521 B=4718 S=2067/3944 C=6182 F=0
