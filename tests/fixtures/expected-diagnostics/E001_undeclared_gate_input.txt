@@ -1,0 +1,1 @@
+tests/fixtures/circuits/E001_undeclared_gate_input.circ:3:18: error: E001: undeclared instance 'nope'

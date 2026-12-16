@@ -1,0 +1,1 @@
+tests/fixtures/circuits/E001_output_read_by_instance.circ:4:11: error: E001: 'q' is an output and cannot be read by an instance; read 'a', which drives it

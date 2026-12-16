@@ -1,0 +1,2 @@
+tests/fixtures/circuits/E001_undeclared_output_driver.circ:2:7: warning: W001: input 'a' is declared but never used
+tests/fixtures/circuits/E001_undeclared_output_driver.circ:3:15: error: E001: undeclared instance 'nope'

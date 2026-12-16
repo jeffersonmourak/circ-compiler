@@ -1,0 +1,3 @@
+// An output driven by an instance the file never declares.
+input a
+output o(in = nope.out)

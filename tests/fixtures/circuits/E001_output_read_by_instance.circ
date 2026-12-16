@@ -1,0 +1,5 @@
+// An instance reads an output pin by name.
+input a, b
+output q(in = a)
+and g(a = q, b = b)
+output r(in = g.out)
