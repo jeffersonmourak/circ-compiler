@@ -1,0 +1,34 @@
+// 8-bit register (the A, B, instruction and output registers).
+// On the breadboard: two 74LS173 (four flip-flops each, with a load
+// enable) and a 74LS245 tri-state buffer onto the bus.
+import d_flip_flop "d_flip_flop.circ"
+
+input[8] d
+input load, enable, clk, clr
+
+// The 74LS173 load enable: with load high each flip-flop takes its bus
+// line on the next clock, with load low it takes its own output again.
+wire[8] load8(in = {load, load, load, load, load, load, load, load})
+not[8] hold8(in = load8.out)
+and[8] take(a = d, b = load8.out)
+and[8] keep(a = stored.out, b = hold8.out)
+or mux[8](a = take.out, b = keep.out)
+wire[8] next(in = mux.out)
+
+d_flip_flop bit0(d = next.out[0], clk = clk, clr = clr)
+d_flip_flop bit1(d = next.out[1], clk = clk, clr = clr)
+d_flip_flop bit2(d = next.out[2], clk = clk, clr = clr)
+d_flip_flop bit3(d = next.out[3], clk = clk, clr = clr)
+d_flip_flop bit4(d = next.out[4], clk = clk, clr = clr)
+d_flip_flop bit5(d = next.out[5], clk = clk, clr = clr)
+d_flip_flop bit6(d = next.out[6], clk = clk, clr = clr)
+d_flip_flop bit7(d = next.out[7], clk = clk, clr = clr)
+
+// The stored value, always visible (the LEDs, and the feed to the ALU).
+wire[8] stored(in = {bit0.q, bit1.q, bit2.q, bit3.q, bit4.q, bit5.q, bit6.q, bit7.q})
+output[8] q(in = stored.out)
+
+// The 74LS245: drive the bus only while enable is high. circ has no
+// tri-state, so a disabled register drives zeros and the bus ORs them.
+and[8] drive(a = stored.out, b = {enable, enable, enable, enable, enable, enable, enable, enable})
+output[8] bus(in = drive.out)

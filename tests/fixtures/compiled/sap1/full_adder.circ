@@ -1,0 +1,10 @@
+// 1-bit full adder: sum = a ^ b ^ cin, cout = (a & b) | ((a ^ b) & cin).
+// Four of these make one 74LS283.
+input a, b, cin
+
+xor ab(a = a, b = b)
+xor sum_bit(a = ab.out, b = cin)
+or carry(a = and(a = a, b = b).out, b = and(a = ab.out, b = cin).out)
+
+output sum(in = sum_bit.out)
+output cout(in = carry.out)

@@ -346,7 +346,11 @@ pub fn run(
         const preloads = (try resolvePreloads(allocator, args, topology, stderr_writer)) orelse return 2;
 
         const stdin_reader = std.fs.File.stdin().deprecatedReader();
-        sim_loop.serve(allocator, topology, args.input_path, front.diagnostics.items, preloads, stdin_reader, stdout_writer) catch |err| {
+        const sim_options = sim_loop.Options{ .engine = switch (args.sim_engine) {
+            .event => .event,
+            .compiled => .compiled,
+        } };
+        sim_loop.serveWith(allocator, topology, args.input_path, front.diagnostics.items, preloads, stdin_reader, stdout_writer, sim_options) catch |err| {
             try stderr_writer.print("sim: {s}\n", .{@errorName(err)});
             return 1;
         };

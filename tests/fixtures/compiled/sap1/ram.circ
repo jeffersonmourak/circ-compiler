@@ -1,0 +1,29 @@
+// RAM: 16 bytes. The address comes from the memory address register.
+// In run mode it stores the bus on a clock edge while write is high.
+// In program mode it stores the data switches when the write button
+// is pressed.
+// On the breadboard: two 74189 chips, 74LS157 selectors for program
+// mode and a 74LS245 onto the bus. Here the cells are circ's own ram.
+input[4] addr
+input[8] d
+input write, enable, clk
+input prog, button
+input[8] switches
+
+// The 74LS157s: prog high selects the switches and the button.
+wire[8] prog8(in = {prog, prog, prog, prog, prog, prog, prog, prog})
+not[8] run8(in = prog8.out)
+and[8] from_switches(a = switches, b = prog8.out)
+and[8] from_bus(a = d, b = run8.out)
+or data_in[8](a = from_switches.out, b = from_bus.out)
+
+not run(in = prog)
+or write_enable(a = prog, b = write)
+or write_clock(a = and(a = button, b = prog).out, b = and(a = clk, b = run.out).out)
+
+ram cells[8, 4](addr = addr, din = data_in.out, we = write_enable.out, clk = write_clock.out)
+
+output[8] data(in = cells.out)
+
+and[8] drive(a = cells.out, b = {enable, enable, enable, enable, enable, enable, enable, enable})
+output[8] bus(in = drive.out)

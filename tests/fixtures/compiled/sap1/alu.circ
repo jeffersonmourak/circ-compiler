@@ -1,0 +1,34 @@
+// ALU: always shows a + b, or a - b while subtract is high.
+// On the breadboard: two 74LS283 adders, two 74LS86 XOR chips that
+// invert b for subtraction, and a 74LS245 onto the bus.
+import full_adder "full_adder.circ"
+
+input[8] a, b
+input subtract, enable
+
+// Two's complement: a - b = a + (not b) + 1. The XORs flip b and the
+// subtract line doubles as the carry into the lowest bit.
+xor flip[8](a = b, b = {subtract, subtract, subtract, subtract, subtract, subtract, subtract, subtract})
+wire[8] y(in = flip.out)
+
+full_adder add0(a = a[0], b = y.out[0], cin = subtract)
+full_adder add1(a = a[1], b = y.out[1], cin = add0.cout)
+full_adder add2(a = a[2], b = y.out[2], cin = add1.cout)
+full_adder add3(a = a[3], b = y.out[3], cin = add2.cout)
+full_adder add4(a = a[4], b = y.out[4], cin = add3.cout)
+full_adder add5(a = a[5], b = y.out[5], cin = add4.cout)
+full_adder add6(a = a[6], b = y.out[6], cin = add5.cout)
+full_adder add7(a = a[7], b = y.out[7], cin = add6.cout)
+
+wire[8] result(in = {add0.sum, add1.sum, add2.sum, add3.sum, add4.sum, add5.sum, add6.sum, add7.sum})
+output[8] sum(in = result.out)
+output carry(in = add7.cout)
+// Zero: high when no bit of the sum is set (the NOR gates and the AND
+// of the flags video).
+or any_low(a = or(a = result.out[0], b = result.out[1]).out, b = or(a = result.out[2], b = result.out[3]).out)
+or any_high(a = or(a = result.out[4], b = result.out[5]).out, b = or(a = result.out[6], b = result.out[7]).out)
+nor none(a = any_low.out, b = any_high.out)
+output zero(in = none.out)
+
+and[8] drive(a = result.out, b = {enable, enable, enable, enable, enable, enable, enable, enable})
+output[8] bus(in = drive.out)

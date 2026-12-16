@@ -118,6 +118,16 @@ fn runFixture(f: Fixture) !void {
         std.debug.print("sim golden {s}: {s}\n--- actual transcript ---\n{s}--- end ---\n", .{ golden_path, @errorName(err), out.items });
         return err;
     };
+
+    // The compiled engine must give the same transcript, line for line: a
+    // golden records settled values, which is all that engine promises.
+    var compiled_fbs = std.io.fixedBufferStream(script);
+    var compiled_out: std.ArrayList(u8) = .{};
+    try sim_loop.serveWith(alloc, topology, f.root_path, diags.items, preloads.items, compiled_fbs.reader(), compiled_out.writer(alloc), .{ .engine = .compiled });
+    std.testing.expectEqualStrings(out.items, compiled_out.items) catch |err| {
+        std.debug.print("sim golden {s}: the compiled engine's transcript differs\n", .{golden_path});
+        return err;
+    };
 }
 
 test "sim golden: fixture inputs exist" {

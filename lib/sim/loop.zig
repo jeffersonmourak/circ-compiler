@@ -1,6 +1,7 @@
 const std = @import("std");
 const protocol = @import("protocol");
 const engine_session = @import("engine_session");
+const compiled_session = @import("compiled_session");
 const engine = @import("circuit");
 const full_format = @import("full_format");
 const diagnostics = @import("diagnostics");
@@ -27,9 +28,180 @@ pub const writeImageError = engine_session.writeImageError;
 
 const MAX_LINE = 8192;
 
+/// Which engine a session runs on. The event engine is timing-accurate and
+/// the default; the compiled engine gives settled values only.
+pub const Engine = enum { event, compiled };
+
+pub const Options = struct {
+    engine: Engine = .event,
+};
+
+const Reading = struct { value: u64, defined: u64 };
+
+/// The engine behind a session. Every verb goes through it, so the loop
+/// reads the same whichever engine runs.
+const Backend = union(Engine) {
+    event: engine_session.Session,
+    compiled: compiled_session.Session,
+
+    /// `circuit` is the event engine's storage, owned by the caller so it
+    /// never moves; the compiled engine lives in `arena` alone.
+    fn build(arena: std.mem.Allocator, circuit: *engine.Circuit, topology: full_format.FullTopology, options: Options) !Backend {
+        switch (options.engine) {
+            .event => {
+                circuit.* = engine.Circuit.init() catch return error.InvalidTopology;
+                errdefer circuit.deinit();
+                return .{ .event = try engine_session.Session.build(arena, circuit, topology) };
+            },
+            // Strict: a race or a loop that does not settle is an error.
+            .compiled => return .{ .compiled = try compiled_session.Session.build(arena, topology, true) },
+        }
+    }
+
+    fn deinit(self: *Backend) void {
+        switch (self.*) {
+            .event => |*s| s.circuit.deinit(),
+            .compiled => {},
+        }
+    }
+
+    fn inputs(self: *const Backend) []const engine_session.PinRef {
+        return switch (self.*) {
+            inline else => |*s| s.inputs,
+        };
+    }
+
+    fn outputs(self: *const Backend) []const engine_session.PinRef {
+        return switch (self.*) {
+            inline else => |*s| s.outputs,
+        };
+    }
+
+    fn memories(self: *const Backend) []const MemRef {
+        return switch (self.*) {
+            inline else => |*s| s.memories,
+        };
+    }
+
+    fn findInput(self: *const Backend, name: []const u8) ?engine_session.PinRef {
+        return switch (self.*) {
+            inline else => |*s| s.findInput(name),
+        };
+    }
+
+    fn findOutput(self: *const Backend, name: []const u8) ?engine_session.PinRef {
+        return switch (self.*) {
+            inline else => |*s| s.findOutput(name),
+        };
+    }
+
+    fn findMemory(self: *const Backend, name: []const u8) ?MemRef {
+        return switch (self.*) {
+            inline else => |*s| s.findMemory(name),
+        };
+    }
+
+    /// True once the engine has failed and only `reset` can help.
+    fn failed(self: *const Backend) bool {
+        return switch (self.*) {
+            .event => |*s| s.circuit.settle_failed,
+            .compiled => |*s| s.machine.fault != null,
+        };
+    }
+
+    fn read(self: *const Backend, pin: engine_session.PinRef) Reading {
+        switch (self.*) {
+            .event => |*s| {
+                const state = s.circuit.readState(s.nodeById(pin.component_id).?.state_handle);
+                return .{ .value = state.value, .defined = state.defined };
+            },
+            .compiled => |*s| {
+                // A failed engine reads as undefined, like the event engine.
+                if (s.machine.fault != null) return .{ .value = 0, .defined = 0 };
+                const value = s.read(pin.component_id);
+                return .{ .value = value.value, .defined = value.defined };
+            },
+        }
+    }
+
+    fn drive(self: *Backend, pin: engine_session.PinRef, value: u64, defined: u64) !void {
+        switch (self.*) {
+            .event => |*s| try s.circuit.propagateEvent(s.nodeById(pin.component_id).?, .{ .value = value, .defined = defined, .width = pin.width }),
+            .compiled => |*s| try s.drive(pin, value, defined),
+        }
+    }
+
+    fn run(self: *Backend) !void {
+        switch (self.*) {
+            .event => |*s| try s.circuit.propagate(),
+            .compiled => |*s| try s.machine.run(),
+        }
+    }
+
+    fn applyImage(self: *Backend, mem: MemRef, bytes: []const u8) !usize {
+        return switch (self.*) {
+            inline else => |*s| s.applyImage(mem, bytes),
+        };
+    }
+
+    /// `buf` holds exactly one full image, and a `MemRef` names a memory by
+    /// construction, so neither engine can fail.
+    fn storeImage(self: *Backend, mem: MemRef, buf: []u8) usize {
+        return switch (self.*) {
+            .event => |*s| s.circuit.memoryStoreImage(s.nodeById(mem.component_id).?, buf) catch unreachable,
+            .compiled => |*s| s.storeImage(mem, buf),
+        };
+    }
+
+    /// One cell. Planes are canonical (`value & defined`) in both engines.
+    fn cell(self: *Backend, mem: MemRef, addr: u64) Reading {
+        switch (self.*) {
+            .event => |*s| {
+                const cells = engine.memoryCells(s.nodeById(mem.component_id).?).?;
+                return .{ .value = cells.values[@intCast(addr)], .defined = cells.defined[@intCast(addr)] };
+            },
+            .compiled => |*s| {
+                const cells = s.cells(mem);
+                return .{ .value = cells.values[@intCast(addr)], .defined = cells.defined[@intCast(addr)] };
+            },
+        }
+    }
+
+    fn writeWord(self: *Backend, mem: MemRef, addr: usize, value: u64, defined: u64) !void {
+        switch (self.*) {
+            .event => |*s| try s.circuit.memoryWriteWord(s.nodeById(mem.component_id).?, addr, .{ .value = value, .defined = defined, .width = mem.data_width }),
+            .compiled => |*s| try s.writeWord(mem, addr, value, defined),
+        }
+    }
+
+    fn clear(self: *Backend, mem: MemRef) !void {
+        switch (self.*) {
+            .event => |*s| try s.circuit.memoryClear(s.nodeById(mem.component_id).?),
+            .compiled => |*s| try s.clear(mem),
+        }
+    }
+
+    /// The line for a failed engine, with no newline.
+    fn writeFailure(self: *const Backend, writer: anytype) !void {
+        switch (self.*) {
+            .event => try writer.print("err {s} settle work budget exceeded; reset required", .{protocol.ErrorCode.nosettle.tag()}),
+            .compiled => |*s| {
+                const fault = s.machine.fault.?;
+                const code: protocol.ErrorCode = switch (fault.kind) {
+                    .ram_race => .race,
+                    .no_converge => .nosettle,
+                };
+                try writer.print("err {s} ", .{code.tag()});
+                try s.writeFault(writer, fault);
+                try writer.writeAll("; reset required");
+            },
+        }
+    }
+};
+
 /// Load every preload into its memory. Names and images were validated by
 /// the caller, so a failure here is an internal error, not a user one.
-fn applyPreloads(session: *const engine_session.Session, preloads: []const Preload) !void {
+fn applyPreloads(session: *Backend, preloads: []const Preload) !void {
     for (preloads) |preload| {
         const mem = session.findMemory(preload.name) orelse return error.UnknownMemory;
         _ = try session.applyImage(mem, preload.bytes);
@@ -62,16 +234,15 @@ fn writeDiag(writer: anytype, file_path: []const u8, d: Diagnostic) !void {
     });
 }
 
-fn writePinList(writer: anytype, session: *const engine_session.Session) !void {
-    for (session.inputs) |pin| try writer.print("pin {s} in {d}\n", .{ pin.name, pin.width });
-    for (session.outputs) |pin| try writer.print("pin {s} out {d}\n", .{ pin.name, pin.width });
+fn writePinList(writer: anytype, session: *Backend) !void {
+    for (session.inputs()) |pin| try writer.print("pin {s} in {d}\n", .{ pin.name, pin.width });
+    for (session.outputs()) |pin| try writer.print("pin {s} out {d}\n", .{ pin.name, pin.width });
 }
 
 /// `ok <value> <defined>` style read: undefined bits and bits beyond the pin
 /// width are emitted as 0, matching the engine's BitVecState equality rule.
-fn readPin(session: *const engine_session.Session, pin: engine_session.PinRef) struct { value: u64, defined: u64 } {
-    const node = session.nodeById(pin.component_id).?;
-    const s = session.circuit.readState(node.state_handle);
+fn readPin(session: *Backend, pin: engine_session.PinRef) Reading {
+    const s = session.read(pin);
     const mask = widthMask(pin.width);
     const defined = s.defined & mask;
     return .{ .value = s.value & defined, .defined = defined };
@@ -108,22 +279,42 @@ pub fn serve(
     reader: anytype,
     writer: anytype,
 ) !void {
+    return serveWith(parent_alloc, topology, file_path, diags, preloads, reader, writer, .{});
+}
+
+/// `serve` on the engine `options` names.
+pub fn serveWith(
+    parent_alloc: std.mem.Allocator,
+    topology: full_format.FullTopology,
+    file_path: []const u8,
+    diags: []const Diagnostic,
+    preloads: []const Preload,
+    reader: anytype,
+    writer: anytype,
+    options: Options,
+) !void {
     var sess_arena = std.heap.ArenaAllocator.init(parent_alloc);
     defer sess_arena.deinit();
 
-    var circuit = engine.Circuit.init() catch return error.InvalidTopology;
-    defer circuit.deinit();
-    var session = try engine_session.Session.build(sess_arena.allocator(), &circuit, topology);
-    try applyPreloads(&session, preloads);
+    var circuit: engine.Circuit = undefined;
+    var backend = try Backend.build(sess_arena.allocator(), &circuit, topology, options);
+    defer backend.deinit();
+    const session = &backend;
+    // A preload can itself fail the compiled engine (a rom that feeds an
+    // oscillator); the handshake still goes out and every verb reports it.
+    applyPreloads(session, preloads) catch |err| switch (err) {
+        error.Fault, error.NoSettle => {},
+        else => return err,
+    };
 
     var warnings: usize = 0;
     for (diags) |d| {
         if (d.level == .warning) warnings += 1;
     }
     try writer.print("ready proto={d} pins={d} warnings={d}\n", .{
-        PROTO_VERSION, session.inputs.len + session.outputs.len, warnings,
+        PROTO_VERSION, session.inputs().len + session.outputs().len, warnings,
     });
-    try writePinList(writer, &session);
+    try writePinList(writer, session);
     for (diags) |d| {
         if (d.level == .warning) try writeDiag(writer, file_path, d);
     }
@@ -156,10 +347,11 @@ pub fn serve(
             error.OutOfMemory => return err,
         };
 
-        if (circuit.settle_failed) switch (cmd) {
+        if (session.failed()) switch (cmd) {
             .reset, .quit, .pins, .mems => {},
             else => {
-                try writeErr(writer, .nosettle, "settle work budget exceeded; reset required");
+                try session.writeFailure(writer);
+                try writer.writeByte('\n');
                 continue;
             },
         };
@@ -169,35 +361,40 @@ pub fn serve(
                 break;
             },
             .pins => {
-                try writer.print("pins {d}\n", .{session.inputs.len + session.outputs.len});
-                try writePinList(writer, &session);
+                try writer.print("pins {d}\n", .{session.inputs().len + session.outputs().len});
+                try writePinList(writer, session);
             },
             .run => {
-                session.circuit.propagate() catch |err| {
-                    try writeSimulationError(writer, err, "run failed");
+                session.run() catch |err| {
+                    try writeSimulationError(writer, session, err, "run failed");
                     continue;
                 };
                 try writer.writeAll("ok\n");
             },
             .reset => {
-                circuit.deinit();
-                circuit = engine.Circuit.init() catch return error.InvalidTopology;
+                backend.deinit();
                 _ = sess_arena.reset(.retain_capacity);
-                session = try engine_session.Session.build(sess_arena.allocator(), &circuit, topology);
-                try applyPreloads(&session, preloads);
+                // If the rebuild fails, the deferred deinit must not free
+                // the old engine twice.
+                backend = .{ .compiled = undefined };
+                backend = try Backend.build(sess_arena.allocator(), &circuit, topology, options);
+                applyPreloads(session, preloads) catch |err| switch (err) {
+                    error.Fault, error.NoSettle => {},
+                    else => return err,
+                };
                 try writer.writeAll("ok\n");
             },
-            .set => |a| try doSet(writer, &session, a),
-            .get => |name| try doGet(writer, &session, name),
-            .dump => |which| try doDump(writer, &session, which),
-            .eval => |e| try doEval(writer, &session, e),
-            .mems => try doMems(writer, &session),
-            .load => |l| try doLoad(scratch.allocator(), writer, &session, l.mem, l.path),
-            .save => |s| try doSave(scratch.allocator(), writer, &session, s.mem, s.path),
-            .peek => |p| try doPeek(writer, &session, p),
-            .poke => |p| try doPoke(writer, &session, p),
-            .mem => |m| try doMemDump(writer, &session, m.mem, m.start, m.count),
-            .clear => |name| try doClear(writer, &session, name),
+            .set => |a| try doSet(writer, session, a),
+            .get => |name| try doGet(writer, session, name),
+            .dump => |which| try doDump(writer, session, which),
+            .eval => |e| try doEval(writer, session, e),
+            .mems => try doMems(writer, session),
+            .load => |l| try doLoad(scratch.allocator(), writer, session, l.mem, l.path),
+            .save => |s| try doSave(scratch.allocator(), writer, session, s.mem, s.path),
+            .peek => |p| try doPeek(writer, session, p),
+            .poke => |p| try doPoke(writer, session, p),
+            .mem => |m| try doMemDump(writer, session, m.mem, m.start, m.count),
+            .clear => |name| try doClear(writer, session, name),
         }
     }
 }
@@ -212,21 +409,21 @@ fn wordCount(mem: MemRef) u64 {
 }
 
 /// Resolve a memory name or write `err E_NOMEM <name>` and return null.
-fn resolveMem(writer: anytype, session: *const engine_session.Session, name: []const u8) !?MemRef {
+fn resolveMem(writer: anytype, session: *Backend, name: []const u8) !?MemRef {
     return session.findMemory(name) orelse {
         try writeErr(writer, .nomem, name);
         return null;
     };
 }
 
-fn doMems(writer: anytype, session: *const engine_session.Session) !void {
-    try writer.print("mems {d}\n", .{session.memories.len});
-    for (session.memories) |mem| {
+fn doMems(writer: anytype, session: *Backend) !void {
+    try writer.print("mems {d}\n", .{session.memories().len});
+    for (session.memories()) |mem| {
         try writer.print("mem {s} {s} {d} {d}\n", .{ mem.name, @tagName(mem.kind), mem.data_width, mem.addr_width });
     }
 }
 
-fn doLoad(scratch: std.mem.Allocator, writer: anytype, session: *const engine_session.Session, name: []const u8, path: []const u8) !void {
+fn doLoad(scratch: std.mem.Allocator, writer: anytype, session: *Backend, name: []const u8, path: []const u8) !void {
     const mem = (try resolveMem(writer, session, name)) orelse return;
     const bytes = std.fs.cwd().readFileAlloc(scratch, path, IMAGE_READ_CAP) catch |err| switch (err) {
         error.FileTooBig => {
@@ -242,8 +439,8 @@ fn doLoad(scratch: std.mem.Allocator, writer: anytype, session: *const engine_se
         },
     };
     const words = session.applyImage(mem, bytes) catch |err| switch (err) {
-        error.NoSettle => {
-            try writeSimulationError(writer, err, "load failed");
+        error.NoSettle, error.Fault => {
+            try writeSimulationError(writer, session, err, "load failed");
             return;
         },
         error.LengthNotWordMultiple, error.WordExceedsWidth, error.TooManyWords => |e| {
@@ -257,13 +454,10 @@ fn doLoad(scratch: std.mem.Allocator, writer: anytype, session: *const engine_se
     try writer.print("ok words={d}\n", .{words});
 }
 
-fn doSave(scratch: std.mem.Allocator, writer: anytype, session: *const engine_session.Session, name: []const u8, path: []const u8) !void {
+fn doSave(scratch: std.mem.Allocator, writer: anytype, session: *Backend, name: []const u8, path: []const u8) !void {
     const mem = (try resolveMem(writer, session, name)) orelse return;
-    const node = session.nodeById(mem.component_id).?;
     const buf = try scratch.alloc(u8, engine.memimage.maxImageSize(mem.data_width, mem.addr_width));
-    // The buffer is exactly one full image and the node is a memory by
-    // construction of MemRef, so the hook cannot fail.
-    const written = session.circuit.memoryStoreImage(node, buf) catch unreachable;
+    const written = session.storeImage(mem, buf);
     const file = std.fs.cwd().createFile(path, .{ .truncate = true }) catch |err| {
         try writeErrFmt(writer, .io, "{s}: {s}", .{ path, @errorName(err) });
         return;
@@ -276,15 +470,14 @@ fn doSave(scratch: std.mem.Allocator, writer: anytype, session: *const engine_se
     try writer.print("ok words={d}\n", .{wordCount(mem)});
 }
 
-fn writeCell(writer: anytype, session: *const engine_session.Session, mem: MemRef, addr: u64) !void {
-    const cells = engine.memoryCells(session.nodeById(mem.component_id).?).?;
-    // Planes are canonical (`value & defined`), like readPin's output.
-    try protocol.writeHex(writer, cells.values[@intCast(addr)]);
+fn writeCell(writer: anytype, session: *Backend, mem: MemRef, addr: u64) !void {
+    const word = session.cell(mem, addr);
+    try protocol.writeHex(writer, word.value);
     try writer.writeByte(' ');
-    try protocol.writeHex(writer, cells.defined[@intCast(addr)]);
+    try protocol.writeHex(writer, word.defined);
 }
 
-fn doPeek(writer: anytype, session: *const engine_session.Session, p: protocol.MemAddr) !void {
+fn doPeek(writer: anytype, session: *Backend, p: protocol.MemAddr) !void {
     const mem = (try resolveMem(writer, session, p.mem)) orelse return;
     if (p.addr >= wordCount(mem)) {
         try writeErrFmt(writer, .addr, "{s} 0x{x}", .{ p.mem, p.addr });
@@ -295,7 +488,7 @@ fn doPeek(writer: anytype, session: *const engine_session.Session, p: protocol.M
     try writer.writeByte('\n');
 }
 
-fn doPoke(writer: anytype, session: *const engine_session.Session, p: anytype) !void {
+fn doPoke(writer: anytype, session: *Backend, p: anytype) !void {
     const mem = (try resolveMem(writer, session, p.mem)) orelse return;
     if (p.addr >= wordCount(mem)) {
         try writeErrFmt(writer, .addr, "{s} 0x{x}", .{ p.mem, p.addr });
@@ -307,15 +500,14 @@ fn doPoke(writer: anytype, session: *const engine_session.Session, p: anytype) !
         try writeErr(writer, .width, p.mem);
         return;
     }
-    const node = session.nodeById(mem.component_id).?;
-    session.circuit.memoryWriteWord(node, @intCast(p.addr), .{ .value = p.value, .defined = mask, .width = mem.data_width }) catch |err| {
-        try writeSimulationError(writer, err, "write failed");
+    session.writeWord(mem, @intCast(p.addr), p.value, mask) catch |err| {
+        try writeSimulationError(writer, session, err, "write failed");
         return;
     };
     try writer.writeAll("ok\n");
 }
 
-fn doMemDump(writer: anytype, session: *const engine_session.Session, name: []const u8, start_opt: ?u64, count_opt: ?u64) !void {
+fn doMemDump(writer: anytype, session: *Backend, name: []const u8, start_opt: ?u64, count_opt: ?u64) !void {
     const mem = (try resolveMem(writer, session, name)) orelse return;
     const total = wordCount(mem);
     const start = start_opt orelse 0;
@@ -335,11 +527,10 @@ fn doMemDump(writer: anytype, session: *const engine_session.Session, name: []co
     }
 }
 
-fn doClear(writer: anytype, session: *const engine_session.Session, name: []const u8) !void {
+fn doClear(writer: anytype, session: *Backend, name: []const u8) !void {
     const mem = (try resolveMem(writer, session, name)) orelse return;
-    const node = session.nodeById(mem.component_id).?;
-    session.circuit.memoryClear(node) catch |err| {
-        try writeSimulationError(writer, err, "clear failed");
+    session.clear(mem) catch |err| {
+        try writeSimulationError(writer, session, err, "clear failed");
         return;
     };
     try writer.writeAll("ok\n");
@@ -349,9 +540,9 @@ fn doClear(writer: anytype, session: *const engine_session.Session, name: []cons
 /// Returns the state to drive, or writes the appropriate `err` and returns null.
 fn resolveDrive(
     writer: anytype,
-    session: *const engine_session.Session,
+    session: *Backend,
     a: protocol.Assign,
-) !?struct { node: *engine.Component, state: engine.BitVecState } {
+) !?struct { pin: engine_session.PinRef, value: u64, defined: u64 } {
     const pin = session.findInput(a.pin) orelse {
         const code: protocol.ErrorCode = if (session.findOutput(a.pin) != null) .notin else .nopin;
         try writeErr(writer, code, a.pin);
@@ -363,22 +554,19 @@ fn resolveDrive(
         try writeErr(writer, .width, a.pin);
         return null;
     }
-    return .{
-        .node = session.nodeById(pin.component_id).?,
-        .state = .{ .value = a.value, .defined = mask, .width = pin.width },
-    };
+    return .{ .pin = pin, .value = a.value, .defined = mask };
 }
 
-fn doSet(writer: anytype, session: *const engine_session.Session, a: protocol.Assign) !void {
+fn doSet(writer: anytype, session: *Backend, a: protocol.Assign) !void {
     const drive = (try resolveDrive(writer, session, a)) orelse return;
-    session.circuit.propagateEvent(drive.node, drive.state) catch |err| {
-        try writeSimulationError(writer, err, "drive failed");
+    session.drive(drive.pin, drive.value, drive.defined) catch |err| {
+        try writeSimulationError(writer, session, err, "drive failed");
         return;
     };
     try writer.writeAll("ok\n");
 }
 
-fn doGet(writer: anytype, session: *const engine_session.Session, name: []const u8) !void {
+fn doGet(writer: anytype, session: *Backend, name: []const u8) !void {
     const pin = session.findOutput(name) orelse session.findInput(name) orelse {
         try writeErr(writer, .nopin, name);
         return;
@@ -391,18 +579,18 @@ fn doGet(writer: anytype, session: *const engine_session.Session, name: []const 
     try writer.writeByte('\n');
 }
 
-fn doDump(writer: anytype, session: *const engine_session.Session, which: protocol.Which) !void {
+fn doDump(writer: anytype, session: *Backend, which: protocol.Which) !void {
     const want_in = which == .in or which == .all;
     const want_out = which == .out or which == .all;
     var n: usize = 0;
-    if (want_in) n += session.inputs.len;
-    if (want_out) n += session.outputs.len;
+    if (want_in) n += session.inputs().len;
+    if (want_out) n += session.outputs().len;
     try writer.print("vals {d}\n", .{n});
-    if (want_in) for (session.inputs) |pin| try writeVal(writer, session, pin);
-    if (want_out) for (session.outputs) |pin| try writeVal(writer, session, pin);
+    if (want_in) for (session.inputs()) |pin| try writeVal(writer, session, pin);
+    if (want_out) for (session.outputs()) |pin| try writeVal(writer, session, pin);
 }
 
-fn writeVal(writer: anytype, session: *const engine_session.Session, pin: engine_session.PinRef) !void {
+fn writeVal(writer: anytype, session: *Backend, pin: engine_session.PinRef) !void {
     const r = readPin(session, pin);
     try writer.print("{s} ", .{pin.name});
     try protocol.writeHex(writer, r.value);
@@ -411,7 +599,7 @@ fn writeVal(writer: anytype, session: *const engine_session.Session, pin: engine
     try writer.writeByte('\n');
 }
 
-fn doEval(writer: anytype, session: *const engine_session.Session, e: anytype) !void {
+fn doEval(writer: anytype, session: *Backend, e: anytype) !void {
     // Validate everything before mutating state, so a malformed eval is inert.
     for (e.assigns) |a| {
         if ((try resolveDrive(writer, session, a)) == null) return;
@@ -424,8 +612,8 @@ fn doEval(writer: anytype, session: *const engine_session.Session, e: anytype) !
     }
     for (e.assigns) |a| {
         const drive = (try resolveDrive(writer, session, a)).?;
-        session.circuit.propagateEvent(drive.node, drive.state) catch |err| {
-            try writeSimulationError(writer, err, "drive failed");
+        session.drive(drive.pin, drive.value, drive.defined) catch |err| {
+            try writeSimulationError(writer, session, err, "drive failed");
             return;
         };
     }
@@ -441,8 +629,12 @@ fn doEval(writer: anytype, session: *const engine_session.Session, e: anytype) !
     try writer.writeByte('\n');
 }
 
-fn writeSimulationError(writer: anytype, err: anyerror, fallback: []const u8) !void {
-    if (err == error.NoSettle) return writeErr(writer, .nosettle, "settle work budget exceeded; reset required");
+fn writeSimulationError(writer: anytype, session: *Backend, err: anyerror, fallback: []const u8) !void {
+    if (err == error.OutOfMemory) return error.OutOfMemory;
+    if (session.failed()) {
+        try session.writeFailure(writer);
+        return writer.writeByte('\n');
+    }
     try writeErr(writer, .proto, fallback);
 }
 
@@ -799,4 +991,83 @@ test "serve: reset clears state to undefined" {
     // First get is high; after reset the AND output is undefined again.
     try t.expect(std.mem.indexOf(u8, buf.items, "ok 0x1 0x1\n") != null);
     try t.expect(std.mem.indexOf(u8, buf.items, "ok 0x0 0x0\n") != null);
+}
+
+// ---------- The compiled engine ----------
+
+fn runWith(buf: *std.ArrayList(u8), topology: full_format.FullTopology, options: Options, script: []const u8) !void {
+    var fbs = std.io.fixedBufferStream(script);
+    try serveWith(t.allocator, topology, "c.circ", &.{}, &.{}, fbs.reader(), buf.writer(t.allocator), options);
+}
+
+test "sim: the compiled engine answers the same script with the same lines" {
+    const topology = full_format.FullTopology{ .components = &and_components, .connections = &and_connections };
+    const script = "set a 1\nget out\nset b 1\nget out\neval a=0 ? out\ndump\nrun\nreset\nget out\nquit\n";
+    var event: std.ArrayList(u8) = .{};
+    defer event.deinit(t.allocator);
+    var compiled: std.ArrayList(u8) = .{};
+    defer compiled.deinit(t.allocator);
+    try runWith(&event, topology, .{}, script);
+    try runWith(&compiled, topology, .{ .engine = .compiled }, script);
+    try t.expectEqualStrings(event.items, compiled.items);
+    try t.expect(std.mem.indexOf(u8, compiled.items, "ok 0x1 0x1\n") != null);
+}
+
+// enable -> and.a; and -> not -> and.b; and -> out: it oscillates while
+// enable is high.
+const osc_components = [_]FullComponentRecord{
+    .{ .id = 0, .kind = .input_pin, .width = 1, .name = "enable", .origin = &.{} },
+    .{ .id = 1, .kind = .and_gate, .width = 1, .name = "gate", .origin = &.{} },
+    .{ .id = 2, .kind = .not_gate, .width = 1, .name = "inv", .origin = &.{} },
+    .{ .id = 3, .kind = .output_pin, .width = 1, .name = "out", .origin = &.{} },
+};
+const osc_connections = [_]FullConnectionRecord{
+    .{ .from_id = 0, .to_id = 1, .port = @intFromEnum(full_format.PortName.a) },
+    .{ .from_id = 2, .to_id = 1, .port = @intFromEnum(full_format.PortName.b) },
+    .{ .from_id = 1, .to_id = 2, .port = @intFromEnum(full_format.PortName.in) },
+    .{ .from_id = 1, .to_id = 3, .port = @intFromEnum(full_format.PortName.in) },
+};
+
+test "sim: the compiled engine names a loop that does not settle and recovers on reset" {
+    var buf: std.ArrayList(u8) = .{};
+    defer buf.deinit(t.allocator);
+    const topology = full_format.FullTopology{ .components = &osc_components, .connections = &osc_connections };
+    try runWith(&buf, topology, .{ .engine = .compiled }, "set enable 0\nget out\nset enable 1\nget out\npins\nreset\nset enable 0\nget out\n");
+    const failure = "err E_NOSETTLE a loop of 2 gates at 'gate' did not settle; use the event engine; reset required\n";
+    try t.expectEqualStrings("ready proto=1 pins=2 warnings=0\npin enable in 1\npin out out 1\n" ++
+        "ok\nok 0x0 0x1\n" ++ failure ++ failure ++
+        "pins 2\npin enable in 1\npin out out 1\nok\nok\nok 0x0 0x1\n", buf.items);
+}
+
+// clk -> ram.clk through and(clk, not(not(clk))), so the edge may come at
+// 5 or at 15; clk -> not -> not -> ram.din arrives at 10, between them.
+const race_components = [_]FullComponentRecord{
+    .{ .id = 0, .kind = .input_pin, .width = 1, .name = "clk", .origin = &.{} },
+    .{ .id = 1, .kind = .input_pin, .width = 1, .name = "we", .origin = &.{} },
+    .{ .id = 2, .kind = .input_pin, .width = 1, .name = "addr", .origin = &.{} },
+    .{ .id = 3, .kind = .not_gate, .width = 1, .name = "n1", .origin = &.{} },
+    .{ .id = 4, .kind = .not_gate, .width = 1, .name = "n2", .origin = &.{} },
+    .{ .id = 5, .kind = .and_gate, .width = 1, .name = "edge", .origin = &.{} },
+    .{ .id = 6, .kind = .ram, .width = 1, .name = "store", .origin = &.{}, .aux = .{ .memory = .{ .addr_width = 1 } } },
+    .{ .id = 7, .kind = .output_pin, .width = 1, .name = "out", .origin = &.{} },
+};
+const race_connections = [_]FullConnectionRecord{
+    .{ .from_id = 0, .to_id = 3, .port = @intFromEnum(full_format.PortName.in) },
+    .{ .from_id = 3, .to_id = 4, .port = @intFromEnum(full_format.PortName.in) },
+    .{ .from_id = 0, .to_id = 5, .port = @intFromEnum(full_format.PortName.a) },
+    .{ .from_id = 4, .to_id = 5, .port = @intFromEnum(full_format.PortName.b) },
+    .{ .from_id = 5, .to_id = 6, .port = @intFromEnum(full_format.PortName.clk) },
+    .{ .from_id = 4, .to_id = 6, .port = @intFromEnum(full_format.PortName.din) },
+    .{ .from_id = 1, .to_id = 6, .port = @intFromEnum(full_format.PortName.we) },
+    .{ .from_id = 2, .to_id = 6, .port = @intFromEnum(full_format.PortName.addr) },
+    .{ .from_id = 6, .to_id = 7, .port = @intFromEnum(full_format.PortName.in) },
+};
+
+test "sim: the compiled engine names a ram whose clock races its data" {
+    var buf: std.ArrayList(u8) = .{};
+    defer buf.deinit(t.allocator);
+    const topology = full_format.FullTopology{ .components = &race_components, .connections = &race_connections };
+    try runWith(&buf, topology, .{ .engine = .compiled }, "set clk 0\nset we 1\nset addr 0\nset clk 1\npeek store 0\n");
+    const failure = "err E_RACE ram 'store': its clock rose in the same step that changed what it stores, and the compiled engine cannot tell which came first; use the event engine; reset required\n";
+    try t.expect(std.mem.endsWith(u8, buf.items, "ok\nok\nok\n" ++ failure ++ failure));
 }

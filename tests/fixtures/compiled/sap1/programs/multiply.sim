@@ -1,0 +1,92 @@
+# Multiply 7 by 6 and show 42.
+# Adds 7 to a product six times. SUB borrows when the counter passes
+# zero, and JC stops jumping back. Halts with out = 0x2a.
+#
+# Load it into a session of computer.circ:
+#   cat programs/multiply.sim - | circ-compile computer.circ --sim
+# or paste it into the playground's console. Then toggle clock.
+
+set clock 0
+set step 0
+set manual 0
+set write 0
+set reset 1
+set prog 1
+#  0: LDA 14
+set address_switches 0
+set data_switches 0x1e
+set write 1
+set write 0
+#  1: SUB 12
+set address_switches 1
+set data_switches 0x3c
+set write 1
+set write 0
+#  2: JC 6
+set address_switches 2
+set data_switches 0x76
+set write 1
+set write 0
+#  3: LDA 13
+set address_switches 3
+set data_switches 0x1d
+set write 1
+set write 0
+#  4: OUT
+set address_switches 4
+set data_switches 0xe0
+set write 1
+set write 0
+#  5: HLT
+set address_switches 5
+set data_switches 0xf0
+set write 1
+set write 0
+#  6: STA 14
+set address_switches 6
+set data_switches 0x4e
+set write 1
+set write 0
+#  7: LDA 13
+set address_switches 7
+set data_switches 0x1d
+set write 1
+set write 0
+#  8: ADD 15
+set address_switches 8
+set data_switches 0x2f
+set write 1
+set write 0
+#  9: STA 13
+set address_switches 9
+set data_switches 0x4d
+set write 1
+set write 0
+# 10: JMP 0
+set address_switches 10
+set data_switches 0x60
+set write 1
+set write 0
+# 12: 1
+set address_switches 12
+set data_switches 0x01
+set write 1
+set write 0
+# 13: 0
+set address_switches 13
+set data_switches 0x00
+set write 1
+set write 0
+# 14: 6
+set address_switches 14
+set data_switches 0x06
+set write 1
+set write 0
+# 15: 7
+set address_switches 15
+set data_switches 0x07
+set write 1
+set write 0
+
+set prog 0
+set reset 0

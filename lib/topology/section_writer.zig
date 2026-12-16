@@ -76,6 +76,47 @@ pub fn combine(
     return out;
 }
 
+/// Appends one custom section named `name` to a WASM module and returns the
+/// combined bytes. The compiler uses it for `circ.program.v0`, the CHIP
+/// program the compiled engine runs, after the two topology sections.
+///
+/// Errors:
+///   `error.InvalidRuntimeMagic` — `wasm` does not begin with the WASM magic + version
+///   `error.SectionNameTooLong`  — `name` is longer than 127 bytes
+pub fn appendSection(
+    allocator: std.mem.Allocator,
+    wasm: []const u8,
+    name: []const u8,
+    payload: []const u8,
+) ![]u8 {
+    if (wasm.len < 8 or
+        !std.mem.eql(u8, wasm[0..4], WASM_MAGIC) or
+        !std.mem.eql(u8, wasm[4..8], WASM_VERSION))
+    {
+        return error.InvalidRuntimeMagic;
+    }
+    // One byte holds the name's length while it stays below 128.
+    if (name.len > 127) return error.SectionNameTooLong;
+    const body_len: u32 = @intCast(1 + name.len + payload.len);
+    var leb: [5]u8 = undefined;
+    const leb_len = writeLeb128(&leb, body_len);
+
+    const out = try allocator.alloc(u8, wasm.len + 1 + leb_len + body_len);
+    var pos: usize = 0;
+    @memcpy(out[pos..][0..wasm.len], wasm);
+    pos += wasm.len;
+    out[pos] = SECTION_ID_CUSTOM;
+    pos += 1;
+    @memcpy(out[pos..][0..leb_len], leb[0..leb_len]);
+    pos += leb_len;
+    out[pos] = @intCast(name.len);
+    pos += 1;
+    @memcpy(out[pos..][0..name.len], name);
+    pos += name.len;
+    @memcpy(out[pos..][0..payload.len], payload);
+    return out;
+}
+
 /// Appends both `circ.topology.v0.min` and `circ.topology.v0.full` custom sections
 /// to `runtime_wasm` and returns the combined bytes. Min appears first, full second.
 ///
@@ -254,4 +295,17 @@ test "section_writer: combineTwo rejects short full payload" {
         error.TopologyTooShort,
         combineTwo(testing.allocator, fake_runtime, min_payload, short_full),
     );
+}
+
+test "appendSection adds a named custom section after the module" {
+    const base = [_]u8{ 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 };
+    const out = try appendSection(std.testing.allocator, &base, "circ.program.v0", "CHIP!");
+    defer std.testing.allocator.free(out);
+    try std.testing.expectEqualSlices(u8, &base, out[0..8]);
+    try std.testing.expectEqual(@as(u8, 0), out[8]);
+    try std.testing.expectEqual(@as(u8, 1 + 15 + 5), out[9]);
+    try std.testing.expectEqual(@as(u8, 15), out[10]);
+    try std.testing.expectEqualStrings("circ.program.v0", out[11..26]);
+    try std.testing.expectEqualStrings("CHIP!", out[26..]);
+    try std.testing.expectError(error.InvalidRuntimeMagic, appendSection(std.testing.allocator, "nope", "x", "y"));
 }

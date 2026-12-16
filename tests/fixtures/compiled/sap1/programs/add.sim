@@ -1,0 +1,46 @@
+# Add 28 and 14 and show 42.
+# Halts after 17 clock cycles with out = 0x2a.
+#
+# Load it into a session of computer.circ:
+#   cat programs/add.sim - | circ-compile computer.circ --sim
+# or paste it into the playground's console. Then toggle clock.
+
+set clock 0
+set step 0
+set manual 0
+set write 0
+set reset 1
+set prog 1
+#  0: LDA 14
+set address_switches 0
+set data_switches 0x1e
+set write 1
+set write 0
+#  1: ADD 15
+set address_switches 1
+set data_switches 0x2f
+set write 1
+set write 0
+#  2: OUT
+set address_switches 2
+set data_switches 0xe0
+set write 1
+set write 0
+#  3: HLT
+set address_switches 3
+set data_switches 0xf0
+set write 1
+set write 0
+# 14: 28
+set address_switches 14
+set data_switches 0x1c
+set write 1
+set write 0
+# 15: 14
+set address_switches 15
+set data_switches 0x0e
+set write 1
+set write 0
+
+set prog 0
+set reset 0

@@ -61,6 +61,41 @@ pub fn collectMemories(alloc: std.mem.Allocator, topology: full_format.FullTopol
     return list.toOwnedSlice(alloc);
 }
 
+/// The root-level input and output pins of a topology, in record order.
+/// Macro-expanded sub-pins (non-empty `origin`) are not addressable.
+pub fn collectPins(alloc: std.mem.Allocator, topology: full_format.FullTopology) error{OutOfMemory}!struct { inputs: []const PinRef, outputs: []const PinRef } {
+    var input_count: usize = 0;
+    var output_count: usize = 0;
+    for (topology.components) |comp| {
+        if (comp.origin.len != 0) continue;
+        switch (comp.kind) {
+            .input_pin => input_count += 1,
+            .output_pin => output_count += 1,
+            else => {},
+        }
+    }
+
+    const inputs = try alloc.alloc(PinRef, input_count);
+    const outputs = try alloc.alloc(PinRef, output_count);
+    var i_idx: usize = 0;
+    var o_idx: usize = 0;
+    for (topology.components) |comp| {
+        if (comp.origin.len != 0) continue;
+        switch (comp.kind) {
+            .input_pin => {
+                inputs[i_idx] = .{ .name = comp.name, .component_id = comp.id, .width = comp.width };
+                i_idx += 1;
+            },
+            .output_pin => {
+                outputs[o_idx] = .{ .name = comp.name, .component_id = comp.id, .width = comp.width };
+                o_idx += 1;
+            },
+            else => {},
+        }
+    }
+    return .{ .inputs = inputs, .outputs = outputs };
+}
+
 /// The codec's errors plus the read cap from `readFileAlloc`.
 pub const ImageError = engine.memimage.MemoryImageError || error{FileTooBig};
 /// Same cap as the CLI's input-file read. The largest legal image is
@@ -110,35 +145,9 @@ pub const Session = struct {
         circuit: *engine.Circuit,
         topology: full_format.FullTopology,
     ) SessionError!Session {
-        var input_count: usize = 0;
-        var output_count: usize = 0;
-        for (topology.components) |comp| {
-            if (comp.origin.len != 0) continue;
-            switch (comp.kind) {
-                .input_pin => input_count += 1,
-                .output_pin => output_count += 1,
-                else => {},
-            }
-        }
-
-        const inputs = try alloc.alloc(PinRef, input_count);
-        const outputs = try alloc.alloc(PinRef, output_count);
-        var i_idx: usize = 0;
-        var o_idx: usize = 0;
-        for (topology.components) |comp| {
-            if (comp.origin.len != 0) continue;
-            switch (comp.kind) {
-                .input_pin => {
-                    inputs[i_idx] = .{ .name = comp.name, .component_id = comp.id, .width = comp.width };
-                    i_idx += 1;
-                },
-                .output_pin => {
-                    outputs[o_idx] = .{ .name = comp.name, .component_id = comp.id, .width = comp.width };
-                    o_idx += 1;
-                },
-                else => {},
-            }
-        }
+        const pins = try collectPins(alloc, topology);
+        const inputs = pins.inputs;
+        const outputs = pins.outputs;
 
         var id_to_node = std.AutoHashMap(u32, *engine.Component).init(alloc);
         try id_to_node.ensureTotalCapacity(@intCast(topology.components.len));

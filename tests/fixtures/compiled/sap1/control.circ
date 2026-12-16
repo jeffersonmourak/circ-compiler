@@ -1,0 +1,130 @@
+// Control logic: turns the opcode and the step counter into the control
+// word, the sixteen signals that tell every other module what to do.
+// On the breadboard: a 74LS161 step counter, a 74LS138 that decodes it
+// into T0..T4, and two EEPROMs holding the microcode. The EEPROM
+// contents are written out here as gates, one line per control signal.
+//
+//   opcode       T2        T3        T4
+//   0000 NOP
+//   0001 LDA     IO MI     RO AI
+//   0010 ADD     IO MI     RO BI     EO AI FI
+//   0011 SUB     IO MI     RO BI     EO AI SU FI
+//   0100 STA     IO MI     AO RI
+//   0101 LDI     IO AI
+//   0110 JMP     IO J
+//   0111 JC      IO J      (only while the carry flag is set)
+//   1000 JZ      IO J      (only while the zero flag is set)
+//   1110 OUT     AO OI
+//   1111 HLT     HLT
+//
+// Every instruction starts with the fetch: T0 = CO MI, T1 = RO II CE.
+import d_flip_flop "d_flip_flop.circ"
+
+input[4] opcode
+// The flags register. The breadboard feeds these to two more EEPROM
+// address lines.
+input cf, zf
+// clk is the inverted clock: the step changes on the falling edge, so
+// the control word is steady when the registers load on the rising edge.
+input clk, clr
+
+// ---- Step counter: 0, 1, 2, 3, 4, 0, ... ----
+not n0(in = s0.out)
+not n1(in = s1.out)
+not n2(in = s2.out)
+// Count up, and go back to 0 after 4.
+and next0(a = n0.out, b = n2.out)
+xor sum1(a = s0.out, b = s1.out)
+and next1(a = sum1.out, b = n2.out)
+and next2(a = and(a = s0.out, b = s1.out).out, b = n2.out)
+
+d_flip_flop bit0(d = next0.out, clk = clk, clr = clr)
+d_flip_flop bit1(d = next1.out, clk = clk, clr = clr)
+d_flip_flop bit2(d = next2.out, clk = clk, clr = clr)
+wire s0(in = bit0.q)
+wire s1(in = bit1.q)
+wire s2(in = bit2.q)
+output[3] step(in = {s0.out, s1.out, s2.out})
+
+// ---- The 74LS138: one line per step ----
+and t0(a = and(a = n0.out, b = n1.out).out, b = n2.out)
+and t1(a = and(a = s0.out, b = n1.out).out, b = n2.out)
+and t2(a = and(a = n0.out, b = s1.out).out, b = n2.out)
+and t3(a = and(a = s0.out, b = s1.out).out, b = n2.out)
+and t4(a = and(a = n0.out, b = n1.out).out, b = s2.out)
+
+// ---- Instruction decoder: one line per opcode ----
+not[4] inverse(in = opcode)
+wire[4] o(in = opcode)
+wire[4] x(in = inverse.out)
+and lda(a = and(a = o.out[0], b = x.out[1]).out, b = and(a = x.out[2], b = x.out[3]).out)
+and add(a = and(a = x.out[0], b = o.out[1]).out, b = and(a = x.out[2], b = x.out[3]).out)
+and sub(a = and(a = o.out[0], b = o.out[1]).out, b = and(a = x.out[2], b = x.out[3]).out)
+and sta(a = and(a = x.out[0], b = x.out[1]).out, b = and(a = o.out[2], b = x.out[3]).out)
+and ldi(a = and(a = o.out[0], b = x.out[1]).out, b = and(a = o.out[2], b = x.out[3]).out)
+and jmp(a = and(a = x.out[0], b = o.out[1]).out, b = and(a = o.out[2], b = x.out[3]).out)
+and jc(a = and(a = o.out[0], b = o.out[1]).out, b = and(a = o.out[2], b = x.out[3]).out)
+and jz(a = and(a = x.out[0], b = x.out[1]).out, b = and(a = x.out[2], b = o.out[3]).out)
+and out_op(a = and(a = x.out[0], b = o.out[1]).out, b = and(a = o.out[2], b = o.out[3]).out)
+and hlt_op(a = and(a = o.out[0], b = o.out[1]).out, b = and(a = o.out[2], b = o.out[3]).out)
+
+or add_sub(a = add.out, b = sub.out)
+or lda_add_sub(a = lda.out, b = add_sub.out)
+// The instructions that use their operand as a memory address.
+or address(a = lda_add_sub.out, b = sta.out)
+// A conditional jump is a jump while its flag is set and a NOP otherwise.
+or conditional(a = and(a = jc.out, b = cf).out, b = and(a = jz.out, b = zf).out)
+or jump(a = jmp.out, b = conditional.out)
+or ldi_jmp(a = ldi.out, b = jump.out)
+or operand(a = address.out, b = ldi_jmp.out)
+
+// ---- The control word ----
+and t2_address(a = t2.out, b = address.out)
+and t3_sta(a = t3.out, b = sta.out)
+and t2_out(a = t2.out, b = out_op.out)
+and t4_add_sub(a = t4.out, b = add_sub.out)
+and t3_lda(a = t3.out, b = lda.out)
+and t2_ldi(a = t2.out, b = ldi.out)
+
+// HLT  halt the clock
+and hlt_line(a = t2.out, b = hlt_op.out)
+output hlt(in = hlt_line.out)
+// MI   memory address register in
+or mi_line(a = t0.out, b = t2_address.out)
+output mi(in = mi_line.out)
+// RI   RAM in
+output ri(in = t3_sta.out)
+// RO   RAM out
+or ro_line(a = t1.out, b = and(a = t3.out, b = lda_add_sub.out).out)
+output ro(in = ro_line.out)
+// IO   instruction register out
+and io_line(a = t2.out, b = operand.out)
+output io(in = io_line.out)
+// II   instruction register in
+output ii(in = t1.out)
+// AI   A register in
+or ai_load(a = t3_lda.out, b = t2_ldi.out)
+or ai_line(a = ai_load.out, b = t4_add_sub.out)
+output ai(in = ai_line.out)
+// AO   A register out
+or ao_line(a = t3_sta.out, b = t2_out.out)
+output ao(in = ao_line.out)
+// EO   ALU (sum) out
+output eo(in = t4_add_sub.out)
+// SU   subtract
+and su_line(a = t4.out, b = sub.out)
+output su(in = su_line.out)
+// BI   B register in
+and bi_line(a = t3.out, b = add_sub.out)
+output bi(in = bi_line.out)
+// OI   output register in
+output oi(in = t2_out.out)
+// CE   program counter enable (count)
+output ce(in = t1.out)
+// CO   program counter out
+output co(in = t0.out)
+// J    jump (program counter in)
+and j_line(a = t2.out, b = jump.out)
+output j(in = j_line.out)
+// FI   flags register in
+output fi(in = t4_add_sub.out)

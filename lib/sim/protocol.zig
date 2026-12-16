@@ -13,6 +13,7 @@ pub const ErrorCode = enum {
     io, // open/read/write failure on `load`/`save`
     memfmt, // the image violates the raw-image rules
     addr, // address >= 2^A
+    race, // compiled engine: a ram's clock raced the data it stores
 
     pub fn tag(self: ErrorCode) []const u8 {
         return switch (self) {
@@ -26,6 +27,7 @@ pub const ErrorCode = enum {
             .io => "E_IO",
             .memfmt => "E_MEMFMT",
             .addr => "E_ADDR",
+            .race => "E_RACE",
         };
     }
 };
@@ -339,6 +341,7 @@ test "tag() for the memory error codes" {
     try t.expectEqualStrings("E_IO", ErrorCode.io.tag());
     try t.expectEqualStrings("E_MEMFMT", ErrorCode.memfmt.tag());
     try t.expectEqualStrings("E_ADDR", ErrorCode.addr.tag());
+    try t.expectEqualStrings("E_RACE", ErrorCode.race.tag());
 }
 
 test "writeHex canonical form" {

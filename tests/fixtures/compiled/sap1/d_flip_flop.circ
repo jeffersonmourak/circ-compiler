@@ -1,0 +1,11 @@
+// D flip-flop: q takes the value of d on the rising edge of clk.
+// Two D latches back to back: the master is open while clk is low and
+// the slave is open while clk is high.
+import d_latch "d_latch.circ"
+
+input d, clk, clr
+
+d_latch master(d = d, en = not(in = clk).out, clr = clr)
+d_latch slave(d = master.q, en = clk, clr = clr)
+
+output q(in = slave.q)

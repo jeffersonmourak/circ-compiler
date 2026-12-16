@@ -1,0 +1,15 @@
+// Output register: holds the number on the display.
+// On the breadboard it feeds an EEPROM that drives four 7-segment
+// digits. Here the host shows the value. It never drives the bus, so
+// its bus enable is tied low.
+import register "register.circ"
+
+input[8] d
+input load, clk, clr
+
+and low(a = load, b = not(in = load).out)
+register held(d = d, load = load, enable = low.out, clk = clk, clr = clr)
+// Nothing reads the bus side; the wire is its unconnected end.
+wire[8] unconnected(in = held.bus)
+
+output[8] q(in = held.q)

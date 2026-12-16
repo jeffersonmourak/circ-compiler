@@ -1,0 +1,83 @@
+# Show the Fibonacci numbers up to 233, forever.
+# The carry of the ADD means the next number passes 255: JC leaves the
+# loop, shows the last number and starts again. Never halts.
+# Addresses 13 and 14 hold the last two numbers.
+#
+# Load it into a session of computer.circ:
+#   cat programs/fibonacci.sim - | circ-compile computer.circ --sim
+# or paste it into the playground's console. Then toggle clock.
+
+set clock 0
+set step 0
+set manual 0
+set write 0
+set reset 1
+set prog 1
+#  0: LDI 1
+set address_switches 0
+set data_switches 0x51
+set write 1
+set write 0
+#  1: STA 14
+set address_switches 1
+set data_switches 0x4e
+set write 1
+set write 0
+#  2: LDI 0
+set address_switches 2
+set data_switches 0x50
+set write 1
+set write 0
+#  3: OUT
+set address_switches 3
+set data_switches 0xe0
+set write 1
+set write 0
+#  4: STA 13
+set address_switches 4
+set data_switches 0x4d
+set write 1
+set write 0
+#  5: ADD 14
+set address_switches 5
+set data_switches 0x2e
+set write 1
+set write 0
+#  6: JC 10
+set address_switches 6
+set data_switches 0x7a
+set write 1
+set write 0
+#  7: STA 14
+set address_switches 7
+set data_switches 0x4e
+set write 1
+set write 0
+#  8: SUB 13
+set address_switches 8
+set data_switches 0x3d
+set write 1
+set write 0
+#  9: JMP 3
+set address_switches 9
+set data_switches 0x63
+set write 1
+set write 0
+# 10: LDA 14
+set address_switches 10
+set data_switches 0x1e
+set write 1
+set write 0
+# 11: OUT
+set address_switches 11
+set data_switches 0xe0
+set write 1
+set write 0
+# 12: JMP 0
+set address_switches 12
+set data_switches 0x60
+set write 1
+set write 0
+
+set prog 0
+set reset 0

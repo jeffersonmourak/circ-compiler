@@ -1,0 +1,62 @@
+# Count up to 255, then down to 0, forever.
+# From the conditional jumps video. JC turns the count around at the
+# top and JZ at the bottom. Never halts.
+#
+# Load it into a session of computer.circ:
+#   cat programs/count.sim - | circ-compile computer.circ --sim
+# or paste it into the playground's console. Then toggle clock.
+
+set clock 0
+set step 0
+set manual 0
+set write 0
+set reset 1
+set prog 1
+#  0: OUT
+set address_switches 0
+set data_switches 0xe0
+set write 1
+set write 0
+#  1: ADD 15
+set address_switches 1
+set data_switches 0x2f
+set write 1
+set write 0
+#  2: JC 4
+set address_switches 2
+set data_switches 0x74
+set write 1
+set write 0
+#  3: JMP 0
+set address_switches 3
+set data_switches 0x60
+set write 1
+set write 0
+#  4: SUB 15
+set address_switches 4
+set data_switches 0x3f
+set write 1
+set write 0
+#  5: OUT
+set address_switches 5
+set data_switches 0xe0
+set write 1
+set write 0
+#  6: JZ 0
+set address_switches 6
+set data_switches 0x80
+set write 1
+set write 0
+#  7: JMP 4
+set address_switches 7
+set data_switches 0x64
+set write 1
+set write 0
+# 15: 1
+set address_switches 15
+set data_switches 0x01
+set write 1
+set write 0
+
+set prog 0
+set reset 0
