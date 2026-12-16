@@ -65,7 +65,7 @@ The compiled `.wasm` artifact exposes a fixed runtime API for hosts (browsers, N
 The artifact intentionally omits several exports that earlier drafts considered:
 
 - `deinit()`, `reset()`, `stop()` — lifecycle controls. Re-instantiating the module covers every use case for `reset`/`deinit`; `stop` would matter only for non-settle-only run modes that don't exist.
-- `getStateSnapshot()`, `getTopology()`, `getPendingEvents()` — bulk introspection returning `(ptr, len)` buffers. The paired getters cover the per-component state case; topology lives in custom sections that the host already has direct access to.
+- `getStateSnapshot()`, `getTopology()`, `getPendingEvents()` — bulk introspection returning `(ptr, len)` buffers. Topology lives in custom sections that the host already has direct access to. The paired getters cover per-component state; a host that reads all of it uses the later `outputBuffer`/`storeOutputs` pair, which returns no owned buffer (see `### Bulk output read` below).
 - `getFileInfo()` — pin-name / source-path metadata. Same information lives in the `circ.topology.v0.full` custom section and in `circ-compile --inspect` output.
 - `freeBuffer()` — companion to the introspection exports above; not needed because no export returns an owned buffer.
 
@@ -74,6 +74,14 @@ A richer surface (`getStateSnapshot`, `getFileInfo`, `freeBuffer`, …) still ex
 The list above records *omissions*, not a promise that the six original exports are the whole surface: topology v03 added the memory export family (`getMemInfo`, `memBuffer`, `memLoad`, `memStore`, `memClear`, `setMemWord`, `getMemValue`, `getMemDefined`) as the first additive extension — see `## Native memories` below.
 
 The `circ_alloc`/`circ_free`/`circ_version`/`circ_analyze`/`circ_compile`/`circ_preview`/`circ_truth_table`/`circ_result_ptr`/`circ_result_len`/`circ_reset` exports belong to the *library* module `libcirc.wasm` ([libcirc.md](libcirc.md)), never to a compiled artifact; an artifact's import set stays `env.debugEnabled`/`env.onDebugLog`.
+
+### Bulk output read
+
+**Decision.** The artifact adds `outputBuffer() → ptr` and `storeOutputs() → count`. The buffer holds one `(value, defined)` pair of u64 per component in component order, is allocated once on the first `outputBuffer()` call, and is filled on every `storeOutputs()`. The values are the paired getters' values. Status codes follow the memory family: `-1` uninitialised or out of memory, `-6` the buffer was never requested.
+
+**Rationale.** A renderer reads every component after every drive. On the SAP-1 showcase (4,894 components) that was 9,788 boundary calls and as many `BigInt` allocations per redraw: 0.47 ms in Chrome and 0.97 ms under bun. One call into a host-visible buffer brings that to 0.20 ms and 0.18 ms, and lets the host compare raw words and keep the values that did not change. The staging-buffer shape is the one `memBuffer` set: the runtime owns the buffer, so no `freeBuffer` is needed.
+
+**Alternatives.** A change log of the components that moved since the last read (less to copy, but a second kind of state for every host to keep in step). Returning `(ptr, len)` per call (needs the `freeBuffer` this API omits). Leaving it to the host to call the getters less often (the renderer needs every wire's value to colour it).
 
 ---
 
