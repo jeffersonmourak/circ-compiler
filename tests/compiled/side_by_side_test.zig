@@ -13,8 +13,6 @@
 //!   then copies the event engine's cells across and goes on;
 //! - a glitch pulse on a ram clock, which only the event engine sees: the
 //!   cells differ with no report, and the test copies them across;
-//! - a memory output the event engine leaves stale against its own cells,
-//!   which the test makes it present again;
 //! - a circuit the event engine itself gives up on.
 //!
 //! A signal that differs for any other reason fails the test.
@@ -69,9 +67,6 @@ const Tally = struct {
     races: u64 = 0,
     /// Steps on which the cells differed with no report.
     glitch_writes: u64 = 0,
-    /// Steps after which an event-engine memory showed a word its cells
-    /// no longer held.
-    stale_reads: u64 = 0,
     /// Steps on which the compiled engine warned that a loop did not settle.
     unsettled: u64 = 0,
     /// True once the event engine ran out of its settle budget.
@@ -81,7 +76,6 @@ const Tally = struct {
         self.steps += other.steps;
         self.races += other.races;
         self.glitch_writes += other.glitch_writes;
-        self.stale_reads += other.stale_reads;
         self.unsettled += other.unsettled;
     }
 };
@@ -132,24 +126,6 @@ const Pair = struct {
         return differed;
     }
 
-    /// The event engine can leave a memory's output stale against its own
-    /// cells: two writes inside one step, the second while the first's
-    /// output event is still queued, and the second's read is dropped as no
-    /// change. Rewriting a cell with what it holds makes the engine present
-    /// the output again. True when any memory was stale.
-    fn healStaleReads(self: *Pair) !bool {
-        var stale = false;
-        for (self.topology.components) |comp| {
-            if (comp.kind != .rom and comp.kind != .ram) continue;
-            const node = self.event.nodeById(comp.id).?;
-            if (self.circuit.readState(node.state_handle).equals(engine.memoryReadOut(self.circuit, node))) continue;
-            stale = true;
-            const cells = engine.memoryCells(node).?;
-            try self.circuit.memoryWriteWord(node, 0, .{ .value = cells.values[0], .defined = cells.defined[0], .width = comp.width });
-        }
-        return stale;
-    }
-
     /// Drive one pin on both engines and compare every signal. Returns false
     /// when the event engine gave up, which ends the run for this circuit.
     fn step(self: *Pair, pin: engine_session.PinRef, value: u64, defined: u64) !bool {
@@ -175,7 +151,6 @@ const Pair = struct {
         // stale with no report. Either way the event engine's cells win.
         if (try self.copyCells() and !raced) self.tally.glitch_writes += 1;
         self.races_seen = self.compiled.machine.race_reports;
-        if (try self.healStaleReads()) self.tally.stale_reads += 1;
 
         var differing: usize = 0;
         for (self.topology.components, 0..) |comp, index| {
@@ -247,7 +222,6 @@ test "the SAP-1 programs settle alike in both engines at every half cycle" {
         // Loading and running a program is free of every allowed divergence.
         try t.expectEqual(@as(u64, 0), tally.races);
         try t.expectEqual(@as(u64, 0), tally.glitch_writes);
-        try t.expectEqual(@as(u64, 0), tally.stale_reads);
         try t.expectEqual(@as(u64, 0), tally.unsettled);
         try t.expect(tally.steps > 12000);
     }
@@ -274,7 +248,6 @@ test "the SAP-1 settles alike under random input steps" {
     // that moves them is seen.
     try t.expectEqual(@as(u64, 610), total.races);
     try t.expectEqual(@as(u64, 0), total.glitch_writes);
-    try t.expectEqual(@as(u64, 1), total.stale_reads);
 }
 
 fn collect(alloc: std.mem.Allocator, dir_path: []const u8, out: *std.ArrayList([]const u8)) !void {
@@ -343,6 +316,5 @@ test "every fixture circuit settles alike under random input steps" {
     try t.expectEqual(@as(usize, 0), unsettled.items.len);
     try t.expectEqual(@as(u64, 0), total.races);
     try t.expectEqual(@as(u64, 0), total.glitch_writes);
-    try t.expectEqual(@as(u64, 0), total.stale_reads);
     try t.expect(total.steps > 700_000);
 }

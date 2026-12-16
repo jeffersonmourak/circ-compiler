@@ -60,7 +60,6 @@ These are all the divergences known. The side-by-side test counts each one rathe
 | A ram race | A fault, as above. On the SAP-1 about one random input step in a hundred races (pokes at `prog`, `write` and the switches); loading and running a program never does. |
 | A glitch pulse on a ram clock | The event engine can see a clock pulse that begins and ends inside one step, and write on it. The compiled engine sees the clock only before and after. This is **not detected**. A sound check would have to flag every step that reaches a ram clock along two paths of different length, which on the SAP-1 is every change of `prog`; it was judged worse than the divergence. In the side-by-side test every such write also raced and was reported; none went unreported. |
 | An oscillator | Both engines fail, each by its own budget, with different messages. |
-| A stale memory output in the event engine | The event engine can leave a memory's `out` showing a word its cells no longer hold: two writes inside one step, the second while the first's output event is still queued. The compiled engine always shows the cell. Seen once in 60,000 random steps on the SAP-1. |
 
 ## Choosing the engine
 
