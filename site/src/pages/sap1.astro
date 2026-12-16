@@ -1,0 +1,22 @@
+---
+// A short address for the SAP-1 showcase: /sap1 forwards to the playground
+// link in src/content/sap1-link.ts. The link lives in the fragment, which no
+// server redirect can carry, so the page itself does the forwarding.
+import { SAP1_FRAGMENT } from '../content/sap1-link.ts';
+const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+const target = `${base}playground/${SAP1_FRAGMENT}`;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The SAP-1 in the playground — circ</title>
+    <meta http-equiv="refresh" content={`0; url=${target}`} />
+    <script is:inline define:vars={{ target }}>location.replace(target);</script>
+  </head>
+  <body>
+    <p><a href={target}>Open Ben Eater's 8-bit computer in the playground</a></p>
+  </body>
+</html>
