@@ -62,6 +62,8 @@ pub const Command = union(enum) {
     quit,
     // Memory verbs (proto=1, additive). Paths are whitespace-free tokens.
     mems,
+    /// `faults`: what the compiled engine has to report.
+    faults,
     load: struct { mem: []const u8, path: []const u8 },
     save: struct { mem: []const u8, path: []const u8 },
     peek: MemAddr,
@@ -113,6 +115,11 @@ pub fn parseLine(alloc: std.mem.Allocator, raw: []const u8) ParseError!Command {
     if (std.mem.eql(u8, verb, "run")) return .run;
     if (std.mem.eql(u8, verb, "reset")) return .reset;
     if (std.mem.eql(u8, verb, "quit")) return .quit;
+
+    if (std.mem.eql(u8, verb, "faults")) {
+        if (it.next() != null) return error.Malformed;
+        return .faults;
+    }
 
     if (std.mem.eql(u8, verb, "mems")) {
         if (it.next() != null) return error.Malformed;
@@ -298,6 +305,8 @@ test "parseLine eval" {
 test "parseLine memory verbs" {
     try t.expect(try parseLine(t.allocator, "mems") == .mems);
     try t.expectError(error.Malformed, parseLine(t.allocator, "mems extra"));
+    try t.expect(try parseLine(t.allocator, "faults") == .faults);
+    try t.expectError(error.Malformed, parseLine(t.allocator, "faults extra"));
 
     const load = try parseLine(t.allocator, "load code prog.bin");
     try t.expectEqualStrings("code", load.load.mem);

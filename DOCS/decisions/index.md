@@ -31,6 +31,7 @@ Each decision follows the format: **decision**, **rationale**, **alternatives**.
 - Loops ordered by the event engine's arrival times, guarded by a side-by-side test
 - Ram sampling by path bounds; an overlap is a race
 - Strict by default; the non-strict undefined-value fallback is provisional
+- The sim protocol names the engine only when it is the compiled one; `--engine-strict`, `faults`
 - A glitch on a ram clock is a known divergence
 
 ### [language.md](language.md)

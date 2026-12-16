@@ -42,6 +42,12 @@ A second engine beside the event engine. [`../compiled-engine.md`](../compiled-e
 
 **Provisional.** The undefined-value behavior is a placeholder. It is marked `PROVISIONAL` in `lib/compiled/machine.zig`, and the maintainer may replace it.
 
+### The sim protocol names the engine only when it is the compiled one
+
+**Decision.** `--engine=compiled` appends `engine=compiled strict=on|off` to the handshake's `ready` line. A session on the event engine prints the line it always has. `--engine-strict=on|off` sets strict, and a `faults` verb lists what the engine met.
+
+**Rationale.** Released `circ-test` bindings match the `ready` line exactly, so a field added for every session would break them against a new compiler. A client that asks for the compiled engine is new by definition and can read two more fields. `--strict` already belongs to `--truth-table`, hence the longer name. A session that is not strict answers `ok` to a step that warned, because the protocol is one reply per command; `faults` is how a client learns of it.
+
 ### A glitch on a ram clock is a known divergence
 
 **Decision.** A clock pulse that begins and ends inside one step is not detected. It is documented as a divergence.

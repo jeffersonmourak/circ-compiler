@@ -34,6 +34,11 @@ pub const Engine = enum { event, compiled };
 
 pub const Options = struct {
     engine: Engine = .event,
+    /// Only the compiled engine reads it. Strict: a ram race or a loop that
+    /// does not settle fails the step. Not strict: the engine warns once per
+    /// place and goes on with the affected values undefined (provisional;
+    /// see DOCS/compiled-engine.md). `faults` lists what it met either way.
+    strict: bool = true,
 };
 
 const Reading = struct { value: u64, defined: u64 };
@@ -53,8 +58,7 @@ const Backend = union(Engine) {
                 errdefer circuit.deinit();
                 return .{ .event = try engine_session.Session.build(arena, circuit, topology) };
             },
-            // Strict: a race or a loop that does not settle is an error.
-            .compiled => return .{ .compiled = try compiled_session.Session.build(arena, topology, true) },
+            .compiled => return .{ .compiled = try compiled_session.Session.build(arena, topology, options.strict) },
         }
     }
 
@@ -311,9 +315,15 @@ pub fn serveWith(
     for (diags) |d| {
         if (d.level == .warning) warnings += 1;
     }
-    try writer.print("ready proto={d} pins={d} warnings={d}\n", .{
+    try writer.print("ready proto={d} pins={d} warnings={d}", .{
         PROTO_VERSION, session.inputs().len + session.outputs().len, warnings,
     });
+    // The event engine's handshake is the line every client has always
+    // read. Only a session that asked for the compiled engine sees more.
+    if (options.engine == .compiled) {
+        try writer.print(" engine=compiled strict={s}", .{if (options.strict) "on" else "off"});
+    }
+    try writer.writeByte('\n');
     try writePinList(writer, session);
     for (diags) |d| {
         if (d.level == .warning) try writeDiag(writer, file_path, d);
@@ -348,7 +358,7 @@ pub fn serveWith(
         };
 
         if (session.failed()) switch (cmd) {
-            .reset, .quit, .pins, .mems => {},
+            .reset, .quit, .pins, .mems, .faults => {},
             else => {
                 try session.writeFailure(writer);
                 try writer.writeByte('\n');
@@ -389,6 +399,7 @@ pub fn serveWith(
             .dump => |which| try doDump(writer, session, which),
             .eval => |e| try doEval(writer, session, e),
             .mems => try doMems(writer, session),
+            .faults => try doFaults(writer, session),
             .load => |l| try doLoad(scratch.allocator(), writer, session, l.mem, l.path),
             .save => |s| try doSave(scratch.allocator(), writer, session, s.mem, s.path),
             .peek => |p| try doPeek(writer, session, p),
@@ -414,6 +425,31 @@ fn resolveMem(writer: anytype, session: *Backend, name: []const u8) !?MemRef {
         try writeErr(writer, .nomem, name);
         return null;
     };
+}
+
+/// `faults <N>` and one `fault <race|nosettle> <message>` line each: the
+/// fault that stopped a strict session, or every place a session that is
+/// not strict has warned about. The event engine has none to list.
+fn doFaults(writer: anytype, session: *Backend) !void {
+    switch (session.*) {
+        .event => try writer.writeAll("faults 0\n"),
+        .compiled => |*s| {
+            const stopped: usize = if (s.machine.fault != null) 1 else 0;
+            const warned = s.machine.warnings.items;
+            try writer.print("faults {d}\n", .{stopped + warned.len});
+            if (s.machine.fault) |fault| try writeFaultLine(writer, s, fault);
+            for (warned) |fault| try writeFaultLine(writer, s, fault);
+        },
+    }
+}
+
+fn writeFaultLine(writer: anytype, session: *const compiled_session.Session, fault: compiled_session.Fault) !void {
+    try writer.print("fault {s} ", .{switch (fault.kind) {
+        .ram_race => "race",
+        .no_converge => "nosettle",
+    }});
+    try session.writeFault(writer, fault);
+    try writer.writeByte('\n');
 }
 
 fn doMems(writer: anytype, session: *Backend) !void {
@@ -1009,7 +1045,11 @@ test "sim: the compiled engine answers the same script with the same lines" {
     defer compiled.deinit(t.allocator);
     try runWith(&event, topology, .{}, script);
     try runWith(&compiled, topology, .{ .engine = .compiled }, script);
-    try t.expectEqualStrings(event.items, compiled.items);
+    // The handshake's first line names the compiled engine; the rest agree.
+    const head = "ready proto=1 pins=3 warnings=0";
+    try t.expect(std.mem.startsWith(u8, event.items, head ++ "\n"));
+    try t.expect(std.mem.startsWith(u8, compiled.items, head ++ " engine=compiled strict=on\n"));
+    try t.expectEqualStrings(event.items[head.len..], compiled.items[head.len + " engine=compiled strict=on".len ..]);
     try t.expect(std.mem.indexOf(u8, compiled.items, "ok 0x1 0x1\n") != null);
 }
 
@@ -1034,9 +1074,41 @@ test "sim: the compiled engine names a loop that does not settle and recovers on
     const topology = full_format.FullTopology{ .components = &osc_components, .connections = &osc_connections };
     try runWith(&buf, topology, .{ .engine = .compiled }, "set enable 0\nget out\nset enable 1\nget out\npins\nreset\nset enable 0\nget out\n");
     const failure = "err E_NOSETTLE a loop of 2 gates at 'gate' did not settle; use the event engine; reset required\n";
-    try t.expectEqualStrings("ready proto=1 pins=2 warnings=0\npin enable in 1\npin out out 1\n" ++
+    try t.expectEqualStrings("ready proto=1 pins=2 warnings=0 engine=compiled strict=on\npin enable in 1\npin out out 1\n" ++
         "ok\nok 0x0 0x1\n" ++ failure ++ failure ++
         "pins 2\npin enable in 1\npin out out 1\nok\nok\nok 0x0 0x1\n", buf.items);
+}
+
+test "sim: faults lists what stopped a strict session, and nothing on the event engine" {
+    var buf: std.ArrayList(u8) = .{};
+    defer buf.deinit(t.allocator);
+    const topology = full_format.FullTopology{ .components = &osc_components, .connections = &osc_connections };
+    try runWith(&buf, topology, .{ .engine = .compiled }, "faults\nset enable 0\nset enable 1\nfaults\nreset\nfaults\n");
+    try t.expect(std.mem.endsWith(u8, buf.items, "faults 0\nok\n" ++
+        "err E_NOSETTLE a loop of 2 gates at 'gate' did not settle; use the event engine; reset required\n" ++
+        "faults 1\nfault nosettle a loop of 2 gates at 'gate' did not settle; use the event engine\n" ++
+        "ok\nfaults 0\n"));
+
+    buf.clearRetainingCapacity();
+    try runWith(&buf, topology, .{}, "faults\n");
+    try t.expect(std.mem.endsWith(u8, buf.items, "pin out out 1\nfaults 0\n"));
+}
+
+test "sim: a session that is not strict warns once per place and goes on" {
+    var buf: std.ArrayList(u8) = .{};
+    defer buf.deinit(t.allocator);
+    const osc = full_format.FullTopology{ .components = &osc_components, .connections = &osc_connections };
+    try runWith(&buf, osc, .{ .engine = .compiled, .strict = false }, "set enable 0\nset enable 1\nget out\nset enable 0\nset enable 1\nfaults\nset enable 0\nget out\n");
+    try t.expectEqualStrings("ready proto=1 pins=2 warnings=0 engine=compiled strict=off\npin enable in 1\npin out out 1\n" ++
+        "ok\nok\nok 0x0 0x0\nok\nok\n" ++
+        "faults 1\nfault nosettle a loop of 2 gates at 'gate' did not settle; use the event engine\n" ++
+        "ok\nok 0x0 0x1\n", buf.items);
+
+    buf.clearRetainingCapacity();
+    const race = full_format.FullTopology{ .components = &race_components, .connections = &race_connections };
+    try runWith(&buf, race, .{ .engine = .compiled, .strict = false }, "set clk 0\nset we 1\nset addr 0\nset clk 1\npeek store 0\nfaults\n");
+    try t.expect(std.mem.endsWith(u8, buf.items, "ok\nok\nok\nok\nok 0x0 0x0\n" ++
+        "faults 1\nfault race ram 'store': its clock rose in the same step that changed what it stores, and the compiled engine cannot tell which came first; use the event engine\n"));
 }
 
 // clk -> ram.clk through and(clk, not(not(clk))), so the edge may come at

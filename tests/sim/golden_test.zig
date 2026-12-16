@@ -124,7 +124,11 @@ fn runFixture(f: Fixture) !void {
     var compiled_fbs = std.io.fixedBufferStream(script);
     var compiled_out: std.ArrayList(u8) = .{};
     try sim_loop.serveWith(alloc, topology, f.root_path, diags.items, preloads.items, compiled_fbs.reader(), compiled_out.writer(alloc), .{ .engine = .compiled });
-    std.testing.expectEqualStrings(out.items, compiled_out.items) catch |err| {
+    // Only the handshake's first line differs: it names the engine.
+    const event_body = out.items[std.mem.indexOfScalar(u8, out.items, '\n').?..];
+    const compiled_body = compiled_out.items[std.mem.indexOfScalar(u8, compiled_out.items, '\n').?..];
+    try std.testing.expect(std.mem.endsWith(u8, compiled_out.items[0 .. compiled_out.items.len - compiled_body.len], " engine=compiled strict=on"));
+    std.testing.expectEqualStrings(event_body, compiled_body) catch |err| {
         std.debug.print("sim golden {s}: the compiled engine's transcript differs\n", .{golden_path});
         return err;
     };
