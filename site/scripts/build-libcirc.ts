@@ -23,8 +23,10 @@ const outWasm = resolve(here, '..', 'public', 'wasm', 'libcirc.wasm');
 const outManifest = resolve(here, '..', 'public', 'wasm', 'libcirc.manifest.json');
 const grammar = resolve(repoRoot, 'lib', 'grammar', 'proto-circ.peg');
 
-// Phase 3's budget (DOCS/libcirc-api.md): 600 KB raw, 200 KB gzip.
-const BUDGET = { bytes: 614400, gzip_bytes: 204800 };
+// The budget (DOCS/libcirc-api.md): 600 KB raw, 215,000 B gzip. The gzip
+// figure was 200 KB until the compiled engine came in
+// (DOCS/decisions/compiled-engine.md).
+const BUDGET = { bytes: 614400, gzip_bytes: 215000 };
 
 console.log('building libcirc.wasm …');
 const zig = spawnSync('zig', ['build', 'libcirc-wasm'], { cwd: repoRoot, encoding: 'utf-8' });

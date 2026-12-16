@@ -1,0 +1,106 @@
+// Ben Eater's 8-bit breadboard computer (the SAP-1), module by module.
+// README.md walks through the design and shows how to program and run it.
+//
+// To see it run in the playground, with the link's two panels:
+//   1. In the Data panel, find the row named reset under INPUT. Switch
+//      it on, then off. (The Reset button at the foot of that panel is
+//      something else: it rebuilds the circuit.)
+//   2. Press Start in the Clock panel.
+//   3. Watch the out row at the end of the Data panel.
+// The playground link carries a program in the RAM that counts on the
+// out pin: up to 255, then down to 0, forever. One count takes 20 clock
+// cycles. carry_flag lights at the top and zero_flag at the bottom.
+//
+// Elsewhere, load a program first. The scripts in programs/ key one in
+// through the switches.
+import clock "clock.circ"
+import register "register.circ"
+import alu "alu.circ"
+import memory_address_register "memory_address_register.circ"
+import memory "ram.circ"
+import program_counter "program_counter.circ"
+import instruction_register "instruction_register.circ"
+import display_register "output_register.circ"
+import flags_register "flags_register.circ"
+import control "control.circ"
+
+// ---- Front panel ----
+// clock is the free-running 555. With manual high, step is the button.
+input clock, step, manual
+input reset
+// Program mode: prog high hands the RAM to the switches, and write
+// stores data_switches at address_switches.
+input prog, write
+input[4] address_switches
+input[8] data_switches
+
+// ---- Clock ----
+clock timing(astable = clock, step = step, manual = manual, hlt = hlt.out)
+wire clk(in = timing.clk)
+
+// ---- Control logic ----
+control logic(opcode = opcode.out, cf = flags.cf, zf = flags.zf, clk = timing.clk_n, clr = reset)
+wire hlt(in = logic.hlt)
+wire mi(in = logic.mi)
+wire ri(in = logic.ri)
+wire ro(in = logic.ro)
+wire io(in = logic.io)
+wire ii(in = logic.ii)
+wire ai(in = logic.ai)
+wire ao(in = logic.ao)
+wire eo(in = logic.eo)
+wire su(in = logic.su)
+wire bi(in = logic.bi)
+wire oi(in = logic.oi)
+wire ce(in = logic.ce)
+wire co(in = logic.co)
+wire j(in = logic.j)
+wire fi(in = logic.fi)
+
+// ---- The modules ----
+program_counter pc(d = bus.out[0..4], count = ce.out, load = j.out, enable = co.out, clk = clk.out, clr = reset)
+memory_address_register mar(d = bus.out[0..4], load = mi.out, clk = clk.out, clr = reset, prog = prog, switches = address_switches)
+memory mem(addr = mar.addr, d = bus.out, write = ri.out, enable = ro.out, clk = clk.out, prog = prog, button = write, switches = data_switches)
+instruction_register ir(d = bus.out, load = ii.out, enable = io.out, clk = clk.out, clr = reset)
+wire[4] opcode(in = ir.opcode)
+register a(d = bus.out, load = ai.out, enable = ao.out, clk = clk.out, clr = reset)
+register b(d = bus.out, load = bi.out, enable = gnd.out, clk = clk.out, clr = reset)
+alu sum(a = a.q, b = b.q, subtract = su.out, enable = eo.out)
+flags_register flags(carry = sum.carry, zero = sum.zero, load = fi.out, clk = clk.out, clr = reset)
+display_register display(d = bus.out, load = oi.out, clk = clk.out, clr = reset)
+
+// ---- The bus ----
+// Eight wires every module shares. On the breadboard only one 74LS245
+// drives them at a time. Here each module drives zeros while it is not
+// enabled, and the bus is the OR of them all.
+and gnd(a = reset, b = not(in = reset).out)
+wire[4] gnd4(in = {gnd.out, gnd.out, gnd.out, gnd.out})
+// The B register can drive the bus on the breadboard, but no
+// instruction asks it to. Its enable is tied low.
+wire[8] b_unconnected(in = b.bus)
+
+or bus_pc_ir[4](a = pc.bus, b = ir.bus)
+wire[4] bus_low(in = bus_pc_ir.out)
+or bus_a_sum[8](a = a.bus, b = sum.bus)
+or bus_wide[8](a = bus_a_sum.out, b = mem.bus)
+or bus_all[8](a = bus_wide.out, b = {bus_low.out, gnd4.out})
+wire[8] bus(in = bus_all.out)
+
+// ---- The LEDs ----
+output[8] bus_leds(in = bus.out)
+output[4] pc_leds(in = pc.q)
+output[4] mar_leds(in = mar.addr)
+output[8] ram_leds(in = mem.data)
+output[8] ir_leds(in = ir.q)
+output[8] a_leds(in = a.q)
+output[8] b_leds(in = b.q)
+output[8] sum_leds(in = sum.sum)
+output carry(in = sum.carry)
+output carry_flag(in = flags.cf)
+output zero_flag(in = flags.zf)
+output[3] step_leds(in = logic.step)
+output[16] control_word(in = {fi.out, j.out, co.out, ce.out, oi.out, bi.out, su.out, eo.out, ao.out, ai.out, ii.out, io.out, ro.out, ri.out, mi.out, hlt.out})
+output clk_led(in = clk.out)
+
+// ---- The display ----
+output[8] out(in = display.q)

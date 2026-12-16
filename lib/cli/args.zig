@@ -42,6 +42,10 @@ pub const truth_table_cap_default: u8 = 16;
 /// Fixed capacity for `--mem` flags so `parse` stays allocator-free.
 pub const MAX_MEM_PRELOADS: u8 = 16;
 
+/// The engine behind `--sim`. `event` is timing-accurate and the default;
+/// `compiled` gives settled values only (DOCS/compiled-engine.md).
+pub const SimEngine = enum { event, compiled };
+
 /// One `--mem=<name>=<path>`: an image file to load into the named root
 /// memory before `--sim` or `--truth-table` runs. Both slices borrow argv,
 /// like `output_path`.
@@ -65,6 +69,11 @@ pub const Args = struct {
     truth_table_cap: u8 = truth_table_cap_default,
     mem_preloads: [MAX_MEM_PRELOADS]MemPreload = undefined,
     mem_preload_count: u8 = 0,
+    /// `--engine=`: which engine `--sim` runs on.
+    sim_engine: SimEngine = .event,
+    /// `--engine-strict=`: whether a fault of the compiled engine is an error.
+    sim_engine_strict: bool = true,
+    sim_engine_strict_given: bool = false,
 
     pub fn memPreloads(self: *const Args) []const MemPreload {
         return self.mem_preloads[0..self.mem_preload_count];
@@ -115,6 +124,15 @@ pub const help_text =
     \\    --mem=<name>=<path>             Load a raw image file into the root memory declared as
     \\                                    <name> (rom or ram) before driving the circuit. Repeatable
     \\                                    (max 16). Bad names, files, or images exit 2 on stderr.
+    \\
+    \\  Sim-only:
+    \\    --engine=event|compiled         The engine that runs the circuit. Default 'event', which
+    \\                                    models every gate delay. 'compiled' gives the settled value
+    \\                                    of every signal after each step and nothing in between; a
+    \\                                    ram race or a loop that does not settle is an error there.
+    \\    --engine-strict=on|off          With --engine=compiled. 'on' (default): such a fault fails
+    \\                                    the step. 'off': the engine warns once per place and goes
+    \\                                    on with the affected values undefined; 'faults' lists them.
     \\
     \\  Truth-table-only:
     \\    --format=markdown|csv|json      Output format. Default 'markdown'. CSV uses 0/1/? cells;
@@ -270,6 +288,20 @@ pub fn parse(argv: []const []const u8) ParseError!Args {
             args.truth_table_cap = @intCast(parsed_cap);
             continue;
         }
+        if (std.mem.startsWith(u8, token, "--engine=")) {
+            args.sim_engine = std.meta.stringToEnum(SimEngine, token["--engine=".len..]) orelse return error.InvalidFlagValue;
+            continue;
+        }
+        if (std.mem.startsWith(u8, token, "--engine-strict=")) {
+            const value = token["--engine-strict=".len..];
+            if (std.mem.eql(u8, value, "on")) {
+                args.sim_engine_strict = true;
+            } else if (std.mem.eql(u8, value, "off")) {
+                args.sim_engine_strict = false;
+            } else return error.InvalidFlagValue;
+            args.sim_engine_strict_given = true;
+            continue;
+        }
         if (std.mem.startsWith(u8, token, "--mem=")) {
             // Split at the first '=' after the prefix so paths may contain '='.
             const rest = token["--mem=".len..];
@@ -310,6 +342,9 @@ pub fn parse(argv: []const []const u8) ParseError!Args {
     if (args.truth_table_verbose and args.mode != .truth_table) return error.InvalidFlagValue;
     if (args.truth_table_cap != truth_table_cap_default and args.mode != .truth_table) return error.InvalidFlagValue;
     if (args.mem_preload_count != 0 and args.mode != .sim and args.mode != .truth_table) return error.InvalidFlagValue;
+    if (args.sim_engine != .event and args.mode != .sim) return error.InvalidFlagValue;
+    // The event engine has no strict setting to turn on or off.
+    if (args.sim_engine_strict_given and args.sim_engine != .compiled) return error.InvalidFlagValue;
 
     return args;
 }
@@ -548,6 +583,7 @@ test "cli_args_help_text_mentions_every_mode_and_flag" {
         "-Werror",      "--expand-macros", "--color=",        "--format=",
         "--strict",     "--verbose",      "--truth-table-format=", "--truth-table-cap=",
         "--version",    "--sim",          "--mem=",
+        "--engine=",    "--engine-strict=",
     };
     inline for (needles) |needle| {
         try std.testing.expect(std.mem.indexOf(u8, help_text, needle) != null);
@@ -677,4 +713,25 @@ test "cli_args_mem_rejects_outside_sim_and_truth_table" {
     try std.testing.expectError(error.InvalidFlagValue, parse(&.{ "circ-compile", "in.circ", "-o", "out.wasm", "--mem=code=a.bin" }));
     _ = try parse(&.{ "circ-compile", "in.circ", "--sim", "--mem=code=a.bin" });
     _ = try parse(&.{ "circ-compile", "in.circ", "--truth-table", "--mem=code=a.bin" });
+}
+
+test "cli_args_engine_selects_the_sim_engine" {
+    const default = try parse(&.{ "circ-compile", "in.circ", "--sim" });
+    try std.testing.expectEqual(SimEngine.event, default.sim_engine);
+    const compiled = try parse(&.{ "circ-compile", "in.circ", "--sim", "--engine=compiled" });
+    try std.testing.expectEqual(SimEngine.compiled, compiled.sim_engine);
+    const event = try parse(&.{ "circ-compile", "in.circ", "--engine=event", "--sim" });
+    try std.testing.expectEqual(SimEngine.event, event.sim_engine);
+    try std.testing.expectError(error.InvalidFlagValue, parse(&.{ "circ-compile", "in.circ", "--sim", "--engine=fast" }));
+    try std.testing.expect(compiled.sim_engine_strict);
+    const lenient = try parse(&.{ "circ-compile", "in.circ", "--sim", "--engine=compiled", "--engine-strict=off" });
+    try std.testing.expect(!lenient.sim_engine_strict);
+    const strict = try parse(&.{ "circ-compile", "in.circ", "--sim", "--engine-strict=on", "--engine=compiled" });
+    try std.testing.expect(strict.sim_engine_strict);
+    try std.testing.expectError(error.InvalidFlagValue, parse(&.{ "circ-compile", "in.circ", "--sim", "--engine=compiled", "--engine-strict=maybe" }));
+    try std.testing.expectError(error.InvalidFlagValue, parse(&.{ "circ-compile", "in.circ", "--sim", "--engine-strict=off" }));
+    try std.testing.expectError(error.InvalidFlagValue, parse(&.{ "circ-compile", "in.circ", "--sim", "--engine=event", "--engine-strict=on" }));
+    // The flag means nothing outside --sim.
+    try std.testing.expectError(error.InvalidFlagValue, parse(&.{ "circ-compile", "in.circ", "--truth-table", "--engine=compiled" }));
+    try std.testing.expectError(error.InvalidFlagValue, parse(&.{ "circ-compile", "in.circ", "-o", "out.wasm", "--engine=compiled" }));
 }

@@ -7,6 +7,7 @@ const serializer = @import("serializer");
 const full_serializer = @import("full_serializer");
 const full_format = @import("full_format");
 const section_writer = @import("section_writer");
+const compiled = @import("compiled");
 const runtime_embed = @import("runtime_embed");
 const layout = @import("layout");
 const layout_orchestrator = @import("layout_orchestrator");
@@ -42,8 +43,9 @@ pub fn buildTopology(allocator: std.mem.Allocator, front: *const Front, failure:
     return full_serializer.buildFromModule(allocator, &front.ir_module) catch |err| return failWith(failure, .topology_build, err);
 }
 
-/// The self-contained `.wasm` artifact: the embedded runtime plus both
-/// topology sections, byte-identical to what `circ-compile -o` writes.
+/// The self-contained `.wasm` artifact: the embedded runtime, both topology
+/// sections and the CHIP program, byte-identical to what `circ-compile -o`
+/// writes.
 pub fn compile(allocator: std.mem.Allocator, front: *const Front, failure: ?*Failure) Failed![]u8 {
     const min_bytes = blk: {
         if (front.project) |*project| {
@@ -61,7 +63,16 @@ pub fn compile(allocator: std.mem.Allocator, front: *const Front, failure: ?*Fai
     };
     defer allocator.free(full_bytes);
 
-    return section_writer.combineTwo(allocator, runtime_embed.runtime_wasm, min_bytes, full_bytes) catch |err| return failWith(failure, .wasm_assembly, err);
+    const with_topology = section_writer.combineTwo(allocator, runtime_embed.runtime_wasm, min_bytes, full_bytes) catch |err| return failWith(failure, .wasm_assembly, err);
+    defer allocator.free(with_topology);
+
+    // The compiled engine's program, built from the same flat topology the
+    // event engine reads, so the two can never describe different circuits.
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
+    const program = compiled.compile.fromMin(program_arena.allocator(), min_bytes) catch |err| return failWith(failure, .wasm_assembly, err);
+    const program_bytes = compiled.program.encode(program_arena.allocator(), program) catch |err| return failWith(failure, .wasm_assembly, err);
+    return section_writer.appendSection(allocator, with_topology, compiled.program.SECTION_NAME, program_bytes) catch |err| return failWith(failure, .wasm_assembly, err);
 }
 
 pub fn buildLayout(allocator: std.mem.Allocator, topology: full_format.FullTopology, opts: layout.LayoutOptions, failure: ?*Failure) Failed!layout.LayoutGrid {

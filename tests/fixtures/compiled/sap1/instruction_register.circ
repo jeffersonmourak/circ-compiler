@@ -1,0 +1,17 @@
+// Instruction register: holds the instruction being executed.
+// The high four bits are the opcode and go to the control logic. The
+// low four bits are the operand and are the only part that can go back
+// onto the bus.
+// On the breadboard: the same build as the A register.
+import register "register.circ"
+
+input[8] d
+input load, enable, clk, clr
+
+register held(d = d, load = load, enable = enable, clk = clk, clr = clr)
+
+wire[8] instruction(in = held.q)
+wire[8] driven(in = held.bus)
+output[8] q(in = instruction.out)
+output[4] opcode(in = instruction.out[4..8])
+output[4] bus(in = driven.out[0..4])

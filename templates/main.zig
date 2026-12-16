@@ -3,6 +3,8 @@ const compiled = @import("compiled.zig");
 const engine = @import("circuit.zig");
 const memory = @import("memory.zig");
 const interpreter = @import("interpreter.zig");
+// The compiled engine (`compiled` already names the legacy emit module).
+const chip = @import("compiled");
 
 // In the old pipeline, compiled.zig does not export `is_prebuilt_runtime`.
 // For the pre-built WASM, we will provide a dummy compiled.zig that exports it.
@@ -13,6 +15,92 @@ pub var topo_len: u32 = 0;
 
 var runtime_circuit: engine.Circuit = undefined;
 var runtime_initialized: bool = false;
+
+// ---------------------------------------------------------------------------
+// The compiled engine. A host that wants it copies the artifact's
+// `circ.program.v0` section (a CHIP program) through `program_alloc`, calls
+// `selectEngine(1, strict)`, and then `init` as usual. Every other export
+// keeps its meaning and its status codes; only the engine behind it changes.
+// The event engine stays the default and is the one that models time.
+// ---------------------------------------------------------------------------
+
+const EngineKind = enum(i32) { event = 0, compiled = 1 };
+
+var program_ptr: ?[*]const u8 = null;
+var program_len: u32 = 0;
+var engine_kind: EngineKind = .event;
+var engine_strict: bool = true;
+var machine: chip.Machine = undefined;
+/// Nodes the host can address: the same count under either engine.
+var node_count: usize = 0;
+
+fn program_alloc_impl(len: i32) callconv(.c) i32 {
+    if (len < 0) return -1;
+    const buf = memory.allocator.alloc(u8, @intCast(len)) catch return -1;
+    program_ptr = buf.ptr;
+    program_len = @intCast(len);
+    return @intCast(@intFromPtr(buf.ptr));
+}
+
+/// Choose the engine `init` builds: 0 the event engine, 1 the compiled one.
+/// `strict` matters to the compiled engine alone: non-zero makes a ram race
+/// or a loop that does not settle fail the step; zero records a warning and
+/// continues with the affected values undefined. Returns 0; -1 after `init`
+/// or for an unknown engine; -2 when the compiled engine is asked for and no
+/// program was loaded.
+fn selectEngine_impl(kind: i32, strict: i32) callconv(.c) i32 {
+    if (runtime_initialized) return -1;
+    switch (kind) {
+        0 => engine_kind = .event,
+        1 => {
+            if (program_ptr == null) return -2;
+            engine_kind = .compiled;
+        },
+        else => return -1,
+    }
+    engine_strict = strict != 0;
+    return 0;
+}
+
+/// The engine in use: 0 event, 1 compiled.
+fn getEngine_impl() callconv(.c) i32 {
+    return @intFromEnum(engine_kind);
+}
+
+/// How many faults the compiled engine has to report: under strict, 1 once
+/// a step has failed; otherwise one per place warned about. Always 0 on the
+/// event engine.
+fn engineFaultCount_impl() callconv(.c) i32 {
+    if (!runtime_initialized or engine_kind != .compiled) return 0;
+    if (machine.fault != null) return 1;
+    return @intCast(machine.warnings.items.len);
+}
+
+/// Fault `index`, packed: kind in bits 56..63 (1 a ram race, 2 a loop that
+/// did not settle), the loop's gate count in bits 32..55, and the node id of
+/// the ram, or of a gate inside the loop, in bits 0..31. -1 out of range.
+fn engineFault_impl(index: i32) callconv(.c) i64 {
+    if (index < 0 or index >= engineFaultCount_impl()) return -1;
+    const fault = machine.fault orelse machine.warnings.items[@intCast(index)];
+    return (@as(i64, @intFromEnum(fault.kind)) << 56) | (@as(i64, @min(fault.size, 0xFF_FFFF)) << 32) | @as(i64, fault.comp);
+}
+
+fn machineStep(result: chip.machine.Error!void) bool {
+    result catch |err| switch (err) {
+        // A strict fault traps like an exhausted settle budget, so a host
+        // that ignores status codes cannot read on unaware.
+        error.Fault => @trap(),
+        error.OutOfMemory => return false,
+    };
+    return true;
+}
+
+fn machineMemory(component_id: i32) ?u32 {
+    if (!runtime_initialized or component_id < 0) return null;
+    const id: u32 = @intCast(component_id);
+    if (id >= node_count) return null;
+    return machine.memoryIndex(id);
+}
 
 /// Per-memory staging buffer for `memBuffer`/`memLoad`/`memStore`, indexed
 /// by node position. Allocated once per memory on first `memBuffer` call
@@ -29,6 +117,16 @@ fn topology_alloc_impl(len: i32) callconv(.c) i32 {
 
 fn init_impl() callconv(.c) void {
     if (runtime_initialized) return;
+    if (engine_kind == .compiled) {
+        const bytes = (program_ptr orelse return)[0..program_len];
+        const program = chip.program.decode(memory.allocator, bytes) catch return;
+        machine = chip.Machine.init(memory.allocator, program, engine_strict) catch return;
+        node_count = program.componentCount();
+        mem_staging = memory.allocator.alloc(?[]u8, node_count) catch return;
+        @memset(mem_staging, null);
+        runtime_initialized = true;
+        return;
+    }
     runtime_circuit = engine.Circuit.init() catch return;
 
     if (topo_ptr) |ptr| {
@@ -43,6 +141,7 @@ fn init_impl() callconv(.c) void {
         return;
     };
     @memset(mem_staging, null);
+    node_count = runtime_circuit.nodes.items.len;
 
     runtime_initialized = true;
 }
@@ -77,6 +176,11 @@ fn imageStatus(err: anyerror) i32 {
 }
 
 fn getMemInfo_impl(component_id: i32) callconv(.c) i32 {
+    if (engine_kind == .compiled) {
+        const mem = machine.program.mems[machineMemory(component_id) orelse return -1];
+        const kind: i32 = interpreter.memKindByte(if (mem.ram) .ram else .rom);
+        return (kind << 16) | (@as(i32, mem.width) << 8) | mem.addr_width;
+    }
     const comp = memNode(component_id) orelse return -1;
     const kind: i32 = interpreter.memKindByte(comp.kind.memory.mode);
     const data_width: i32 = comp.state_handle.tier;
@@ -85,6 +189,14 @@ fn getMemInfo_impl(component_id: i32) callconv(.c) i32 {
 }
 
 fn memBuffer_impl(component_id: i32) callconv(.c) i32 {
+    if (engine_kind == .compiled) {
+        const mem = machine.program.mems[machineMemory(component_id) orelse return -1];
+        const slot = &mem_staging[@intCast(component_id)];
+        if (slot.* == null) {
+            slot.* = memory.allocator.alloc(u8, engine.memimage.maxImageSize(mem.width, mem.addr_width)) catch return -1;
+        }
+        return @intCast(@intFromPtr(slot.*.?.ptr));
+    }
     const comp = memNode(component_id) orelse return -1;
     const id: usize = @intCast(component_id);
     if (mem_staging[id] == null) {
@@ -95,6 +207,16 @@ fn memBuffer_impl(component_id: i32) callconv(.c) i32 {
 }
 
 fn memLoad_impl(component_id: i32, len: i32) callconv(.c) i32 {
+    if (engine_kind == .compiled) {
+        const index = machineMemory(component_id) orelse return -1;
+        if (machine.fault != null) @trap();
+        const staging = mem_staging[@intCast(component_id)] orelse return -6;
+        if (len < 0 or @as(usize, @intCast(len)) > staging.len) return -5;
+        const mem = machine.program.mems[index];
+        const cells = &machine.mems[index];
+        _ = engine.memimage.decode(staging[0..@intCast(len)], mem.width, mem.addr_width, cells.values, cells.defined) catch |err| return imageStatus(err);
+        return if (machineStep(machine.memoryChanged(index))) 0 else -1;
+    }
     const comp = memNode(component_id) orelse return -1;
     const staging = mem_staging[@intCast(component_id)] orelse return -6;
     if (len < 0) return -5;
@@ -105,6 +227,13 @@ fn memLoad_impl(component_id: i32, len: i32) callconv(.c) i32 {
 }
 
 fn memStore_impl(component_id: i32) callconv(.c) i32 {
+    if (engine_kind == .compiled) {
+        const index = machineMemory(component_id) orelse return -1;
+        if (machine.fault != null) return -1;
+        const staging = mem_staging[@intCast(component_id)] orelse return -6;
+        const cells = &machine.mems[index];
+        return @intCast(engine.memimage.encode(cells.values, cells.defined, machine.program.mems[index].width, staging));
+    }
     if (runtime_initialized and runtime_circuit.settle_failed) return -1;
     const comp = memNode(component_id) orelse return -1;
     const staging = mem_staging[@intCast(component_id)] orelse return -6;
@@ -113,12 +242,30 @@ fn memStore_impl(component_id: i32) callconv(.c) i32 {
 }
 
 fn memClear_impl(component_id: i32) callconv(.c) i32 {
+    if (engine_kind == .compiled) {
+        const index = machineMemory(component_id) orelse return -1;
+        if (machine.fault != null) @trap();
+        @memset(machine.mems[index].values, 0);
+        @memset(machine.mems[index].defined, 0);
+        return if (machineStep(machine.memoryChanged(index))) 0 else -1;
+    }
     const comp = memNode(component_id) orelse return -1;
     runtime_circuit.memoryClear(comp) catch |err| return imageStatus(err);
     return 0;
 }
 
 fn setMemWord_impl(component_id: i32, addr: i32, value: i64, defined: i64) callconv(.c) i32 {
+    if (engine_kind == .compiled) {
+        const index = machineMemory(component_id) orelse return -1;
+        const cells = &machine.mems[index];
+        if (addr < 0 or @as(usize, @intCast(addr)) >= cells.values.len) return -7;
+        if (machine.fault != null) @trap();
+        const mask = chip.program.widthMask(machine.program.mems[index].width);
+        const d: u64 = @as(u64, @bitCast(defined)) & mask;
+        cells.defined[@intCast(addr)] = d;
+        cells.values[@intCast(addr)] = @as(u64, @bitCast(value)) & d;
+        return if (machineStep(machine.memoryChanged(index))) 0 else -1;
+    }
     const comp = memNode(component_id) orelse return -1;
     if (addr < 0) return -7;
     const index: usize = @intCast(addr);
@@ -132,7 +279,18 @@ fn setMemWord_impl(component_id: i32, addr: i32, value: i64, defined: i64) callc
     return 0;
 }
 
+fn machineCell(component_id: i32, addr: i32) ?usize {
+    const index = machineMemory(component_id) orelse return null;
+    if (machine.fault != null or addr < 0) return null;
+    if (@as(usize, @intCast(addr)) >= machine.mems[index].values.len) return null;
+    return index;
+}
+
 fn getMemValue_impl(component_id: i32, addr: i32) callconv(.c) i64 {
+    if (engine_kind == .compiled) {
+        const index = machineCell(component_id, addr) orelse return 0;
+        return @bitCast(machine.mems[index].values[@intCast(addr)]);
+    }
     if (runtime_initialized and runtime_circuit.settle_failed) return 0;
     const comp = memNode(component_id) orelse return 0;
     const cells = engine.memoryCells(comp) orelse return 0;
@@ -143,6 +301,10 @@ fn getMemValue_impl(component_id: i32, addr: i32) callconv(.c) i64 {
 }
 
 fn getMemDefined_impl(component_id: i32, addr: i32) callconv(.c) i64 {
+    if (engine_kind == .compiled) {
+        const index = machineCell(component_id, addr) orelse return 0;
+        return @bitCast(machine.mems[index].defined[@intCast(addr)]);
+    }
     if (runtime_initialized and runtime_circuit.settle_failed) return 0;
     const comp = memNode(component_id) orelse return 0;
     const cells = engine.memoryCells(comp) orelse return 0;
@@ -154,6 +316,10 @@ fn getMemDefined_impl(component_id: i32, addr: i32) callconv(.c) i64 {
 
 fn run_impl() callconv(.c) void {
     if (!runtime_initialized) return;
+    if (engine_kind == .compiled) {
+        _ = machineStep(machine.run());
+        return;
+    }
     runtime_circuit.propagate() catch |err| {
         if (err == error.NoSettle) @trap();
         return;
@@ -164,6 +330,7 @@ fn run_impl() callconv(.c) void {
 /// The void drive/run ABI traps on exhaustion so older hosts cannot ignore it.
 fn getSimulationStatus_impl() callconv(.c) i32 {
     if (!runtime_initialized) return -1;
+    if (engine_kind == .compiled) return if (machine.fault != null) 1 else 0;
     return if (runtime_circuit.settle_failed) 1 else 0;
 }
 
@@ -177,7 +344,12 @@ const PIN_DRIVEN: i32 = -8;
 fn setPin_impl(component_id: i32, value: i64, defined: i64) callconv(.c) i32 {
     if (!runtime_initialized or component_id < 0) return PIN_REFUSED;
     const id: u32 = @intCast(component_id);
-    if (id >= runtime_circuit.nodes.items.len) return PIN_REFUSED;
+    if (id >= node_count) return PIN_REFUSED;
+    if (engine_kind == .compiled) {
+        if ((machine.program.flags[id] & chip.program.FLAG_INPUT) == 0) return PIN_REFUSED;
+        if (!machine.settable(id)) return PIN_DRIVEN;
+        return if (machineStep(machine.drive(id, @bitCast(value), @bitCast(defined)))) 0 else PIN_REFUSED;
+    }
 
     const comp = runtime_circuit.nodes.items[id];
     if (comp.kind != .input_pin_gate) return PIN_REFUSED;
@@ -195,7 +367,9 @@ fn setPin_impl(component_id: i32, value: i64, defined: i64) callconv(.c) i32 {
 fn getOutputValue_impl(component_id: i32) callconv(.c) i64 {
     if (!runtime_initialized or component_id < 0) return 0;
     const id: u32 = @intCast(component_id);
-    if (id >= runtime_circuit.nodes.items.len) return 0;
+    if (id >= node_count) return 0;
+    // A failed engine reads as undefined, whichever engine it is.
+    if (engine_kind == .compiled) return if (machine.fault != null) 0 else @bitCast(machine.read(id).value);
 
     const comp = runtime_circuit.nodes.items[id];
     return @bitCast(runtime_circuit.readState(comp.state_handle).value);
@@ -204,7 +378,8 @@ fn getOutputValue_impl(component_id: i32) callconv(.c) i64 {
 fn getOutputDefined_impl(component_id: i32) callconv(.c) i64 {
     if (!runtime_initialized or component_id < 0) return 0;
     const id: u32 = @intCast(component_id);
-    if (id >= runtime_circuit.nodes.items.len) return 0;
+    if (id >= node_count) return 0;
+    if (engine_kind == .compiled) return if (machine.fault != null) 0 else @bitCast(machine.read(id).defined);
 
     const comp = runtime_circuit.nodes.items[id];
     return @bitCast(runtime_circuit.readState(comp.state_handle).defined);
@@ -220,7 +395,7 @@ var output_staging: ?[]u64 = null;
 fn outputBuffer_impl() callconv(.c) i32 {
     if (!runtime_initialized) return -1;
     if (output_staging == null) {
-        output_staging = memory.allocator.alloc(u64, runtime_circuit.nodes.items.len * 2) catch return -1;
+        output_staging = memory.allocator.alloc(u64, node_count * 2) catch return -1;
     }
     return @intCast(@intFromPtr(output_staging.?.ptr));
 }
@@ -232,6 +407,14 @@ fn outputBuffer_impl() callconv(.c) i32 {
 fn storeOutputs_impl() callconv(.c) i32 {
     if (!runtime_initialized) return -1;
     const staging = output_staging orelse return -6;
+    if (engine_kind == .compiled) {
+        const failed = machine.fault != null;
+        for (machine.program.slot_of, 0..) |slot, i| {
+            staging[2 * i] = if (failed) 0 else machine.v[slot];
+            staging[2 * i + 1] = if (failed) 0 else machine.d[slot];
+        }
+        return @intCast(node_count);
+    }
     for (runtime_circuit.nodes.items, 0..) |comp, i| {
         const state = runtime_circuit.readState(comp.state_handle);
         staging[2 * i] = state.value;
@@ -244,6 +427,11 @@ comptime {
     if (is_prebuilt) {
         @export(&topology_alloc_impl, .{ .name = "topology_alloc", .linkage = .strong });
         @export(&init_impl, .{ .name = "init", .linkage = .strong });
+        @export(&program_alloc_impl, .{ .name = "program_alloc", .linkage = .strong });
+        @export(&selectEngine_impl, .{ .name = "selectEngine", .linkage = .strong });
+        @export(&getEngine_impl, .{ .name = "getEngine", .linkage = .strong });
+        @export(&engineFaultCount_impl, .{ .name = "engineFaultCount", .linkage = .strong });
+        @export(&engineFault_impl, .{ .name = "engineFault", .linkage = .strong });
         @export(&run_impl, .{ .name = "run", .linkage = .strong });
         @export(&getSimulationStatus_impl, .{ .name = "getSimulationStatus", .linkage = .strong });
         @export(&setPin_impl, .{ .name = "setPin", .linkage = .strong });

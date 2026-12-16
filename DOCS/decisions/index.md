@@ -24,6 +24,18 @@ Each decision follows the format: **decision**, **rationale**, **alternatives**.
 - Deliberately omitted: `deinit`, `reset`, `stop`, `getStateSnapshot`, `getTopology`, `getPendingEvents`, `getFileInfo`, `freeBuffer`
 - Native memories (engine kind + mode, cell planes, raw image format, replace-all load, the eight memory exports, topology v03 records, `--sim` preloads and verbs, tooling policy, `--inspect`)
 
+### [compiled-engine.md](compiled-engine.md)
+- A second engine beside the event engine, which stays the default
+- Settled values after each step, nothing in between
+- CHIP (Circ Hardware Intermediate Program): the compiler emits it as `circ.program.v0`, the runtime interprets it
+- Loops ordered by the event engine's arrival times, guarded by a side-by-side test
+- Ram sampling by path bounds; an overlap is a race
+- Strict by default; the non-strict undefined-value fallback is provisional
+- The sim protocol names the engine only when it is the compiled one; `--engine-strict`, `faults`
+- The playground offers the compiled engine as a setting and runs it not strict; faults polled once a frame
+- `libcirc.wasm` gzip budget raised to 215,000 bytes
+- A glitch on a ram clock is a known divergence
+
 ### [language.md](language.md)
 - Sub-circuits emit a flat topology binary at serialize time
 - Source-path debug info lives in `circ.topology.v0.full`, not on `Component`
@@ -82,6 +94,8 @@ Each decision follows the format: **decision**, **rationale**, **alternatives**.
 - Two debounces, a sequence counter per stage (claimed at fire time, guarded at every await, last good output dimmed)
 - A share link carries the source in the fragment, under two keys (`#src=` deflate, `#src0=` plain, an 8 KB cap, failures as values)
 - A share link records the panels its sharer had open (`&ui=`, plain tokens under the same cap; opens and never closes, never starts the clock)
+- A share link's engine (`compiled`) holds for the project it opens and is never saved
+- The Clock panel's maximum is the engine's: 10 kHz on the event engine, 100 kHz on the compiled engine
 - The fragment is scrubbed at parse time, before anything can read it (a classic inline script beats every deferred module; one-rule-at-a-time precedence)
 - Scratch projects are flat, capped three ways, and never hold shipped text (ids for content, LRU eviction that spares the active project)
 - The first edit forks a shipped example into your own project (fork on change, not on diff; a shared link arrives as your own project)

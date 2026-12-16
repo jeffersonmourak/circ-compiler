@@ -14,6 +14,20 @@ command maps 1:1 onto the artifact's WASM exports (see
 `save` → `memStore`, `poke` → `setMemWord`, `peek` → `getMemValue`/`getMemDefined`,
 `clear` → `memClear`.
 
+`--engine=compiled` serves the same protocol on the compiled engine, which
+gives the settled value of every signal after each step and nothing in
+between ([`compiled-engine.md`](compiled-engine.md)). The default,
+`--engine=event`, is the timing-accurate engine. Commands, replies and values
+are the same on both; the handshake, the two failures and the `faults` verb
+below are what differ.
+
+`--engine-strict=on|off` goes with `--engine=compiled` and is refused without
+it. `on`, the default, makes a ram race or a loop that does not settle an
+error. `off` lets the session go on: the engine warns once per place, the
+affected values become undefined (the loop's signals, or the ram cells the
+write could have reached), and `set` still answers `ok`. Ask `faults` to
+learn what happened. The undefined-value behavior is provisional.
+
 ## Transport and framing
 
 - Line-oriented and synchronous: write one command per line to stdin; the
@@ -35,6 +49,14 @@ ready proto=1 pins=3 warnings=0
 pin a in 1
 pin b in 1
 pin out out 1
+```
+
+A session on the compiled engine says so on the same line, after the fields
+above. A session on the event engine never carries these two fields, so a
+client that reads only the first three keeps working:
+
+```
+ready proto=1 pins=3 warnings=0 engine=compiled strict=on
 ```
 
 `pin <name> <in|out> <width>`. A circuit with hard errors leaves no session to
@@ -81,6 +103,7 @@ diag error syntax in.circ:2:1 unexpected input; expected a declaration
 | `eval <assign...> => <query...>` | `ok <name>=<value>/<mask> ...` / `err` | One-shot vector: `pin=value[/mask]` assignments, then the queried pins. Operates on current state (no implicit reset). |
 | `reset` | `ok` | Rebuilds the circuit to its post-`init` state (all pins undefined), then re-applies any `--mem` preloads. The rebuild drops contents from mid-session `load`/`poke`. Per-scenario isolation without respawning. |
 | `quit` | `ok bye` then exit | EOF on stdin does the same. |
+| `faults` | `faults <N>` block + `fault <race\|nosettle> <message>` lines | What the compiled engine has to report: the one fault that stopped a strict session, or every place a session that is not strict has warned about, in the order met. `reset` clears the list. Always `faults 0` on the event engine. Available after a failure. |
 | `mems` | `mems <N>` block + `mem <name> <rom\|ram> <W> <A>` lines | The root-level memories, in declaration order (decimal widths). The `ready` block never lists them. |
 | `load <mem> <path>` | `ok words=<n>` / `err` | Replaces every cell from a raw image file; `n` is the words loaded; cells `n..2^A-1` become undefined (an empty file clears). `out` follows at once. |
 | `save <mem> <path>` | `ok words=<2^A>` / `err` | Writes the whole memory as a raw image (`value & defined` per word; undefined bits become 0). |
@@ -101,7 +124,16 @@ or above the data width, or a file over the 16 MiB read cap), `E_ADDR <mem>
 <addr>` (address `>= 2^A`). `E_NOSETTLE` means the circuit exhausted its
 settling work budget. `set`, `eval`, `run`, and memory mutations can report it.
 Afterward, reset the session before driving, reading values, or exporting memory.
-`pins`, `mems`, `reset`, and `quit` remain available.
+`pins`, `mems`, `faults`, `reset`, and `quit` remain available.
+
+The compiled engine fails in two ways, and both name the place. `E_NOSETTLE a
+loop of <N> gates at '<path>' did not settle; use the event engine; reset
+required` is a feedback loop that oscillates. `E_RACE ram '<path>': its clock
+rose in the same step that changed what it stores, and the compiled engine
+cannot tell which came first; use the event engine; reset required` is a ram
+whose clock and data arrive along paths that overlap. `<path>` is the instance
+path of the gate or the ram, aliases joined by dots. After either, the session
+behaves as after any `E_NOSETTLE`: reset it before going on.
 
 ## Settle model
 
@@ -248,6 +280,12 @@ and `site/test/sim-transcripts.test.ts` replays every script in
 byte for byte. What follows is the list of differences, all of them about the
 browser having no process, no working directory and no stdin.
 
+- **The engine is a setting, not a flag.** The gear's Simulation group
+  chooses it; the event engine is the default. On the compiled engine the
+  handshake ends `engine=compiled strict=off`: the page never runs it strict,
+  so a step that meets a fault answers `ok`, the affected values read as
+  undefined, and the page shows a notice naming the place. `faults` lists
+  them, and `reset` clears both the list and the notice.
 - **The handshake prints when the session is built**, which is the first
   time the Live view, Data panel or a Truth-table action needs the compiled
   circuit's runtime, and again

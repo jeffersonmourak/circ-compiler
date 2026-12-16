@@ -1,7 +1,7 @@
 // The Clock panel's arithmetic and the session's batched clock drive.
 import { describe, expect, test } from 'bun:test';
 import {
-  ClockPacer, RateMeter, MAX_GAP_MS, MAX_HZ, MIN_HZ, SLIDER_STEPS,
+  ClockPacer, RateMeter, COMPILED_MAX_HZ, MAX_GAP_MS, MAX_HZ, MIN_HZ, SLIDER_STEPS, maxHzFor,
   clampHz, clockable, formatHz, hzToSlider, nextLevel, parseHz, pickClockPin, sliderToHz,
 } from '../src/scripts/clock.ts';
 import { SimSession, type SessionEvent } from '../src/scripts/sim-session.ts';
@@ -241,5 +241,32 @@ describe('SimSession.clock', () => {
     expect(events).toEqual([]);
     const wide = await SimSession.build({ bytes: new Uint8Array([0]), load: async () => stubRuntime(MEMORIES, evaluateRom) });
     expect(wide.clock('pc', [1])).toMatchObject({ ok: false, code: 'E_WIDTH' });
+  });
+});
+
+describe('the range is the engine\'s', () => {
+  test('the event engine keeps 10 kHz; the compiled engine goes higher', () => {
+    expect(maxHzFor('event')).toBe(MAX_HZ);
+    expect(MAX_HZ).toBe(10_000);
+    expect(maxHzFor('compiled')).toBe(COMPILED_MAX_HZ);
+    expect(COMPILED_MAX_HZ).toBeGreaterThan(MAX_HZ);
+  });
+
+  test('every reading of a frequency takes the maximum it is given', () => {
+    expect(parseHz('50k')).toBe(MAX_HZ);
+    expect(parseHz('50k', COMPILED_MAX_HZ)).toBe(50_000);
+    expect(parseHz('999k', COMPILED_MAX_HZ)).toBe(COMPILED_MAX_HZ);
+    expect(clampHz(50_000)).toBe(MAX_HZ);
+    expect(clampHz(50_000, COMPILED_MAX_HZ)).toBe(50_000);
+    expect(sliderToHz(SLIDER_STEPS, COMPILED_MAX_HZ)).toBe(COMPILED_MAX_HZ);
+    expect(hzToSlider(COMPILED_MAX_HZ, COMPILED_MAX_HZ)).toBe(SLIDER_STEPS);
+    expect(hzToSlider(MAX_HZ)).toBe(SLIDER_STEPS);
+    for (const hz of [0.1, 1, 100, 10_000, 50_000]) expect(Math.abs(sliderToHz(hzToSlider(hz, COMPILED_MAX_HZ), COMPILED_MAX_HZ) / hz - 1)).toBeLessThan(0.01);
+    const pacer = new ClockPacer(1, COMPILED_MAX_HZ);
+    pacer.setHz(50_000);
+    expect(pacer.frequency).toBe(50_000);
+    const slow = new ClockPacer(1);
+    slow.setHz(50_000);
+    expect(slow.frequency).toBe(MAX_HZ);
   });
 });

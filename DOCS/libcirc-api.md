@@ -231,8 +231,9 @@ of the vendored parser, and `parser_runtime_sha256` / `grammar_sha256`
 identify the exact parser and grammar the module was built from.
 
 **Size.** Measure with `stat -f%z zig-out/lib/libcirc.wasm` and
-`gzip -9 -c zig-out/lib/libcirc.wasm | wc -c`. Budget 600 KB raw / 200 KB
-gzip; the test suite fails above 3 MiB. On 2026-09-10 (the layout
+`gzip -9 -c zig-out/lib/libcirc.wasm | wc -c`. Budget 600 KB raw / 215,000 B
+gzip (200 KB until the compiled engine came in; see
+[decisions/compiled-engine.md](decisions/compiled-engine.md)); the test suite fails above 3 MiB. On 2026-09-10 (the layout
 rewrite): 437,566 B raw, 167,036 B gzip.
 
 **Not exported.** `--inspect`, `--sim`, and `--emit-zig` stay CLI-only.

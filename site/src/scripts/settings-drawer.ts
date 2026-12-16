@@ -136,7 +136,7 @@ export interface SettingsDeps {
 
 /** Which control shape each setting uses, derived from the value's type. */
 type BoolKey = 'expandMacros' | 'expandDisplay' | 'warningsAsErrors';
-type ChoiceKey = 'format' | 'valueFormat';
+type ChoiceKey = 'format' | 'valueFormat' | 'engine';
 
 /**
  * Bind every `data-setting` control in the drawer to the stored settings.

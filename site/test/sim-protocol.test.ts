@@ -89,6 +89,8 @@ describe('parseLine mirrors lib/sim/protocol.zig', () => {
     expect(cmd('pins extra')).toEqual({ verb: 'pins' });
     expect(cmd('mems')).toEqual({ verb: 'mems' });
     expect(reason('mems extra')).toBe('malformed');
+    expect(cmd('faults')).toEqual({ verb: 'faults' });
+    expect(reason('faults extra')).toBe('malformed');
   });
 
   test('set takes a value and an optional mask', () => {

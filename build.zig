@@ -148,6 +148,15 @@ pub fn build(b: *std.Build) void {
     runtime_module.addImport("circuit.zig", circuit_mod_for_wasm);
     runtime_module.addImport("memory.zig", memory_mod_for_wasm);
     runtime_module.addImport("interpreter.zig", interpreter_mod_for_wasm);
+    // The compiled engine's interpreter. The module is std only; the runtime
+    // references the decoder and the machine, and the program builder in the
+    // same module is never linked in.
+    runtime_module.addImport("compiled", b.createModule(.{
+        .root_source_file = b.path("lib/compiled.zig"),
+        .target = wasm_target,
+        .optimize = runtime_optimize,
+        .strip = runtime_strip,
+    }));
     
     const runtime_artifact = b.addExecutable(.{
         .name = "circ-runtime",
@@ -1150,6 +1159,7 @@ pub fn build(b: *std.Build) void {
     });
     sim_loop_mod.addImport("protocol", sim_protocol_mod);
     sim_loop_mod.addImport("engine_session", engine_session_mod);
+    sim_loop_mod.addImport("compiled_session", fe.compiled_session);
     sim_loop_mod.addImport("circuit", circuit_mod);
     sim_loop_mod.addImport("full_format", topology_full_format_mod);
     sim_loop_mod.addImport("diagnostics", validator_diagnostics_mod);
@@ -1427,6 +1437,39 @@ pub fn build(b: *std.Build) void {
     });
     test_step.dependOn(&b.addRunArtifact(boundary_timing_tests).step);
 
+    // The compiled engine: its own unit tests, its session, and the
+    // side-by-side proof against the event engine.
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = fe.compiled })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = fe.compiled_session })).step);
+    // The proof runs some hundred thousand steps on both engines, so it gets
+    // a front end of its own built for speed, with safety checks kept.
+    const fe_fast = @import("build/frontend_modules.zig").create(b, .{
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .build_options_mod = circuit_options_default_mod,
+        .build_info = build_info,
+        .runtime_embed = runtime_embed_mod,
+    });
+    const side_by_side_tests_mod = b.createModule(.{
+        .root_source_file = b.path("tests/compiled/side_by_side_test.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+    });
+    side_by_side_tests_mod.addImport("scan_imports", fe_fast.scan_imports);
+    side_by_side_tests_mod.addImport("import_cycle", fe_fast.import_cycle);
+    side_by_side_tests_mod.addImport("resolve_bodies", fe_fast.resolve_bodies);
+    side_by_side_tests_mod.addImport("validator_run_project", fe_fast.validator_run_project);
+    side_by_side_tests_mod.addImport("diagnostics", fe_fast.diagnostics);
+    side_by_side_tests_mod.addImport("full_serializer", fe_fast.full_serializer);
+    side_by_side_tests_mod.addImport("full_format", fe_fast.full_format);
+    side_by_side_tests_mod.addImport("engine_session", fe_fast.engine_session);
+    side_by_side_tests_mod.addImport("compiled_session", fe_fast.compiled_session);
+    side_by_side_tests_mod.addImport("circuit", fe_fast.circuit);
+    const run_side_by_side_tests = b.addRunArtifact(b.addTest(.{ .root_module = side_by_side_tests_mod }));
+    test_step.dependOn(&run_side_by_side_tests.step);
+    const side_by_side_step = b.step("test-side-by-side", "Run the compiled engine beside the event engine");
+    side_by_side_step.dependOn(&run_side_by_side_tests.step);
+
     const cli_e2e_options = b.addOptions();
     cli_e2e_options.addOption([]const u8, "circ_compile_path", b.getInstallPath(.bin, "circ-compile"));
     const cli_e2e_tests_mod = b.createModule(.{
@@ -1445,6 +1488,17 @@ pub fn build(b: *std.Build) void {
     // binary actually lands at the path the test queries.
     run_cli_e2e_tests.step.dependOn(b.getInstallStep());
     test_step.dependOn(&run_cli_e2e_tests.step);
+
+    const compiled_wasm_tests_mod = b.createModule(.{
+        .root_source_file = b.path("tests/e2e/compiled_engine_wasm_test.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    compiled_wasm_tests_mod.addOptions("build_options", cli_e2e_options);
+    const run_compiled_wasm_tests = b.addRunArtifact(b.addTest(.{ .root_module = compiled_wasm_tests_mod }));
+    // Like the CLI test above, it spawns the installed circ-compile.
+    run_compiled_wasm_tests.step.dependOn(b.getInstallStep());
+    test_step.dependOn(&run_compiled_wasm_tests.step);
 
     const topology_interpreter_tests_mod = b.createModule(.{
         .root_source_file = b.path("templates/interpreter.zig"),

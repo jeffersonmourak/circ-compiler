@@ -156,6 +156,20 @@ The entries below record the decisions of the playground-v2 initiative (the site
 
 **Alternatives.** Opening the Data panel on every shared link (a default the sharer did not choose); packing the state into the deflated source payload (an old page could no longer read a new link's source); applying the panels for one visit without saving them (a reload, which no longer has the fragment, would close them again).
 
+### A share link's engine holds for its own project and is not saved
+
+**Decision.** The `ui` key takes one more token, `compiled`, written when the sharer's session ran on the compiled engine. The event engine is every reader's default, so Share writes nothing for it; `event` is read if a link carries it. Unlike every other token, the engine is not saved as a click would save it. The page keeps it in memory beside the id of the project the link opened: that project's session runs on the link's engine, every other project runs on the reader's stored engine, and a reload returns to the stored one. The settings show the engine in use with a note that a link chose it, and choosing an engine there ends the link's choice. An engine name the page does not know is ignored.
+
+**Rationale.** A circuit shared to be watched at speed, as the SAP-1 is, needs the faster engine, and the sharer knows that. The engine is unlike a panel, though: it decides what every circuit the reader opens computes between settled states, and whether a fault stops a session. A link from a stranger must not change that for the reader's own work. The frequency a link may carry rises to the compiled engine's maximum, and the panel clamps it to the engine in use.
+
+**Alternatives.** Saving the engine as the other tokens are saved (one link would silently move all of a reader's projects to the compiled engine); storing the choice with the project (a new stored field, and still a setting the reader did not choose, kept across visits); writing `event` in every link (every link grows, and a link that needs no panel state stops being the link it always was).
+
+### The Clock panel's maximum is the engine's
+
+**Decision.** The panel offers 0.1 Hz to 10 kHz on the event engine and to 100 kHz on the compiled engine. The field, the slider and the pacer all take the maximum of the engine in use, and a setting above the event engine's comes down when a session returns to it.
+
+**Rationale.** The compiled engine settles a SAP-1 cycle in a tenth of the time. Measured in Chrome 159 with the canvas and the Data panel open, the SAP-1 count program holds 10, 20 and 30 kHz at 120 frames a second and tops out near 41 kHz at about 82, where the 8 ms the clock may spend in each frame are used up. A smaller circuit goes higher, which is why the maximum sits above what the SAP-1 reaches; the panel already says when a clock runs behind its setting. The event engine reaches about 3.9 kHz on the same program, so its 10 kHz maximum stands.
+
 ### The fragment is scrubbed at parse time, before anything can read it
 
 **Decision.** A classic inline script at the top of the playground markup stashes the fragment on a global and immediately calls `history.replaceState` to remove it, inside `try/catch`. The island reads the stashed copy. It then walks load precedence one rule at a time — a share fragment, a `#pick=` id, the project last open, the first catalogue entry — with each failure falling through to the *next* rule and posting a note, never skipping to the default.

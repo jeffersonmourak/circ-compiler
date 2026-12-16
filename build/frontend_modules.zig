@@ -58,6 +58,8 @@ pub const Modules = struct {
     full_serializer: *Module,
     circuit: *Module,
     engine_session: *Module,
+    compiled: *Module,
+    compiled_session: *Module,
     truth_table_builder: *Module,
     truth_table_markdown: *Module,
     truth_table_csv: *Module,
@@ -228,6 +230,13 @@ pub fn create(b: *std.Build, opts: Options) Modules {
     const engine_session = mk.module("lib/engine_session.zig");
     engine_session.addImport("circuit", circuit);
     engine_session.addImport("full_format", full_format);
+    // The compiled engine: std only, so the wasm runtime can mint its twin.
+    const compiled = mk.module("lib/compiled.zig");
+    const compiled_session = mk.module("lib/compiled_session.zig");
+    compiled_session.addImport("compiled", compiled);
+    compiled_session.addImport("circuit", circuit);
+    compiled_session.addImport("engine_session", engine_session);
+    compiled_session.addImport("full_format", full_format);
     const truth_table_builder = mk.module("lib/truth_table/builder.zig");
     truth_table_builder.addImport("circuit", circuit);
     truth_table_builder.addImport("full_format", full_format);
@@ -339,6 +348,7 @@ pub fn create(b: *std.Build, opts: Options) Modules {
     libcirc.addImport("full_serializer", full_serializer);
     libcirc.addImport("circuit", circuit);
     libcirc.addImport("engine_session", engine_session);
+    libcirc.addImport("compiled", compiled);
     libcirc.addImport("truth_table_builder", truth_table_builder);
     libcirc.addImport("truth_table_markdown", truth_table_markdown);
     libcirc.addImport("truth_table_csv", truth_table_csv);
@@ -386,6 +396,8 @@ pub fn create(b: *std.Build, opts: Options) Modules {
         .full_serializer = full_serializer,
         .circuit = circuit,
         .engine_session = engine_session,
+        .compiled = compiled,
+        .compiled_session = compiled_session,
         .truth_table_builder = truth_table_builder,
         .truth_table_markdown = truth_table_markdown,
         .truth_table_csv = truth_table_csv,

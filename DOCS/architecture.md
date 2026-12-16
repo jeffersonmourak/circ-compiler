@@ -125,7 +125,7 @@ The template:
 - Imports two log callbacks from the host (`debugEnabled`, `onDebugLog`) — that's it. No `onStateChange` callback exists; hosts poll `getOutputValue` / `getOutputDefined` after `run()`.
 - Reads the per-circuit topology from the buffer the host loaded via `topology_alloc`, then calls `interpreter.initFromTopology` to materialise the circuit using the engine in `lib/circuit.zig`.
 
-`section_writer.combineTwo` (in `lib/topology/`) appends two custom sections — `circ.topology.v0.min` (runtime-readable) and `circ.topology.v0.full` (tooling-readable) — to the embedded runtime blob. No re-link, no `zig` subprocess on the user's machine.
+`section_writer.appendSection` then adds a third, `circ.program.v0`: the CHIP program the compiled engine runs, built by `lib/compiled/compile.zig` from the same `.min` bytes (see [compiled-engine.md](compiled-engine.md)). `section_writer.combineTwo` (in `lib/topology/`) appends two custom sections — `circ.topology.v0.min` (runtime-readable) and `circ.topology.v0.full` (tooling-readable) — to the embedded runtime blob. No re-link, no `zig` subprocess on the user's machine.
 
 ## Layer 3 — Compiler front-end and middle (`lib/syntax/`, `lib/resolver/`, `lib/ir/`, `lib/validator/`)
 

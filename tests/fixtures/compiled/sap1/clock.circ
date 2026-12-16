@@ -1,0 +1,18 @@
+// Clock module: picks between the free-running clock and the manual
+// step button, and stops when the computer halts.
+// On the breadboard: three 555 timers (astable, monostable, bistable)
+// and the AND/OR gates that combine them. A 555 is analog, so the host
+// plays the timers: it toggles astable (the playground's Clock panel
+// does this) and presses step.
+input astable, step, manual, hlt
+
+and auto(a = astable, b = not(in = manual).out)
+and single(a = step, b = manual)
+or either(a = auto.out, b = single.out)
+and run(a = either.out, b = not(in = hlt).out)
+
+output clk(in = run.out)
+// The inverted clock steps the control logic half a cycle before the
+// registers load.
+not inverted(in = run.out)
+output clk_n(in = inverted.out)

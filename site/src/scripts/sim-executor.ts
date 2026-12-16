@@ -74,7 +74,9 @@ const cellText = (mem: MemRef, v: BitValue): string => {
  * diagnostic is in, as the loop does.
  */
 export function handshake(session: SimSession, fileName: string): string[] {
-  const lines = [`ready proto=${PROTO_VERSION} pins=${session.pins.length} warnings=${session.warnings.length}`];
+  // The page runs the compiled engine not strict, and says so as `--sim` does.
+  const engine = session.engine === 'compiled' ? ' engine=compiled strict=off' : '';
+  const lines = [`ready proto=${PROTO_VERSION} pins=${session.pins.length} warnings=${session.warnings.length}${engine}`];
   for (const p of session.pins) lines.push(pinLine(p));
   for (const w of session.warnings) lines.push(`diag warning ${w.code} ${fileName}:${w.line}:${w.col} ${w.message}`);
   return lines;
@@ -94,7 +96,7 @@ export async function execute(session: SimSession, files: FileSource, line: stri
     return ['err E_PROTO malformed command'];
   }
   const cmd = parsed.command;
-  if (session.failedToSettle && !['quit', 'reset', 'pins', 'mems'].includes(cmd.verb)) {
+  if (session.failedToSettle && !['quit', 'reset', 'pins', 'mems', 'faults'].includes(cmd.verb)) {
     return ['err E_NOSETTLE settle work budget exceeded; reset required'];
   }
   switch (cmd.verb) {
@@ -134,6 +136,10 @@ export async function execute(session: SimSession, files: FileSource, line: stri
         return ` ${row.pin.name}=${writeHex(c.value)}/${writeHex(c.defined)}`;
       });
       return [`ok${parts.join('')}`];
+    }
+    case 'faults': {
+      const faults = session.faults();
+      return [`faults ${faults.length}`, ...faults.map((f) => `fault ${f.kind} ${f.message}`)];
     }
     case 'mems':
       return [`mems ${session.mems.length}`, ...session.mems.map((m) => `mem ${m.name} ${m.kind} ${m.width} ${m.addrWidth}`)];

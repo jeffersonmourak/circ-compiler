@@ -108,6 +108,9 @@ export interface PlaygroundSettings {
    *  the page always sends the option explicitly. */
   truthTableCap: number;
   warningsAsErrors: boolean;
+  /** The engine behind the live session. `event` models every gate delay;
+   *  `compiled` gives settled values only, faster. */
+  engine: 'event' | 'compiled';
   /** Declared `rom` name → hex image. */
   romImages: Record<string, string>;
 }
@@ -178,6 +181,7 @@ export function defaultSettings(): PlaygroundSettings {
     valueFormat: 'binary',
     truthTableCap: 12,
     warningsAsErrors: false,
+    engine: 'event',
     romImages: {},
   };
 }
@@ -293,6 +297,7 @@ function normalizeSettings(raw: unknown): PlaygroundSettings {
   if (typeof raw.expandMacros === 'boolean') out.expandMacros = raw.expandMacros;
   if (typeof raw.expandDisplay === 'boolean') out.expandDisplay = raw.expandDisplay;
   if (typeof raw.warningsAsErrors === 'boolean') out.warningsAsErrors = raw.warningsAsErrors;
+  if (raw.engine === 'event' || raw.engine === 'compiled') out.engine = raw.engine;
   if (FORMATS.includes(raw.format as PlaygroundSettings['format'])) {
     out.format = raw.format as PlaygroundSettings['format'];
   }

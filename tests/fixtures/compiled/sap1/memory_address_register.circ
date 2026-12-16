@@ -1,0 +1,31 @@
+// Memory address register: holds the 4-bit address the RAM looks at.
+// On the breadboard: one 74LS173, and a 74LS157 that hands the address
+// over to the DIP switches while the computer is in program mode.
+import d_flip_flop "d_flip_flop.circ"
+
+input[4] d
+input load, clk, clr
+input prog
+input[4] switches
+
+wire[4] load4(in = {load, load, load, load})
+not[4] hold4(in = load4.out)
+and[4] take(a = d, b = load4.out)
+and[4] keep(a = stored.out, b = hold4.out)
+or mux[4](a = take.out, b = keep.out)
+wire[4] next(in = mux.out)
+
+d_flip_flop bit0(d = next.out[0], clk = clk, clr = clr)
+d_flip_flop bit1(d = next.out[1], clk = clk, clr = clr)
+d_flip_flop bit2(d = next.out[2], clk = clk, clr = clr)
+d_flip_flop bit3(d = next.out[3], clk = clk, clr = clr)
+wire[4] stored(in = {bit0.q, bit1.q, bit2.q, bit3.q})
+
+// The 74LS157: prog high selects the switches, prog low the register.
+wire[4] prog4(in = {prog, prog, prog, prog})
+not[4] run4(in = prog4.out)
+and[4] from_switches(a = switches, b = prog4.out)
+and[4] from_register(a = stored.out, b = run4.out)
+or select[4](a = from_switches.out, b = from_register.out)
+
+output[4] addr(in = select.out)

@@ -1,0 +1,17 @@
+// Flags register: remembers the carry and the zero of the last sum.
+// On the breadboard: one 74LS173, half of it unused. It loads while FI
+// is high, which is the step where ADD and SUB put the sum on the bus.
+import d_flip_flop "d_flip_flop.circ"
+
+input carry, zero
+input load, clk, clr
+
+not hold(in = load)
+or next_carry(a = and(a = carry, b = load).out, b = and(a = cf_bit.q, b = hold.out).out)
+or next_zero(a = and(a = zero, b = load).out, b = and(a = zf_bit.q, b = hold.out).out)
+
+d_flip_flop cf_bit(d = next_carry.out, clk = clk, clr = clr)
+d_flip_flop zf_bit(d = next_zero.out, clk = clk, clr = clr)
+
+output cf(in = cf_bit.q)
+output zf(in = zf_bit.q)

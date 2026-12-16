@@ -153,7 +153,7 @@ describe('the echo and the help', () => {
     // Two notes lead: how values are written, and what a pasted script does.
     expect(lines[1]).toContain('paste');
     const verbs = lines.slice(2).map((l) => l.slice(2).trim().split(' ')[0]);
-    expect(verbs).toEqual(['pins', 'set', 'get', 'dump', 'eval', 'run', 'reset', 'quit', 'mems', 'peek', 'poke', 'mem', 'clear', 'load', 'save', 'help']);
+    expect(verbs).toEqual(['pins', 'set', 'get', 'dump', 'eval', 'run', 'reset', 'quit', 'faults', 'mems', 'peek', 'poke', 'mem', 'clear', 'load', 'save', 'help']);
   });
 });
 

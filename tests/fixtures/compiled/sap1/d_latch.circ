@@ -1,0 +1,15 @@
+// D latch: an SR latch (two cross-coupled NOR gates) behind an enable.
+// While en is high q follows d; while en is low q holds.
+// clr forces q low at any time (the reset button).
+input d, en, clr
+
+and set(a = and(a = d, b = en).out, b = not(in = clr).out)
+or  reset(a = and(a = not(in = d).out, b = en).out, b = clr)
+
+// The wire closes the cross-coupling: a macro may not read a macro
+// declared after it.
+wire qn(in = qn_gate.out)
+nor q_gate(a = reset.out, b = qn.out)
+nor qn_gate(a = set.out, b = q_gate.out)
+
+output q(in = q_gate.out)

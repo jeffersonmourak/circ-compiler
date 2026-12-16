@@ -1,0 +1,39 @@
+// Program counter: the 4-bit address of the next instruction.
+// count adds one on the clock, load (a jump) takes the bus instead.
+// On the breadboard: one 74LS161 counter and a 74LS245 onto the bus.
+import d_flip_flop "d_flip_flop.circ"
+
+input[4] d
+input count, load, enable, clk, clr
+
+// stored + count, a chain of half adders.
+xor inc0(a = q0.out, b = count)
+and carry0(a = q0.out, b = count)
+xor inc1(a = q1.out, b = carry0.out)
+and carry1(a = q1.out, b = carry0.out)
+xor inc2(a = q2.out, b = carry1.out)
+and carry2(a = q2.out, b = carry1.out)
+xor inc3(a = q3.out, b = carry2.out)
+
+// load high: take the bus. load low: take the incremented value.
+wire[4] load4(in = {load, load, load, load})
+not[4] step4(in = load4.out)
+and[4] jump(a = d, b = load4.out)
+and[4] advance(a = {inc0.out, inc1.out, inc2.out, inc3.out}, b = step4.out)
+or mux[4](a = jump.out, b = advance.out)
+wire[4] next(in = mux.out)
+
+d_flip_flop bit0(d = next.out[0], clk = clk, clr = clr)
+d_flip_flop bit1(d = next.out[1], clk = clk, clr = clr)
+d_flip_flop bit2(d = next.out[2], clk = clk, clr = clr)
+d_flip_flop bit3(d = next.out[3], clk = clk, clr = clr)
+
+wire q0(in = bit0.q)
+wire q1(in = bit1.q)
+wire q2(in = bit2.q)
+wire q3(in = bit3.q)
+wire[4] stored(in = {q0.out, q1.out, q2.out, q3.out})
+output[4] q(in = stored.out)
+
+and[4] drive(a = stored.out, b = {enable, enable, enable, enable})
+output[4] bus(in = drive.out)

@@ -11,6 +11,7 @@ import { CircRuntime } from 'circ-renderer';
 import { callOp, instantiateLibcirc, type LibcircExports } from '../src/scripts/libcirc-abi.ts';
 import { execute, handshake, type FileSource } from '../src/scripts/sim-executor.ts';
 import { SimSession } from '../src/scripts/sim-session.ts';
+import { loadSimulationRuntime, type SimEngine } from '../src/scripts/simulation-runtime.ts';
 
 const skip = process.env.SKIP_LIBCIRC_TEST === '1';
 const REPO = resolve(import.meta.dir, '..', '..');
@@ -54,10 +55,13 @@ interface Fixture {
   preloads?: { mem: string; width: number; addrWidth: number; path: string }[];
 }
 
-async function transcript(fx: Fixture): Promise<string> {
+/** The same loading for the compiled engine, which the page runs not strict. */
+const loadCompiled = (bytes: Uint8Array) => loadSimulationRuntime(CircRuntime, bytes, { engine: 'compiled' });
+
+async function transcript(fx: Fixture, engine: SimEngine = 'event'): Promise<string> {
   const roms = (fx.preloads ?? []).map((p) => ({ name: p.mem, kind: 'rom' as const, width: p.width, addrWidth: p.addrWidth }));
   const images = new Map((fx.preloads ?? []).map((p) => [p.mem, hex(new Uint8Array(readFileSync(resolve(REPO, p.path))))]));
-  const session = await SimSession.build({ bytes: await artifact(fx.root), load, roms, images });
+  const session = await SimSession.build({ bytes: await artifact(fx.root), load: engine === 'compiled' ? loadCompiled : load, roms, images });
   const out = handshake(session, fx.root);
   const script = readFileSync(resolve(REPO, 'tests', 'fixtures', 'sim', `${fx.name}.script`), 'utf8');
   for (const line of script.split('\n')) out.push(...(await execute(session, repoFiles, line)));
@@ -87,5 +91,64 @@ describe.skipIf(skip)('the four --sim transcripts replay byte for byte', () => {
 
   test('sim_mem_errors', async () => {
     expect(await transcript({ name: 'sim_mem_errors', root: 'tests/fixtures/circuits/sim_ram_write_read.circ' })).toBe(golden('sim_mem_errors'));
+  });
+});
+
+// The compiled engine promises the settled value after each step, which is
+// all a transcript records: every golden must replay on it too. Only the
+// handshake's first line differs, where the session names its engine.
+describe.skipIf(skip)('the same transcripts on the compiled engine', () => {
+  const fixtures: Fixture[] = [
+    { name: 'sim_and_gate', root: 'tests/fixtures/circuits/and_gate.circ' },
+    {
+      name: 'sim_rom_pc_walk',
+      root: 'tests/fixtures/circuits/sim_rom_pc_walk.circ',
+      preloads: [{ mem: 'code', width: 8, addrWidth: 4, path: 'tests/fixtures/mem/rom_pc_walk.bin' }],
+    },
+    { name: 'sim_ram_write_read', root: 'tests/fixtures/circuits/sim_ram_write_read.circ' },
+    { name: 'sim_mem_errors', root: 'tests/fixtures/circuits/sim_ram_write_read.circ' },
+    { name: 'sim_ram_stale_read', root: 'tests/fixtures/circuits/sim_ram_stale_read.circ' },
+    { name: 'sim_feedback_register', root: 'tests/fixtures/circuits/feedback_register.circ' },
+    { name: 'sim_sr_latch_nor', root: 'tests/fixtures/circuits/sr_latch_nor.circ' },
+  ];
+  for (const fx of fixtures) {
+    test(fx.name, async () => {
+      const [first, ...rest] = golden(fx.name).split('\n');
+      const out = await transcript(fx, 'compiled');
+      expect(out).toBe([`${first} engine=compiled strict=off`, ...rest].join('\n'));
+    });
+  }
+});
+
+describe.skipIf(skip)('the compiled engine warns and goes on', () => {
+  test('an oscillator: its signals read undefined, faults names the loop, reset clears it', async () => {
+    const session = await SimSession.build({ bytes: await artifact('tests/fixtures/circuits/gated_oscillator.circ'), load: loadCompiled });
+    const run = async (line: string) => (await execute(session, repoFiles, line)).join('\n');
+    expect(session.engine).toBe('compiled');
+    expect(await run('faults')).toBe('faults 0');
+    expect(await run('set enable 0')).toBe('ok');
+    expect(await run('set enable 1')).toBe('ok');
+    expect(await run('get out')).toBe('ok 0x0 0x0');
+    expect(session.faultCount).toBe(1);
+    expect(session.faults()).toEqual([
+      { kind: 'nosettle', place: 'gate', message: "a loop of 2 gates at 'gate' did not settle; use the event engine" },
+    ]);
+    expect(await run('faults')).toBe("faults 1\nfault nosettle a loop of 2 gates at 'gate' did not settle; use the event engine");
+    // The same place a second time is the same warning.
+    await run('set enable 0');
+    await run('set enable 1');
+    expect(session.faultCount).toBe(1);
+    await session.reset();
+    expect(session.faultCount).toBe(0);
+    expect(await run('faults')).toBe('faults 0');
+    session.destroy();
+  });
+
+  test('the event engine has no faults to list', async () => {
+    const session = await SimSession.build({ bytes: await artifact('tests/fixtures/circuits/and_gate.circ'), load });
+    expect(session.engine).toBe('event');
+    expect(session.faultCount).toBe(0);
+    expect((await execute(session, repoFiles, 'faults')).join('\n')).toBe('faults 0');
+    session.destroy();
   });
 });
