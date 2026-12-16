@@ -5489,6 +5489,8 @@ const groups = displayGroups(catalogue, []);
     function setClockHz(hz: number) {
       clock.hz = hz;
       clock.pacer?.setHz(hz);
+      // What the old setting ran at says nothing about the new one.
+      if (clock.running) clock.meter = new RateMeter();
       if (document.activeElement !== clockHz) clockHz.value = formatHz(hz);
       clockSlider.value = String(hzToSlider(hz));
       renderClockReadout(null);

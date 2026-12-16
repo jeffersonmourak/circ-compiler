@@ -110,6 +110,94 @@ describe('RateMeter', () => {
     for (let t = 0; t <= 2000; t += 100) meter.add(t, 4);
     expect(meter.hz(2000)).toBeCloseTo(20, 5);
   });
+
+  /** A repeatable stream of frame lengths between `lo` and `hi` ms. */
+  function frameTimes(seed: number, lo: number, hi: number) {
+    let x = seed >>> 0;
+    return () => {
+      x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+      return lo + (x / 2 ** 32) * (hi - lo);
+    };
+  }
+
+  /** Run a clock that always keeps up, as the Clock card does, and collect
+   *  every reading after `warmupMs` beside the rate the edges really had. */
+  function run(hz: number, next: () => number, totalMs: number, warmupMs: number) {
+    const pacer = new ClockPacer(hz);
+    const meter = new RateMeter();
+    const readings: number[] = [];
+    let edges = 0;
+    let firstEdgeAt: number | null = null;
+    let lastEdgeAt = 0;
+    for (let now = 0; now < totalMs; now += next()) {
+      const due = pacer.due(now);
+      if (due > 0) {
+        if (firstEdgeAt === null) firstEdgeAt = now; else edges += due;
+        lastEdgeAt = now;
+      }
+      meter.add(now, due);
+      const reading = meter.hz(now);
+      if (now >= warmupMs && reading !== null) readings.push(reading);
+    }
+    return { readings, trueHz: (edges / 2) * (1000 / (lastEdgeAt - firstEdgeAt!)) };
+  }
+
+  test('even frames: a slow clock that keeps time never reads as behind', () => {
+    // The fixed one-second window read 0.50 Hz here on one frame in a hundred.
+    for (const frame of [1000 / 120, 1000 / 60, 1000 / 30]) {
+      const { readings, trueHz } = run(1, () => frame, 30_000, 3000);
+      expect(trueHz).toBeCloseTo(1, 1);
+      expect(readings.length).toBeGreaterThan(100);
+      expect(Math.min(...readings)).toBeGreaterThan(0.95);
+      expect(Math.max(...readings)).toBeLessThan(1.05);
+    }
+  });
+
+  test('uneven frames: every reading stays close to the true rate', () => {
+    for (const hz of [0.5, 1, 2, 3, 7, 20, 250, 1000]) {
+      for (const seed of [1, 2, 3]) {
+        // Frames from 4 ms to 120 ms: a busy page, never long enough for the
+        // pacer to drop time (MAX_GAP_MS).
+        const { readings, trueHz } = run(hz, frameTimes(seed, 4, 120), 60_000, 20_000);
+        expect(trueHz / hz).toBeGreaterThan(0.97);
+        expect(readings.length).toBeGreaterThan(100);
+        const worst = Math.max(...readings.map((r) => Math.abs(r - trueHz) / trueHz));
+        // The readout calls a clock behind below 0.9 of its setting.
+        expect(worst).toBeLessThan(0.1);
+      }
+    }
+  });
+
+  test('no reading until two frames with edges are a quarter second apart', () => {
+    const meter = new RateMeter();
+    meter.add(0, 0);
+    meter.add(10, 2);
+    expect(meter.hz(10)).toBeNull();
+    meter.add(100, 2);
+    expect(meter.hz(100)).toBeNull();
+    meter.add(300, 2);
+    expect(meter.hz(300)).not.toBeNull();
+  });
+
+  test('a clock that stops keeping up reads lower with every frame', () => {
+    const meter = new RateMeter();
+    for (let t = 0; t <= 4000; t += 500) meter.add(t, 1);
+    expect(meter.hz(4000)).toBeCloseTo(1, 5);
+    // Frames go on; no edge arrives.
+    const later: number[] = [];
+    for (let t = 4100; t <= 8000; t += 100) { meter.add(t, 0); later.push(meter.hz(t)!); }
+    // An edge late by less than half its gap is jitter, not a stall.
+    expect(later[5]).toBeCloseTo(1, 5);
+    expect(later.at(-1)!).toBeLessThan(0.65);
+    for (let i = 1; i < later.length; i += 1) expect(later[i]).toBeLessThanOrEqual(later[i - 1]);
+  });
+
+  test('a fast clock is measured over the last second', () => {
+    const meter = new RateMeter();
+    for (let t = 0; t <= 3000; t += 10) meter.add(t, 4);
+    for (let t = 3010; t <= 5000; t += 10) meter.add(t, 2);
+    expect(meter.hz(5000)).toBeCloseTo(100, 5);
+  });
 });
 
 describe('SimSession.clock', () => {
