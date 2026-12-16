@@ -1,0 +1,6 @@
+// dff_inline.circ wrapped in one module.
+import dff_core "dff_core.circ"
+input d, clk
+dff_core ff(d = d, clk = clk)
+output q(in = ff.q)
+output qn(in = ff.qn)

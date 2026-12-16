@@ -229,6 +229,68 @@ test "topology host protocol: storeOutputs agrees with the paired getters" {
     try runHostScript(allocator, topo.items, script);
 }
 
+test "topology host protocol: setPin reports what it refuses" {
+    const allocator = std.testing.allocator;
+    if (!try nodeAvailable(allocator)) return;
+
+    var topo: std.ArrayList(u8) = .{};
+    defer topo.deinit(allocator);
+    try topo.appendSlice(allocator, &format.MAGIC);
+    try topo.append(allocator, format.VERSION);
+    try topo.appendSlice(allocator, &[_]u8{ 5, 0, 0, 0 }); // comp_count = 5
+    try topo.appendSlice(allocator, &[_]u8{ 4, 0, 0, 0 }); // conn_count = 4
+    // 0: root input_pin; 1: not_gate; 2: input_pin driven by 1, as a
+    // sub-circuit's input is; 3: not_gate; 4: output_pin
+    try topo.appendSlice(allocator, &[_]u8{ 0, 0, 0, 0, @intFromEnum(format.ComponentKind.input_pin), 1 });
+    try topo.appendSlice(allocator, &[_]u8{ 1, 0, 0, 0, @intFromEnum(format.ComponentKind.not_gate), 1 });
+    try topo.appendSlice(allocator, &[_]u8{ 2, 0, 0, 0, @intFromEnum(format.ComponentKind.input_pin), 1 });
+    try topo.appendSlice(allocator, &[_]u8{ 3, 0, 0, 0, @intFromEnum(format.ComponentKind.not_gate), 1 });
+    try topo.appendSlice(allocator, &[_]u8{ 4, 0, 0, 0, @intFromEnum(format.ComponentKind.output_pin), 1 });
+    // The flattener's order: the pin's consumer before the pin's driver.
+    try topo.appendSlice(allocator, &[_]u8{ 0, 0, 0, 0, 1, 0, 0, 0, @intFromEnum(format.PortName.in) });
+    try topo.appendSlice(allocator, &[_]u8{ 2, 0, 0, 0, 3, 0, 0, 0, @intFromEnum(format.PortName.in) });
+    try topo.appendSlice(allocator, &[_]u8{ 3, 0, 0, 0, 4, 0, 0, 0, @intFromEnum(format.PortName.in) });
+    try topo.appendSlice(allocator, &[_]u8{ 1, 0, 0, 0, 2, 0, 0, 0, @intFromEnum(format.PortName.in) });
+
+    const script = script_prologue ++
+        \\        const fresh = (await WebAssembly.instantiate(mod, { env: {
+        \\            print: () => {}, printFmt: () => {}, flushBuffer: () => {},
+        \\            _log: () => {}, _log_flush: () => {}, _log_set_name: () => {},
+        \\            debugEnabled: () => 0, onDebugLog: () => {}
+        \\        } })).exports;
+        \\        expect("before init", fresh.setPin(0, 0n, 1n), -1);
+        \\        const read = (id) => x.getOutputDefined(id) === 1n ? Number(x.getOutputValue(id)) : "undefined";
+        \\
+        \\        // Refused before the first settle, while the driven pin is still unfolded.
+        \\        expect("driven pin, first call", x.setPin(2, 0n, 1n), -8);
+        \\        expect("root pin low", x.setPin(0, 0n, 1n), 0);
+        \\        expect("pin 2 reads its driver", read(2), 1);
+        \\        expect("output", read(4), 0);
+        \\
+        \\        // A refused drive changes nothing: the driver keeps its output.
+        \\        expect("driven pin", x.setPin(2, 0n, 1n), -8);
+        \\        x.run();
+        \\        expect("driver untouched", read(1), 1);
+        \\        expect("pin 2 untouched", read(2), 1);
+        \\        expect("output untouched", read(4), 0);
+        \\
+        \\        expect("negative id", x.setPin(-1, 0n, 1n), -1);
+        \\        expect("id past the end", x.setPin(5, 0n, 1n), -1);
+        \\        expect("a gate", x.setPin(1, 0n, 1n), -1);
+        \\        expect("an output pin", x.setPin(4, 0n, 1n), -1);
+        \\        expect("still untouched", read(4), 0);
+        \\
+        \\        // Driving to the value already held is a drive, not a refusal.
+        \\        expect("root pin low again", x.setPin(0, 0n, 1n), 0);
+        \\        expect("root pin high", x.setPin(0, 1n, 1n), 0);
+        \\        expect("pin 2 follows", read(2), 0);
+        \\        expect("output follows", read(4), 1);
+        \\
+    ++ script_epilogue;
+
+    try runHostScript(allocator, topo.items, script);
+}
+
 test "topology host protocol: memory exports over a hand-built v03 payload" {
     const allocator = std.testing.allocator;
     if (!try nodeAvailable(allocator)) return;

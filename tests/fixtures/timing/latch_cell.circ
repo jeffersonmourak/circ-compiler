@@ -1,0 +1,6 @@
+import latch_nor "latch_nor.circ"
+input r, s
+latch_nor q_gate(a = r, b = qn_gate.out)
+latch_nor qn_gate(a = s, b = q_gate.out)
+output q(in = q_gate.out)
+output qn(in = qn_gate.out)

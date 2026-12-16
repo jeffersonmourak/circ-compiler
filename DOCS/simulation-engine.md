@@ -309,6 +309,8 @@ pub fn propagateEvent(
 
 Enqueues an event for `component` at `current_time + PROPAGATION_DELAY`, then immediately calls `propagate()` itself (it does not just enqueue). Used by the runtime's `setPin` glue.
 
+An input pin with a driver is not the host's to set: the call returns `error.DrivenPin` and changes nothing (see "Boundary pins" below).
+
 **No-op short-circuit.** When `readState(component.state_handle).equals(new_state)`, the call skips both the enqueue and the propagate pass, only advancing `current_time` by `PROPAGATION_DELAY`. The timing model and `final_time` counter still match what a full enqueue-and-drain would have produced. This matters in practice because the truth-table corpus driver writes every input pin on every vector; without the short-circuit, fixtures like `and_6bit` spend most of their pops on events that would not have changed state.
 
 ### Simulation step
@@ -346,7 +348,8 @@ and_gate    → low if either of "a"/"b" is low
               else high
 wire        → first defined input on "in" (collapsed via dominant)
 output_pin  → dominant("in")
-input_pin   → dominant("in") if wired (sub-circuit case); host-driven otherwise
+input_pin   → host-driven at the root; a sub-circuit's pin is folded into its
+              driver and never evaluated (see "Boundary pins")
 led         → mirrors dominant("in"); propagates downstream like a wire
 ```
 
@@ -357,7 +360,34 @@ const PROPAGATION_DELAY: Timestamp = 5;
 const WIRE_PROPAGATION_DELAY: Timestamp = 1;
 ```
 
-`wire`, `output_pin`, `led`, `slice`, and `concat` use the wire delay; everything else uses the gate delay. A chain of `N` gates plus `M` wire-delay components (`wire`, `output_pin`, `led`, `slice`, `concat`) settles after `N*5 + M*1` time units.
+`wire`, `output_pin`, `led`, `slice`, and `concat` use the wire delay; `not_gate`, `and_gate`, and `memory` use the gate delay. A host drive of a root input pin takes effect one gate delay after the call. A sub-circuit's input pin has no delay. A chain of `N` gates plus `M` wire-delay components (`wire`, `output_pin`, `led`, `slice`, `concat`) settles after `N*5 + M*1` time units.
+
+| Element | Delay | Kind |
+| --- | --- | --- |
+| `not_gate`, `and_gate` | 5 | inertial |
+| `memory` (`rom`, `ram`) | 5 | transport |
+| root input pin, from the host's drive | 5 | transport |
+| `wire`, `slice`, `concat`, `led`, `output_pin` | 1 | transport |
+| sub-circuit input pin | 0 | folded into its driver |
+
+### Boundary pins
+
+Splitting a circuit into files does not change its behavior. A sub-circuit's pins name signals; they are not circuit elements, so the same gates settle at the same times whether they are written inline, wrapped in a module, or wrapped in modules inside modules.
+
+The two directions reach that rule differently:
+
+- **Outputs.** The flattener never routes a signal through a sub-circuit's output pin. A parent that reads `inst.q` is connected to the component that drives `q` inside the module. The output pin itself is a leaf that lags its driver by one wire delay, for display.
+- **Inputs.** The flattener emits a sub-circuit's input pin as an `input_pin_gate` with one driver, and connects the module's gates to the pin. The engine takes it out of the graph before the first propagation: `Circuit.foldBoundaryPins` makes the pin share its driver's state slot and moves the pin's consumers into the driver's `outputs`, at the pin's position. A chain of pins, one per nesting level, lands on the one real driver.
+
+A folded pin keeps its id and reads as its driver does at every instant. It is never evaluated and no event is ever scheduled for it. The fold runs lazily, at the start of the first `propagate()` or `propagateEvent()` after a `connect()`, because the flattener emits a pin's consumers before the pin's driver.
+
+A pin is folded only when it has exactly one driver of its own width; the validator guarantees both (`E003`, `E014`). A pin with several drivers, or one of another width, stays what it was: a relay with the gate delay.
+
+**Rings.** Pins that drive one another in a ring have no driver to land on. The validator rejects such a circuit (`E008`: pins, wires, slices, concats, and `rom`s are transparent to the loop pass). For a topology that reaches the engine unvalidated, the fold leaves every pin of the ring, and every pin fed by it, as a delayed relay, so the ring cannot spin at one timestamp. A ring through a pin and a `wire` folds the pin into the wire, which then reads its own slot and finds nothing to change.
+
+**Host drives.** Because a folded pin shares its driver's slot, a write to it would overwrite the driver's own output. `propagateEvent` therefore refuses any input pin that has a driver (`error.DrivenPin`), folded or not, and the runtime's `setPin` reports it as `-8`.
+
+`tests/sim/boundary_timing_test.zig` holds the rule: a combinational circuit, a cross-coupled NOR latch, and a D flip-flop, each written inline, in one module, and in two nested modules, must produce the same output waveform, transition for transition and timestamp for timestamp.
 
 `not_gate` and `and_gate` use inclusive inertial delay. Each gate retains one pending target and its original deadline while repeated evaluations request the same target; a changed target replaces it, and returning to the committed state cancels it. At the deadline, Phase 1 validates the target against the staged post-timestamp inputs before commit. An unsupported transition is rejected, so an input pulse whose width is less than or equal to the gate delay does not propagate. Wire-like kinds remain transport-delayed. Pending state is component-wide for a multi-bit gate event.
 

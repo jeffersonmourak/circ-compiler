@@ -1,0 +1,5 @@
+input a, b
+not na(in = a)
+not nb(in = b)
+and gate(a = na.out, b = nb.out)
+output out(in = gate.out)

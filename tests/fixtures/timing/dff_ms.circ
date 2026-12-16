@@ -1,0 +1,7 @@
+import dff_latch "dff_latch.circ"
+input d, clk
+not nclk(in = clk)
+dff_latch master(d = d, en = nclk.out)
+dff_latch slave(d = master.q, en = clk)
+output q(in = slave.q)
+output qn(in = slave.qn)

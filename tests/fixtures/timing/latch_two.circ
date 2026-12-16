@@ -1,0 +1,6 @@
+// latch_inline.circ as a latch module built from NOR modules.
+import latch_cell "latch_cell.circ"
+input r, s
+latch_cell cell(r = r, s = s)
+output q(in = cell.q)
+output qn(in = cell.qn)

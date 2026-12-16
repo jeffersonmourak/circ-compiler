@@ -103,7 +103,7 @@ propagate()
 
 The per-timestamp batching matters: without it, a downstream gate with multiple upstream events at the same `T` could read partial state, dedup the corrective re-enqueue, and get stuck on the wrong final value. AND and NOT transitions are replaceable and validated before commit, giving gates inclusive inertial delay; wire-like components retain transport delay. See `simulation-engine.md` for the full rationale.
 
-Delays are compile-time constants (`PROPAGATION_DELAY = 5`, `WIRE_PROPAGATION_DELAY = 1`); the delay switch in `lib/circuit.zig` is the source of truth for which component kinds take the wire delay versus the gate delay. See [simulation-engine.md](simulation-engine.md) for the full timing model.
+Delays are compile-time constants (`PROPAGATION_DELAY = 5`, `WIRE_PROPAGATION_DELAY = 1`); the delay switch in `lib/circuit.zig` is the source of truth for which component kinds take the wire delay versus the gate delay. A sub-circuit's input pin takes neither: the engine folds it into its driver, so a module boundary adds no delay and a circuit behaves the same inline or split into files. See [simulation-engine.md](simulation-engine.md) for the full timing model.
 
 ### Memory
 
