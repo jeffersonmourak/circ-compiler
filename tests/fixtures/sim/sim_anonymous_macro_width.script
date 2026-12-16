@@ -1,0 +1,12 @@
+set a 0x3
+set b 0x5
+set c 0
+set d 1
+get neither
+get gated
+get same
+set c 1
+get neither
+get gated
+get same
+quit

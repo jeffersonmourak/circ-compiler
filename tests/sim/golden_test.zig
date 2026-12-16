@@ -46,7 +46,12 @@ const fixtures = [_]Fixture{
         .name = "sim_sharp_ram_ra",
         .root_path = "tests/fixtures/projects/sharp/sharp.circ",
         .preloads = &.{.{ .name = "mem", .path = "tests/fixtures/mem/sharp_ram_ra.bin" }},
-    },
+    },    .{ .name = "sim_anonymous_gate_width", .root_path = "tests/fixtures/circuits/anonymous_gate_width.circ" },
+    .{ .name = "sim_anonymous_gate_in_output", .root_path = "tests/fixtures/circuits/anonymous_gate_in_output.circ" },
+    .{ .name = "sim_anonymous_macro_width", .root_path = "tests/fixtures/circuits/anonymous_macro_width.circ" },
+    .{ .name = "sim_sr_latch_nor", .root_path = "tests/fixtures/circuits/sr_latch_nor.circ" },
+    .{ .name = "sim_macro_output_width", .root_path = "tests/fixtures/circuits/macro_output_width.circ" },
+    .{ .name = "sim_instance_order", .root_path = "tests/fixtures/projects/instance_order/root.circ" },
 };
 
 fn updateModeEnabled() bool {

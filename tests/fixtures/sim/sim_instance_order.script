@@ -1,0 +1,5 @@
+set a 0
+get o
+set a 1
+get o
+quit

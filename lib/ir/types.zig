@@ -81,12 +81,23 @@ pub const ComponentKind = union(enum) {
     memory: Memory,
 };
 
+/// One width written at a call site: a literal, or the name of a parameter
+/// the enclosing file declares (`or g[W]` inside a parametric body).
+pub const WidthArg = union(enum) {
+    literal: u8,
+    parameter: []const u8,
+};
+
 pub const Component = struct {
     id: ComponentId,
     kind: ComponentKind,
     instance_name: ?[]const u8,
     span: Span,
     width: u8 = 1,
+    /// The widths the instance was written with (`or g[8]`, `nor[8](...)`),
+    /// unresolved. The project resolver binds them to the callee's
+    /// parameters when it specializes a parametric sub-circuit.
+    call_widths: []const WidthArg = &.{},
 };
 
 pub const SignalEndpoint = struct {

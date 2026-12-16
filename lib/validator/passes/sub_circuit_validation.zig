@@ -194,6 +194,31 @@ pub fn runForModule(
         try diagnostic_list.append(allocator, d);
     }
 
+    // E002: a slice of a sub-circuit output that reads past the port's
+    // declared width. The in-module pass leaves these to this one, which
+    // can look the port up in the callee.
+    for (module.connections) |conn| {
+        const to_comp = findComponent(module, conn.to.component) orelse continue;
+        const slice = switch (to_comp.kind) {
+            .slice => |s| s,
+            else => continue,
+        };
+        if (slice.lo >= slice.hi) continue;
+        const from_comp = findComponent(module, conn.from.component) orelse continue;
+        if (from_comp.kind != .sub_circuit_ref) continue;
+        const source_width = endpointWidth(project, module, from_comp, conn.from.port, .from) orelse continue;
+        if (slice.hi <= source_width) continue;
+
+        const message = try std.fmt.allocPrint(
+            allocator,
+            "slice range [{d}..{d}) exceeds source width {d}",
+            .{ slice.lo, slice.hi, source_width },
+        );
+        var d = diagnostics.makeDiagnostic(.E002, toDiagnosticSpan(to_comp.span));
+        d.message = message;
+        try diagnostic_list.append(allocator, d);
+    }
+
     // W002: sub-circuit output never read by parent
     for (module.components) |component| {
         if (component.kind != .sub_circuit_ref) continue;

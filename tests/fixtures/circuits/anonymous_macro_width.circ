@@ -1,0 +1,6 @@
+// Inline macros, with and without a width, nested and inside an output.
+input[4] a, b
+input c, d
+output[4] neither(in = nor[4](a = a, b = b).out)
+output gated(in = and(a = c, b = or(a = c, b = d).out).out)
+output[4] same(in = not[4](in = xor[4](a = a, b = not[4](in = b).out).out).out)

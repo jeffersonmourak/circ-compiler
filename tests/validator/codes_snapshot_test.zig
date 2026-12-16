@@ -246,6 +246,7 @@ const project_fixtures = [_]Project{
     .{ .root = "tests/fixtures/projects/W002_dangling_subcircuit_output/root.circ", .golden = "tests/fixtures/expected-diagnostics/W002_dangling_subcircuit_output.txt" },
     .{ .root = "tests/fixtures/projects/memory_parametric/root.circ", .golden = "tests/fixtures/expected-diagnostics/memory_parametric_clean.txt" },
     .{ .root = "tests/fixtures/projects/E011_memory_alias/root.circ", .golden = "tests/fixtures/expected-diagnostics/E011_memory_alias.txt" },
+    .{ .root = "tests/fixtures/circuits/E002_macro_slice_out_of_range.circ", .golden = "tests/fixtures/expected-diagnostics/E002_macro_slice_out_of_range.txt" },
 };
 
 test "Phase 9.3 diagnostic code snapshots (single-file full validator)" {

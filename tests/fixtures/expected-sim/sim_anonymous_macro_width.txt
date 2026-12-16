@@ -1,0 +1,20 @@
+ready proto=1 pins=7 warnings=0
+pin a in 4
+pin b in 4
+pin c in 1
+pin d in 1
+pin neither out 4
+pin gated out 1
+pin same out 4
+ok
+ok
+ok
+ok
+ok 0x8 0xf
+ok 0x0 0x1
+ok 0x6 0xf
+ok
+ok 0x8 0xf
+ok 0x1 0x1
+ok 0x6 0xf
+ok bye

@@ -18,7 +18,7 @@ InputDecl   <- 'input' ParamIntro? WidthAnnot? IdentList
 ParamIntro  <- '<' Identifier (',' Identifier)* '>'
 
 Declaration <- (ComponentType WidthAnnot? Identifier CallWidths? BusType) / (ComponentType WidthAnnot? IdentList)
-AnonDecl    <- (ComponentType BusType)
+AnonDecl    <- (ComponentType CallWidths? BusType)
 ComponentType    <- 'output' / 'bus' / 'led' / 'and' / 'or' / 'not' / 'xor' / 'nand' / Identifier
 WidthAnnot  <- '[' WidthArg ']'
 CallWidths  <- '[' WidthArg (',' WidthArg)* ']'

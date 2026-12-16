@@ -1,0 +1,7 @@
+// A macro's output is as wide as the macro was called: g.out is 4 bits.
+input[4] a
+input[4] b
+or g[4](a = a, b = b)
+output top(in = g.out[3])
+output[2] mid(in = g.out[1..3])
+output[8] joined(in = {g.out, a})

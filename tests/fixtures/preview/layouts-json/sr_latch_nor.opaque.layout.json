@@ -1,0 +1,20 @@
+{
+  "width": 55,
+  "height": 10,
+  "components": [
+    { "id": 0, "kind": { "tag": "primitive", "kind": 0 }, "name": "r", "x": 0, "y": 0, "width": 5, "height": 3, "inPorts": [], "outPort": { "x": 5, "y": 1 }, "outPorts": [{ "portName": "out", "port": 3, "coord": { "x": 5, "y": 1 } }], "portLabels": false, "bitWidth": 1 },
+    { "id": 1, "kind": { "tag": "primitive", "kind": 0 }, "name": "s", "x": 0, "y": 4, "width": 5, "height": 3, "inPorts": [], "outPort": { "x": 5, "y": 5 }, "outPorts": [{ "portName": "out", "port": 3, "coord": { "x": 5, "y": 5 } }], "portLabels": false, "bitWidth": 1 },
+    { "id": 2, "kind": { "tag": "primitive", "kind": 5 }, "name": "q", "x": 49, "y": 1, "width": 5, "height": 3, "inPorts": [{ "portName": "in", "port": 0, "coord": { "x": 48, "y": 2 } }], "outPort": { "x": 54, "y": 2 }, "outPorts": [], "portLabels": false, "bitWidth": 1 },
+    { "id": 3, "kind": { "tag": "primitive", "kind": 5 }, "name": "qn", "x": 49, "y": 5, "width": 6, "height": 3, "inPorts": [{ "portName": "in", "port": 0, "coord": { "x": 48, "y": 6 } }], "outPort": { "x": 55, "y": 6 }, "outPorts": [], "portLabels": false, "bitWidth": 1 },
+    { "id": 26, "kind": { "tag": "subcircuit", "subcircuit": "nor" }, "name": "q_gate", "x": 10, "y": 0, "width": 14, "height": 5, "inPorts": [{ "portName": "a", "port": 1, "coord": { "x": 9, "y": 1 } }, { "portName": "b", "port": 2, "coord": { "x": 9, "y": 3 } }], "outPort": { "x": 24, "y": 2 }, "outPorts": [{ "portName": "out", "port": 3, "coord": { "x": 24, "y": 2 } }], "portLabels": false, "bitWidth": 1 },
+    { "id": 27, "kind": { "tag": "subcircuit", "subcircuit": "nor" }, "name": "qn_gate", "x": 29, "y": 4, "width": 15, "height": 5, "inPorts": [{ "portName": "a", "port": 1, "coord": { "x": 28, "y": 5 } }, { "portName": "b", "port": 2, "coord": { "x": 28, "y": 7 } }], "outPort": { "x": 44, "y": 6 }, "outPorts": [{ "portName": "out", "port": 3, "coord": { "x": 44, "y": 6 } }], "portLabels": false, "bitWidth": 1 }
+  ],
+  "wires": [
+    { "srcId": 0, "srcPort": 3, "dstId": 26, "dstPort": 1, "segments": [{ "from": { "x": 5, "y": 1 }, "to": { "x": 9, "y": 1 } }] },
+    { "srcId": 1, "srcPort": 3, "dstId": 27, "dstPort": 1, "segments": [{ "from": { "x": 5, "y": 5 }, "to": { "x": 28, "y": 5 } }] },
+    { "srcId": 26, "srcPort": 3, "dstId": 27, "dstPort": 2, "segments": [{ "from": { "x": 24, "y": 2 }, "to": { "x": 25, "y": 2 } }, { "from": { "x": 25, "y": 2 }, "to": { "x": 25, "y": 7 } }, { "from": { "x": 25, "y": 7 }, "to": { "x": 28, "y": 7 } }] },
+    { "srcId": 26, "srcPort": 3, "dstId": 2, "dstPort": 0, "segments": [{ "from": { "x": 24, "y": 2 }, "to": { "x": 48, "y": 2 } }] },
+    { "srcId": 27, "srcPort": 3, "dstId": 26, "dstPort": 2, "segments": [{ "from": { "x": 44, "y": 6 }, "to": { "x": 45, "y": 6 } }, { "from": { "x": 45, "y": 6 }, "to": { "x": 45, "y": 9 } }, { "from": { "x": 45, "y": 9 }, "to": { "x": 6, "y": 9 } }, { "from": { "x": 6, "y": 9 }, "to": { "x": 6, "y": 3 } }, { "from": { "x": 6, "y": 3 }, "to": { "x": 9, "y": 3 } }] },
+    { "srcId": 27, "srcPort": 3, "dstId": 3, "dstPort": 0, "segments": [{ "from": { "x": 44, "y": 6 }, "to": { "x": 48, "y": 6 } }] }
+  ]
+}

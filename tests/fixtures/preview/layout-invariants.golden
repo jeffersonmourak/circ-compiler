@@ -15,6 +15,10 @@ and_6bit opaque I0=0 I1=0 I2=0 I3=0 X=0 B=12 S=12/18 C=0 F=0 size=29x47
 and_gate opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=2/3 C=0 F=0 size=27x7
 and_of_not opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=3/4 C=0 F=0 size=37x7
 and_two_inputs opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=2/3 C=0 F=0 size=30x7
+anonymous_gate_in_output opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=2/3 C=0 F=0 size=32x7
+anonymous_gate_width opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=31x3
+anonymous_macro_width opaque I0=0 I1=0 I2=0 I3=0 X=3 B=12 S=7/13 C=1 F=0 size=79x19
+anonymous_macro_width expanded I0=0 I1=0 I2=0 I3=0 X=10 B=26 S=17/28 C=3 F=0 size=88x27
 anonymous_nested opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=3/4 C=0 F=0 size=40x5
 bit_index_a2 opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=18x3
 builtin_nand opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=2/3 C=0 F=0 size=32x7
@@ -27,6 +31,8 @@ builtin_xnor opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=2/3 C=0 F=0 size=32x7
 builtin_xnor expanded I0=0 I1=0 I2=0 I3=0 X=2 B=8 S=8/12 C=1 F=0 size=67x13
 builtin_xor opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=2/3 C=0 F=0 size=31x7
 builtin_xor expanded I0=0 I1=0 I2=0 I3=0 X=2 B=8 S=7/11 C=1 F=0 size=57x13
+builtin_xor_anonymous opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=2/3 C=0 F=0 size=38x7
+builtin_xor_anonymous expanded I0=0 I1=0 I2=0 I3=0 X=2 B=8 S=7/11 C=1 F=0 size=57x13
 chain opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=4/4 C=0 F=0 size=47x3
 clean_gated_feedback opaque I0=0 I1=0 I2=0 I3=0 X=0 B=4 S=1/2 C=0 F=0 size=23x4
 clean_ram_feedback opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=3/4 C=0 F=0 size=43x11
@@ -64,6 +70,8 @@ keyword_instance_name opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=27x3
 led_4bit_default opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=20x3
 led_7bit_default opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=21x3
 led_8bit_default opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=21x3
+macro_output_width opaque I0=0 I1=0 I2=0 I3=0 X=0 B=6 S=2/5 C=0 F=0 size=39x11
+macro_output_width expanded I0=0 I1=0 I2=0 I3=0 X=1 B=8 S=5/8 C=1 F=0 size=56x12
 mixed_width_preview opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=3/3 C=0 F=0 size=44x7
 multi_led opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=3/3 C=0 F=0 size=16x11
 multi_output opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=3/4 C=0 F=0 size=28x8
@@ -138,6 +146,8 @@ six_bit_adder expanded I0=0 I1=0 I2=0 I3=0 X=185 B=218 S=73/164 C=86 F=0 size=26
 slice_basic opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=21x3
 slice_high_bits opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=21x3
 slice_then_concat opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=21x3
+sr_latch_nor opaque I0=0 I1=0 I2=0 I3=0 X=2 B=6 S=4/6 C=1 F=0 size=55x10
+sr_latch_nor expanded I0=0 I1=0 I2=0 I3=0 X=0 B=12 S=10/14 C=0 F=0 size=98x13
 stress_chain_100 opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=101/101 C=0 F=0 size=1017x3
 stress_grid_10x10 opaque I0=0 I1=0 I2=0 I3=0 X=1673 B=570 S=3/201 C=4608 F=0 size=47x599
 three_bit_adder opaque I0=0 I1=0 I2=0 I3=0 X=20 B=46 S=7/28 C=14 F=0 size=110x43
@@ -191,6 +201,8 @@ project-full_adder_ha_or opaque I0=0 I1=0 I2=0 I3=0 X=2 B=12 S=4/10 C=3 F=0 size
 project-full_adder_ha_or expanded I0=0 I1=0 I2=0 I3=0 X=17 B=36 S=15/31 C=13 F=0 size=100x39
 project-half_adder opaque I0=0 I1=0 I2=0 I3=0 X=0 B=4 S=2/4 C=0 F=0 size=41x7
 project-half_adder expanded I0=0 I1=0 I2=0 I3=0 X=3 B=14 S=7/14 C=3 F=0 size=59x19
+project-instance_order opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=3/3 C=0 F=0 size=60x3
+project-instance_order expanded I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=3/3 C=0 F=0 size=35x3
 project-memory_parametric opaque I0=0 I1=0 I2=0 I3=0 X=2 B=6 S=2/5 C=0 F=0 size=47x15
 project-memory_parametric expanded I0=0 I1=0 I2=0 I3=0 X=2 B=6 S=2/5 C=0 F=0 size=40x15
 project-multi_param_distinct opaque I0=0 I1=0 I2=0 I3=0 X=0 B=8 S=4/8 C=0 F=0 size=48x15
@@ -228,4 +240,4 @@ project-stress_deep_subcircuit opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 
 project-stress_deep_subcircuit expanded I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=257/257 C=0 F=0 size=2577x3
 project-two_file opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=34x3
 project-two_file expanded I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=17x3
-# totals: fixture-modes=228 skipped=67 I0=0 I1=0 I2=0 I3=0 X=5482 B=4596 S=1990/3819 C=6173 F=0
+# totals: fixture-modes=240 skipped=67 I0=0 I1=0 I2=0 I3=0 X=5500 B=4678 S=2054/3918 C=6180 F=0

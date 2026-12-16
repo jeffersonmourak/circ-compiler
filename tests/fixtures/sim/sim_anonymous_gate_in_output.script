@@ -1,0 +1,6 @@
+set a 0x3c
+set en 0xf0
+get o
+set en 0xff
+get o
+quit

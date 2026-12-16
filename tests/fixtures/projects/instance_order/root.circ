@@ -1,0 +1,6 @@
+// `first` reads `second`, which is declared after it.
+import inv "inv.circ"
+input a
+inv first(a = second.o)
+inv second(a = a)
+output o(in = first.o)
