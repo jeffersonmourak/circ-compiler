@@ -8,6 +8,10 @@
 // encoded the same two ways: a JSON object of file name → declaration → hex
 // bytes. The source and the images share the one cap.
 //
+// A link may also say which panels its sharer had open, in a third key that is
+// plain text: `&ui=live,data,dec,clock,pin:clock,hz:200`. It counts toward the cap
+// with the rest. A link without it opens as a link always has.
+//
 // The codec is injected rather than reached for, so a test can exercise both
 // paths: `CompressionStream` is undefined under bun, and a test supplies a
 // `node:zlib` codec instead. Nothing here throws — every failure is a value,
@@ -24,6 +28,88 @@ export type ImageKey = 'img' | 'img0';
 
 /** file name → declaration → canonical hex bytes. */
 export type ShareImages = Record<string, Record<string, string>>;
+
+/** What a sharer had open. Every field is optional, and an absent one says
+ *  nothing: a link opens panels and never closes one. */
+export interface ShareUi {
+  view?: ShareView;
+  data?: boolean;
+  /** The Data panel's value base. */
+  base?: ShareBase;
+  clock?: boolean;
+  /** The Clock panel's pin, by name. */
+  pin?: string;
+  /** The Clock panel's frequency, in hertz. */
+  hz?: number;
+  /** The console and memory drawer. */
+  drawer?: boolean;
+}
+export type ShareView = 'schematic' | 'live' | 'truth';
+export type ShareBase = 'hex' | 'binary' | 'decimal';
+/** The tokens are the labels on the panel's own buttons. */
+const BASE_TOKENS: Record<ShareBase, string> = { hex: 'hex', binary: 'bin', decimal: 'dec' };
+const SHARE_VIEWS: readonly ShareView[] = ['schematic', 'live', 'truth'];
+/** The Clock panel's own range (`scripts/clock.ts`); a frequency outside it
+ *  was not written by a Share button. */
+const UI_MIN_HZ = 0.1;
+const UI_MAX_HZ = 10_000;
+const PIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const HZ_TEXT = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+const validHz = (hz: unknown): hz is number => typeof hz === 'number' && Number.isFinite(hz) && hz >= UI_MIN_HZ && hz <= UI_MAX_HZ;
+
+/**
+ * The `ui` value for a set of open panels, or `''` for a link that needs
+ * none: nothing open on the Live tab is the page as it first loads, and such a
+ * link stays the link it always was. A pin or a frequency that could not be
+ * read back is left out.
+ */
+export function encodeShareUi(ui: ShareUi | undefined): string {
+  if (!ui) return '';
+  const tokens: string[] = [];
+  if (ui.data) tokens.push('data');
+  if (ui.base !== undefined && BASE_TOKENS[ui.base] !== undefined) tokens.push(BASE_TOKENS[ui.base]);
+  if (ui.clock) tokens.push('clock');
+  if (ui.pin !== undefined && PIN_NAME.test(ui.pin)) tokens.push(`pin:${ui.pin}`);
+  if (validHz(ui.hz)) tokens.push(`hz:${ui.hz}`);
+  if (ui.drawer) tokens.push('drawer');
+  const view = ui.view !== undefined && SHARE_VIEWS.includes(ui.view) ? ui.view : null;
+  if (tokens.length === 0 && (view === null || view === 'live')) return '';
+  return (view ? [view, ...tokens] : tokens).join(',');
+}
+
+/**
+ * The panels a `ui` value names. A token that is unknown or malformed is
+ * dropped on its own and the rest still applies, so the worst a stranger's
+ * value can do is nothing. Never throws.
+ */
+export function decodeShareUi(value: string | undefined): ShareUi {
+  const ui: ShareUi = {};
+  if (!value) return ui;
+  let text = value;
+  try {
+    text = decodeURIComponent(value);
+  } catch {
+    // A stray `%` is not worth losing the well-formed tokens for.
+  }
+  for (const token of text.split(',')) {
+    if ((SHARE_VIEWS as readonly string[]).includes(token)) ui.view = token as ShareView;
+    else if (token === 'data') ui.data = true;
+    else if (token === 'hex') ui.base = 'hex';
+    else if (token === 'bin') ui.base = 'binary';
+    else if (token === 'dec') ui.base = 'decimal';
+    else if (token === 'clock') ui.clock = true;
+    else if (token === 'drawer') ui.drawer = true;
+    else if (token.startsWith('pin:')) {
+      const name = token.slice(4);
+      if (PIN_NAME.test(name)) ui.pin = name;
+    } else if (token.startsWith('hz:')) {
+      const text = token.slice(3);
+      const hz = HZ_TEXT.test(text) ? Number(text) : NaN;
+      if (validHz(hz)) ui.hz = hz;
+    }
+  }
+  return ui;
+}
 
 const HEX_BYTES = /^(?:[0-9a-f]{2})*$/;
 
@@ -103,7 +189,7 @@ export function fromBase64Url(s: string): Uint8Array | null {
 }
 
 export type EncodeResult =
-  | { ok: true; key: ShareKey; payload: string; fragment: string; chars: number; imageChars: number }
+  | { ok: true; key: ShareKey; payload: string; fragment: string; chars: number; imageChars: number; uiChars: number }
   | { ok: false; reason: 'too-large'; key: ShareKey; chars: number; cap: number };
 
 export type ImageDecodeResult =
@@ -137,23 +223,26 @@ async function pack(text: string, codec?: DeflateCodec | null): Promise<{ deflat
 
 /**
  * `images` are the project's kept memory images, by file name. They ride in a
- * second key, and `chars` counts both payloads, because the cap is on the link.
+ * second key, and `ui` is the sharer's open panels, in a third. `chars` counts
+ * all three, because the cap is on the link.
  */
 export async function encodeShare(
   source: string,
   codec?: DeflateCodec | null,
   cap: number = SHARE_CAP,
   images?: ShareImages,
+  ui?: ShareUi,
 ): Promise<EncodeResult> {
   const src = await pack(source, codec);
   const key: ShareKey = src.deflated ? 'src' : 'src0';
   const tidy = tidyImages(images);
   const img = tidy ? await pack(JSON.stringify(tidy), codec) : null;
   const imageChars = img ? img.payload.length : 0;
-  const chars = src.payload.length + imageChars;
+  const panels = encodeShareUi(ui);
+  const chars = src.payload.length + imageChars + panels.length;
   if (chars > cap) return { ok: false, reason: 'too-large', key, chars, cap };
-  const tail = img ? `&${img.deflated ? 'img' : 'img0'}=${img.payload}` : '';
-  return { ok: true, key, payload: src.payload, fragment: `#${key}=${src.payload}${tail}`, chars, imageChars };
+  const tail = (img ? `&${img.deflated ? 'img' : 'img0'}=${img.payload}` : '') + (panels ? `&ui=${panels}` : '');
+  return { ok: true, key, payload: src.payload, fragment: `#${key}=${src.payload}${tail}`, chars, imageChars, uiChars: panels.length };
 }
 
 /**
@@ -170,6 +259,8 @@ export interface HashIntent {
   /** The kept memory images; `#img=` beats `#img0=`, as with `src`. */
   img?: { key: ImageKey; payload: string };
   pick?: string;
+  /** The sharer's open panels, as written; `decodeShareUi` reads it. */
+  ui?: string;
   /** Present but unrecognised; still owed a fall-through note. */
   unknown?: readonly string[];
 }
@@ -192,6 +283,7 @@ export function readHash(hash: string): HashIntent {
     else if (name === 'img') intent.img = { key: 'img', payload: value };
     else if (name === 'img0') img0 = value;
     else if (name === 'pick') intent.pick = decodeURIComponent(value);
+    else if (name === 'ui') intent.ui = value;
     else unknown.push(name);
   }
   // `#src=` wins; `#src0=` only fills in when it is absent.

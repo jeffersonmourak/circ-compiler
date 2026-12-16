@@ -476,7 +476,7 @@ const groups = displayGroups(catalogue, []);
     type Declaration,
     type LinkTable,
   } from '../scripts/source-link.ts';
-  import { SHARE_CAP, decodeShare, decodeShareImages, encodeShare, readHash, shareUrl, webStreamsCodec, type ShareImages } from '../utils/share-link.ts';
+  import { SHARE_CAP, decodeShare, decodeShareImages, decodeShareUi, encodeShare, readHash, shareUrl, webStreamsCodec, type ShareImages, type ShareUi } from '../utils/share-link.ts';
   import { generateSillyName } from '../utils/sillyname.ts';
   import { DiskFileSource, diskWorkspace, httpDiskApi } from '../scripts/disk-storage.ts';
   import {
@@ -851,6 +851,9 @@ const groups = displayGroups(catalogue, []);
       /** Re-read the artifact into the Download button; set once the status
        *  actions are wired, called from every place the artifact changes. */
       refreshActions: null as null | (() => void),
+      /** Open a share link's panels; set once the Clock panel is declared. */
+      restoreShareUi: null as null | ((value: string) => void),
+      shareUi: null as null | (() => ShareUi),
     };
     // `renderMemory` is a deliberate test seam alongside the two above: the
     // memory panel only exists once an analysis reports a rom or a ram, and no
@@ -884,6 +887,11 @@ const groups = displayGroups(catalogue, []);
       placeDataPanel: () => placeDataPanel(),
       dataPanelState: () => ({ open: store.envelope.dataOpen, positions: store.envelope.dataPanel }),
       truth,
+      // A link's panels are read once, at boot, and a module boots once per
+      // process; the smoke test hands the same reader a `ui` value.
+      restoreShareUi: (value: string) => hooks.restoreShareUi?.(value),
+      shareUi: () => hooks.shareUi?.(),
+      clockState: () => ({ open: clock.open, pin: clock.pin, hz: clock.hz, running: clock.running }),
     };
 
     // ---- tabs ----
@@ -2438,7 +2446,7 @@ const groups = displayGroups(catalogue, []);
       shareBtn.disabled = true;
       try {
         const source = toSource(state.tabs);
-        const result = await encodeShare(source, webStreamsCodec(), SHARE_CAP, shareImages());
+        const result = await encodeShare(source, webStreamsCodec(), SHARE_CAP, shareImages(), shareUi());
         if (!result.ok) {
           // Past the cap the link is useless, so offer the thing that is not.
           const copied = await copyText(source);
@@ -3453,6 +3461,9 @@ const groups = displayGroups(catalogue, []);
         defaultId: el.dataset.defaultPick ?? catalogue[0]?.id ?? '',
       });
 
+      // A link's panels are its sharer's, so they open only beside what the
+      // link itself opened, never over a fallback project.
+      let restorePanels = outcome.kind === 'pick';
       if (outcome.kind === 'share') {
         // A shared source becomes a project of the reader's own, so editing it
         // does not need a second fork.
@@ -3477,6 +3488,7 @@ const groups = displayGroups(catalogue, []);
           }
         });
         if (created) {
+          restorePanels = true;
           loadProject(created);
           status.textContent = !sharedImages ? 'Opened the shared circuit as a new project.'
             : sharedImages.ok ? 'Opened the shared circuit and its memory images as a new project.'
@@ -3491,6 +3503,9 @@ const groups = displayGroups(catalogue, []);
 
       showView(store.envelope.view, { persist: false });
       setDataOpen(store.envelope.dataOpen, { persist: false, focus: false });
+      // After the rest of this script has run: the Clock panel is declared
+      // below, and a link with no source reaches here without an await.
+      if (restorePanels && intent.ui !== undefined) { const panels = intent.ui; queueMicrotask(() => hooks.restoreShareUi?.(panels)); }
       showFooterTab(store.envelope.footer.tab, { persist: false });
       setFooterOpen(store.envelope.footer.open, { persist: false });
       renderFooterBar();
@@ -5348,6 +5363,8 @@ const groups = displayGroups(catalogue, []);
     const clock = {
       open: false,
       pin: null as string | null,
+      /** A share link's pin, held until a session can say whether it exists. */
+      want: null as string | null,
       hz: DEFAULT_HZ,
       running: false,
       session: null as SimSession | null,
@@ -5382,6 +5399,10 @@ const groups = displayGroups(catalogue, []);
     function renderClock() {
       const session = clockSession();
       const pins = session ? clockable(session.pins) : [];
+      if (clock.want !== null && pins.length > 0) {
+        if (!clock.running && pins.some((p) => p.name === clock.want)) clock.pin = clock.want;
+        clock.want = null;
+      }
       if (clock.pin === null || !pins.some((p) => p.name === clock.pin)) clock.pin = pickClockPin(pins);
       const shape = pins.map((p) => p.name).join('|');
       if (clockPin.dataset.shape !== shape) {
@@ -5519,7 +5540,39 @@ const groups = displayGroups(catalogue, []);
       e.stopPropagation();
       setClockOpen(false);
     });
-    clockPin.addEventListener('change', () => { clock.pin = clockPin.value || null; });
+    clockPin.addEventListener('change', () => { clock.pin = clockPin.value || null; clock.want = null; });
+
+    /** What Share records: the tab and the panels open at this moment. The
+     *  drawer is left out under Schematic, which hides it. */
+    function shareUi(): ShareUi {
+      return {
+        view: state.view,
+        data: state.dataOpen,
+        // The base is the Data panel's, so it rides only with the panel.
+        ...(state.dataOpen ? { base: settings().valueFormat } : {}),
+        clock: clock.open,
+        ...(clock.open ? { hz: clock.hz, ...(clock.pin !== null ? { pin: clock.pin } : {}) } : {}),
+        drawer: state.view !== 'schematic' && drawer.dataset.open === 'true',
+      };
+    }
+
+    /** Open what a link's sharer had open, each as its own button would, so
+     *  what a click saves is saved here too. It opens and never closes, and it
+     *  never starts the clock: a pin and a frequency are settings, not a run. */
+    function restoreShareUi(value: string) {
+      const ui = decodeShareUi(value);
+      if (ui.view !== undefined && ui.view !== state.view && !(ui.view === 'truth' && truthBlock())) showView(ui.view);
+      if (ui.data && !state.dataOpen) setDataOpen(true, { focus: false });
+      // The base goes through the panel's own radio, as a click on it would.
+      if (ui.base !== undefined && settings().valueFormat !== ui.base) el.querySelector<HTMLInputElement>(`.pg-data-base input[value="${ui.base}"]`)?.click();
+      if (ui.pin !== undefined) clock.want = ui.pin;
+      if (ui.hz !== undefined) setClockHz(ui.hz);
+      if (ui.clock && !clock.open) setClockOpen(true, { focus: false });
+      else if (clock.open) renderClock();
+      if (ui.drawer) setDrawerOpen(true);
+    }
+    hooks.restoreShareUi = restoreShareUi;
+    hooks.shareUi = shareUi;
     clockRun.addEventListener('click', () => { if (clock.running) stopClock(); else startClock(); });
     clockStep.addEventListener('click', stepClock);
     clockSlider.addEventListener('input', () => setClockHz(sliderToHz(Number(clockSlider.value))));
@@ -6065,9 +6118,9 @@ const groups = displayGroups(catalogue, []);
     }
     async function createShareLinkForAgent(input: any) {
       const blocked = exactTarget(input); if (blocked) return blocked;
-      const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec(), SHARE_CAP, shareImages());
+      const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec(), SHARE_CAP, shareImages(), shareUi());
       if (!result.ok) return agentError('SHARE_TOO_LARGE', `The encoded share payload has ${result.chars} characters; the cap is ${result.cap}.`, false, { chars: String(result.chars), cap: String(result.cap), key: result.key });
-      return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: 8192, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source'], omissions: SOURCE_OMISSIONS } };
+      return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: 8192, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source', ...(result.uiChars > 0 ? ['open panels'] : [])], omissions: SOURCE_OMISSIONS } };
     }
     function downloadArtifactForAgent(input: any) {
       if (!state.artifact || input.expectedArtifactId !== state.artifact.id) return agentError('ARTIFACT_CONFLICT', 'The artifact changed; reread status.');

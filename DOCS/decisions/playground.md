@@ -148,6 +148,14 @@ The entries below record the decisions of the playground-v2 initiative (the site
 
 **Alternatives.** A version byte inside one key (a decoder must then parse before it can reject); a short-link service (network, storage, and an outage that breaks every link ever shared); base64 without the URL-safe alphabet (`+` and `/` need escaping in a fragment).
 
+### A share link records the panels its sharer had open
+
+**Decision.** Share writes a third key, `&ui=`, after the source and the kept images: a comma-separated list in plain text, as in `&ui=live,data,dec,clock,pin:clock,hz:200`. The tokens are the selected tab (`schematic`, `live` or `truth`), `data`, the Data panel's value base (`hex`, `bin` or `dec`, written only with `data`), `clock`, `drawer` for the console and memory drawer, `pin:<name>` and `hz:<number>` for the Clock panel's pin and frequency. The value counts toward the 8192 cap with the source and the images. Share omits the key when nothing is open on the Live tab, so that link is the link it always was, and a link without the key opens as it always has. Opening a link applies each token as a click on its button would, and saves what a click saves. A token only opens: no link closes a panel, and no link starts the clock. A token that is unknown or malformed, a pin the circuit lacks, and a frequency outside the Clock panel's range are each dropped alone, without a message. The agent's `circ_create_share_link` writes the same key.
+
+**Rationale.** A circuit that needs the Data panel to be read, as the SAP-1 does, was shared without it, and a visitor had to find the button. The sharer knows which panels the circuit needs, so the link carries the sharer's choice and the page opens nothing by default. Plain text keeps the key readable and editable by hand, and costs 36 characters for the example above. Zoom and pan stay out: they depend on the visitor's window. The value base is the visitor's own setting, and a link changes it as a click on the panel's own button would: a count is read in decimal, and the sharer knows that.
+
+**Alternatives.** Opening the Data panel on every shared link (a default the sharer did not choose); packing the state into the deflated source payload (an old page could no longer read a new link's source); applying the panels for one visit without saving them (a reload, which no longer has the fragment, would close them again).
+
 ### The fragment is scrubbed at parse time, before anything can read it
 
 **Decision.** A classic inline script at the top of the playground markup stashes the fragment on a global and immediately calls `history.replaceState` to remove it, inside `try/catch`. The island reads the stashed copy. It then walks load precedence one rule at a time — a share fragment, a `#pick=` id, the project last open, the first catalogue entry — with each failure falling through to the *next* rule and posting a note, never skipping to the default.
