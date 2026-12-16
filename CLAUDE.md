@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this project is
 
-`circ-compiler` is a one-shot compiler. It takes a `.circ` digital-logic source (plus any siblings it imports) and emits a self-contained `.wasm` artifact whose exports simulate that exact circuit. The compiler is pure Zig (the parser is `lib/parser/parser.zig`, generated from `lib/grammar/proto-circ.peg` by the maintainer's langlang fork and vendored); it also builds as a library — `zig build libcirc` (`libcirc.a` + `include/libcirc.h`) and `zig build libcirc-wasm` (`libcirc.wasm`, the module behind the site's `/playground`). The Zig build has no runtime SDK, no rendering layer, and no JavaScript; the docs site under `site/` is a separate bun/Astro build that consumes `libcirc.wasm` and the pinned `circ-renderer` package. Every compiled `.wasm` carries a vendored prebuilt runtime plus two custom sections (`circ.topology.v0.min`, `circ.topology.v0.full`) and exposes a fixed pull-based API: `topology_alloc`, `init`, `run`, `setPin(id, value, defined)`, `getOutputValue(id)`, `getOutputDefined(id)`, the bulk pair `outputBuffer`/`storeOutputs` (every output in one call), plus the memory family (`getMemInfo`, `memBuffer`, `memLoad`, `memStore`, `memClear`, `setMemWord`, `getMemValue`, `getMemDefined`), always exported and meaningful only for circuits that declare `rom`/`ram` — memory contents are runtime state the host loads, never part of the artifact. The two getters return paired `BitVecState` halves crossed as `i64`/`BigInt`.
+`circ-compiler` is a one-shot compiler. It takes a `.circ` digital-logic source (plus any siblings it imports) and emits a self-contained `.wasm` artifact whose exports simulate that exact circuit. The compiler is pure Zig (the parser is `lib/parser/parser.zig`, generated from `lib/grammar/proto-circ.peg` by the maintainer's langlang fork and vendored); it also builds as a library — `zig build libcirc` (`libcirc.a` + `include/libcirc.h`) and `zig build libcirc-wasm` (`libcirc.wasm`, the module behind the site's `/playground`). The Zig build has no runtime SDK, no rendering layer, and no JavaScript; the docs site under `site/` is a separate bun/Astro build that consumes `libcirc.wasm` and the pinned `circ-renderer` package. Every compiled `.wasm` carries a vendored prebuilt runtime plus three custom sections (`circ.topology.v0.min`, `circ.topology.v0.full`, and `circ.program.v0`, the CHIP program of the compiled engine) and exposes a fixed pull-based API: `topology_alloc`, `init`, `run`, `setPin(id, value, defined)`, `getOutputValue(id)`, `getOutputDefined(id)`, the bulk pair `outputBuffer`/`storeOutputs` (every output in one call), plus the memory family (`getMemInfo`, `memBuffer`, `memLoad`, `memStore`, `memClear`, `setMemWord`, `getMemValue`, `getMemDefined`), always exported and meaningful only for circuits that declare `rom`/`ram` — memory contents are runtime state the host loads, never part of the artifact. The two getters return paired `BitVecState` halves crossed as `i64`/`BigInt`.
 
 ## Analysis philosophy
 
@@ -94,7 +94,9 @@ Hard errors block emission; the compiler never produces partial or "best-effort"
      ▼
 [lib/topology/section_writer.zig]
                             combineTwo() splices both sections into the
-                            vendored prebuilt runtime WASM.
+                            vendored prebuilt runtime WASM; appendSection()
+                            adds circ.program.v0, the CHIP program that
+                            lib/compiled/compile.zig builds from the .min bytes.
      │
      ▼
 final .wasm  (no zig subprocess on the user's machine)
@@ -122,6 +124,13 @@ Facts that materially shape edits:
 7. **Widths 1 through 64 are wired; pool tiers are lazily allocated per width.** Each tier indexes a separate SoA pool (`tier == width`; tier 0 is unused). `PoolHandle.tier`/`.slot` make every read/write a single dispatch followed by a direct bitmap op against the tier's `(values, defined)` u64 buffers. The width=1 tier packs 64 slots per word; wider tiers store one u64 per slot. Widths > 64 trap at allocation time. The historical roll-out lives in `DOCS/archive/plan-multi-bit-language.md`.
 
 `build.zig` wires the compile-time switch `COLLECT_METRICS` per consumer: `false` for native and WASM, `true` only for `zig build bench`. When false, `Circuit.metrics` is `void` and the compiler strips every counter bump as dead code, so production and test builds are byte-identical to a metrics-free engine.
+
+## Compiled engine (`lib/compiled/`)
+
+A second engine beside the event engine, which stays the default everywhere. It gives the settled value of every signal after each host step and nothing in between, about ten times faster. `compile.zig` lowers the flat topology to CHIP (Circ Hardware Intermediate Program, `program.zig`); `machine.zig` interprets it; `lib/compiled_session.zig` is its `engine_session`. `--sim --engine=compiled` and the runtime's `selectEngine` choose it. Read `DOCS/compiled-engine.md` before touching it. Two rules:
+
+- The order of operations inside a feedback loop is a heuristic that must agree with the event engine. `tests/compiled/side_by_side_test.zig` (`zig build test-side-by-side`) runs both engines and compares every signal after every step; a change to either engine must keep it green, and its counts of allowed divergences are exact on purpose.
+- No operation recognises a latch or a flip-flop. The gates in the source are the single source of truth for both engines.
 
 ## Diagnostic codes are a stable surface
 
@@ -218,6 +227,7 @@ A PR is an artifact landing on `main`, where stage and phase numbers have no mea
 - `lib/parser/parser.zig`: the generated parser (header, `pub const runtime`, `bytecode` tables, `Rule`, `Parser`). Never hand-edit; `zig build parser:gen` rewrites it.
 - `lib/libcirc.zig` (+ `lib/libcirc/{frontend,modes,json,c_api,wasm_root}.zig`): the front end as a library — one request in, the `.wasm`/preview/truth table/analysis out — and the `circ_*` C ABI over it. `build/frontend_modules.zig` creates the module graph both the CLI and the library share.
 - `lib/circuit.zig`: engine, propagation, gate evaluators.
+- `lib/compiled.zig` (+ `lib/compiled/{program,compile,machine}.zig`): the compiled engine and its CHIP program format.
 - `lib/topology/section_writer.zig`: the splice that turns a prebuilt runtime plus two blobs into a final `.wasm`.
 - `templates/main.zig`, `templates/interpreter.zig`: the runtime template embedded into every artifact.
 - `lib/resolver/builtin_circ/{or,nand,nor,xor,xnor}.circ`: macro source files for the five built-ins. `lib/resolver/builtins.zig` is the loader: it `@embedFile`s each `.circ` and exposes them via the `<builtin>/<name>.circ` virtual import path.

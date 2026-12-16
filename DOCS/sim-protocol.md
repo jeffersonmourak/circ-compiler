@@ -14,6 +14,12 @@ command maps 1:1 onto the artifact's WASM exports (see
 `save` → `memStore`, `poke` → `setMemWord`, `peek` → `getMemValue`/`getMemDefined`,
 `clear` → `memClear`.
 
+`--engine=compiled` serves the same protocol on the compiled engine, which
+gives the settled value of every signal after each step and nothing in
+between ([`compiled-engine.md`](compiled-engine.md)). The default,
+`--engine=event`, is the timing-accurate engine. Commands, replies and values
+are the same on both; only the two failures below differ.
+
 ## Transport and framing
 
 - Line-oriented and synchronous: write one command per line to stdin; the
@@ -102,6 +108,15 @@ or above the data width, or a file over the 16 MiB read cap), `E_ADDR <mem>
 settling work budget. `set`, `eval`, `run`, and memory mutations can report it.
 Afterward, reset the session before driving, reading values, or exporting memory.
 `pins`, `mems`, `reset`, and `quit` remain available.
+
+The compiled engine fails in two ways, and both name the place. `E_NOSETTLE a
+loop of <N> gates at '<path>' did not settle; use the event engine; reset
+required` is a feedback loop that oscillates. `E_RACE ram '<path>': its clock
+rose in the same step that changed what it stores, and the compiled engine
+cannot tell which came first; use the event engine; reset required` is a ram
+whose clock and data arrive along paths that overlap. `<path>` is the instance
+path of the gate or the ram, aliases joined by dots. After either, the session
+behaves as after any `E_NOSETTLE`: reset it before going on.
 
 ## Settle model
 

@@ -24,6 +24,15 @@ Each decision follows the format: **decision**, **rationale**, **alternatives**.
 - Deliberately omitted: `deinit`, `reset`, `stop`, `getStateSnapshot`, `getTopology`, `getPendingEvents`, `getFileInfo`, `freeBuffer`
 - Native memories (engine kind + mode, cell planes, raw image format, replace-all load, the eight memory exports, topology v03 records, `--sim` preloads and verbs, tooling policy, `--inspect`)
 
+### [compiled-engine.md](compiled-engine.md)
+- A second engine beside the event engine, which stays the default
+- Settled values after each step, nothing in between
+- CHIP (Circ Hardware Intermediate Program): the compiler emits it as `circ.program.v0`, the runtime interprets it
+- Loops ordered by the event engine's arrival times, guarded by a side-by-side test
+- Ram sampling by path bounds; an overlap is a race
+- Strict by default; the non-strict undefined-value fallback is provisional
+- A glitch on a ram clock is a known divergence
+
 ### [language.md](language.md)
 - Sub-circuits emit a flat topology binary at serialize time
 - Source-path debug info lives in `circ.topology.v0.full`, not on `Component`
