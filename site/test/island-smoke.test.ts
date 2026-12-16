@@ -10,7 +10,7 @@
 // `bun --bun run build` first; the standing gate order already does.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { decodeShare, decodeShareImages, webStreamsCodec } from '../src/utils/share-link.ts';
+import { decodeShare, decodeShareImages, decodeShareUi, readHash, webStreamsCodec } from '../src/utils/share-link.ts';
 import { MAX_SOURCE_BYTES, STORE_KEY, buildCatalogue, defaultEnvelope } from '../src/utils/playground-store.ts';
 import { examples } from '../src/content/examples.ts';
 import { tour } from '../src/content/tour.ts';
@@ -246,6 +246,20 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(agentView.ok).toBe(true);
     for (const id of Object.values(agentView.data?.operationIds ?? {})) expect(typeof id).toBe('string');
     expect(doc.querySelector('.pg-data-card')?.hasAttribute('hidden')).toBe(false);
+    // The agent's Share link records the open panels as the button's does:
+    // Data is open on the Live tab here, and closed again below.
+    const shareTarget = (await agentApi!.callTool('circ_get_status', {}) as { data: Record<string, any> }).data;
+    const shareInput = { projectId: shareTarget.currentTarget.projectId, expectedSourceRevision: shareTarget.currentTarget.sourceRevision, expectedTargetEpoch: shareTarget.currentTarget.targetEpoch };
+    const agentShare = await agentApi!.callTool('circ_create_share_link', shareInput) as { ok: boolean; data: { url: string; payloadChars: number; contents: string[] } };
+    expect(agentShare.ok).toBe(true);
+    const agentTail = agentShare.data.url.match(/&ui=(live,data,(?:hex|bin|dec))$/)![1];
+    expect(agentShare.data.contents).toEqual(['combined marker source', 'open panels']);
+    expect(agentShare.data.payloadChars).toBe(readHash(new URL(agentShare.data.url).hash).src!.payload.length + agentTail.length);
+    (doc.querySelector('.pg-data-close') as unknown as HTMLElement).click();
+    const bareShare = await agentApi!.callTool('circ_create_share_link', shareInput) as typeof agentShare;
+    expect(bareShare.data.url).toBe(agentShare.data.url.slice(0, -`&ui=${agentTail}`.length));
+    expect(bareShare.data.contents).toEqual(['combined marker source']);
+    (doc.querySelector('.pg-data-btn') as unknown as HTMLElement).click();
     (doc.querySelector('.pg-data-close') as unknown as HTMLElement).click();
     expect(doc.querySelector('.pg-view-tab[data-view="live"]')?.getAttribute('aria-selected')).toBe('true');
     expect(doc.querySelector('[data-view-panel="live"]')?.hasAttribute('hidden')).toBe(false);
@@ -1556,6 +1570,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       const source = 'input a\noutput q(in = a)\n';
       const previous = doc.querySelector('.pg-switch-project[aria-current="true"]')!.getAttribute('data-pick')!;
       const click = (selector: string) => (doc.querySelector(selector) as unknown as HTMLElement).click();
+      const expanded = (selector: string) => doc.querySelector(selector)!.getAttribute('aria-expanded') === 'true';
       const open = () => { if (doc.querySelector('.pg-switch')!.hasAttribute('hidden')) click('.pg-crumb'); };
       // happy-dom's clipboard is a stub; record what the island hands it.
       const nav = globalThis.navigator as unknown as { clipboard?: { writeText(t: string): Promise<void> } };
@@ -1573,6 +1588,11 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
         for (let i = 0; i < 100 && projects.disabled; i++) await new Promise((r) => setTimeout(r, 1));
         expect(doc.querySelector('.pg-switch-project[aria-current="true"]')!.getAttribute('data-pick')).not.toBe(previous);
 
+        // Nothing open on the Live tab: the link is the link it always was.
+        click('.pg-view-tab[data-view="live"]');
+        if (expanded('.pg-data-btn')) click('.pg-data-btn');
+        if (expanded('.pg-clock-btn')) click('.pg-clock-btn');
+        if (expanded('.pg-term-open')) click('.pg-drawer-close');
         click('.pg-share');
         // The handler is async — an encode through a CompressionStream and the
         // clipboard write — so the globals have to outlive the click.
@@ -1584,6 +1604,22 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
         expect(await decodeShare(hash, webStreamsCodec())).toMatchObject({ ok: true, source });
         expect(await decodeShareImages(hash, webStreamsCodec())).toEqual({ ok: false, reason: 'no-key' });
         expect(doc.querySelector('.pg-status')?.textContent).toBe(`Link copied (${hash.slice(hash.indexOf('=') + 1).length} characters).`);
+
+        // With the Data panel open the same source makes a link that says so,
+        // and the count on the status line is the count the cap is held to.
+        click('.pg-data-btn');
+        for (let i = 0; i < 100 && (doc.querySelector('.pg-share') as unknown as { disabled: boolean }).disabled; i++) await new Promise((r) => setTimeout(r, 1));
+        click('.pg-share');
+        await new Promise((r) => setTimeout(r, 100));
+        expect(written).toHaveLength(2);
+        const baseValue = (doc.querySelector('.pg-data-base input:checked') as unknown as HTMLInputElement).value as 'hex' | 'binary' | 'decimal';
+        const tail = `live,data,${{ hex: 'hex', binary: 'bin', decimal: 'dec' }[baseValue]}`;
+        expect(written[1]).toBe(`${written[0]}&ui=${tail}`);
+        const withPanels = readHash(new URL(written[1]).hash);
+        expect(decodeShareUi(withPanels.ui)).toEqual({ view: 'live', data: true, base: baseValue });
+        expect(doc.querySelector('.pg-status')?.textContent).toBe(`Link copied (${withPanels.src!.payload.length + tail.length} characters).`);
+
+        click('.pg-data-btn');
         expect(doc.querySelector('.pg-share')?.getAttribute('data-state')).toBe('done');
         expect(doc.querySelector('.pg-share .pg-action-label')?.textContent).toBe('Copied');
         expect((doc.querySelector('.pg-share') as unknown as { disabled: boolean }).disabled).toBe(false);
@@ -1593,6 +1629,104 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       }
     });
   });
+
+  test('a link\'s panels open as their buttons would, and the clock stays stopped', async () => driveAsync(async (doc) => {
+    type Island = {
+      hooks: { onArtifact(bytes: Uint8Array | null, reason: string): void };
+      getSession(): Promise<unknown>;
+      restoreShareUi(value: string): void;
+      shareUi(): unknown;
+      clockState(): { open: boolean; pin: string | null; hz: number; running: boolean };
+      dataPanelState(): { open: boolean };
+    };
+    const island = (doc.querySelector('.pg') as unknown as { __playground: Island }).__playground;
+    const click = (selector: string) => (doc.querySelector(selector) as unknown as HTMLElement).click();
+    const expanded = (selector: string) => doc.querySelector(selector)!.getAttribute('aria-expanded') === 'true';
+    const view = () => doc.querySelector('.pg-view-tab[aria-selected="true"]')!.getAttribute('data-view');
+    const drawer = doc.querySelector('.pg-drawer') as unknown as { dataset: Record<string, string> };
+    const settle = async () => { await island.getSession(); await new Promise((r) => setTimeout(r, 20)); };
+    try {
+      // A full adder: three one-bit inputs a clock could drive, none of them
+      // named like a clock, so the panel's own pick is the first.
+      island.hooks.onArtifact(new Uint8Array(readFileSync(resolve(SITE, 'public/wasm/full-adder.wasm'))), 'compiled');
+      await settle();
+      click('.pg-view-tab[data-view="live"]');
+      if (expanded('.pg-data-btn')) click('.pg-data-btn');
+      if (expanded('.pg-clock-btn')) click('.pg-clock-btn');
+      if (drawer.dataset.open === 'true') click('.pg-drawer-close');
+      const closed = { view: 'live', data: false, clock: false, drawer: false };
+      expect(island.shareUi()).toEqual(closed);
+
+      // No panel state, and panel state that says nothing: the page as it was.
+      for (const value of ['', 'bogus', 'hz:99999,pin:9,DATA', '%']) {
+        island.restoreShareUi(value);
+        expect(island.shareUi()).toEqual(closed);
+      }
+
+      // Data, and it is saved as a click on the button saves it.
+      const base = () => (doc.querySelector('.pg-data-base input:checked') as unknown as HTMLInputElement).value;
+      const originalBase = base();
+      island.restoreShareUi('data');
+      expect(base()).toBe(originalBase);
+      expect(expanded('.pg-data-btn')).toBe(true);
+      expect(doc.querySelector('.pg-data-card')!.hasAttribute('hidden')).toBe(false);
+      expect(island.dataPanelState().open).toBe(true);
+
+      // The value base is the panel's own radio, pressed; a base it does not
+      // have changes nothing.
+      for (const [token, value] of [['dec', 'decimal'], ['hex', 'hex'], ['bin', 'binary']]) {
+        island.restoreShareUi(token);
+        expect(base()).toBe(value);
+        expect((island.shareUi() as { base: string }).base).toBe(value);
+      }
+      island.restoreShareUi('octal,DEC');
+      expect(base()).toBe('binary');
+      island.restoreShareUi({ hex: 'hex', binary: 'bin', decimal: 'dec' }[originalBase as 'hex']);
+      expect(base()).toBe(originalBase);
+
+      // The Clock panel alone keeps the panel's own pin and frequency.
+      island.restoreShareUi('clock');
+      await settle();
+      expect(expanded('.pg-clock-btn')).toBe(true);
+      expect(doc.querySelector('.pg-clock-card')!.hasAttribute('hidden')).toBe(false);
+      expect(island.clockState()).toEqual({ open: true, pin: 'a', hz: 1, running: false });
+
+      // A pin and a frequency are settings: the panel shows them and waits.
+      click('.pg-clock-close');
+      island.restoreShareUi('clock,pin:cin,hz:200');
+      await settle();
+      expect(island.clockState()).toEqual({ open: true, pin: 'cin', hz: 200, running: false });
+      expect((doc.querySelector('.pg-clock-pin') as unknown as HTMLSelectElement).value).toBe('cin');
+      expect((doc.querySelector('.pg-clock-hz') as unknown as HTMLInputElement).value).toBe('200');
+      expect(doc.querySelector('.pg-clock-run')!.textContent!.trim()).toBe('Start');
+
+      // A pin the circuit does not have and a frequency out of range change nothing.
+      island.restoreShareUi('pin:nope,hz:20000,hz:0');
+      await settle();
+      expect(island.clockState()).toEqual({ open: true, pin: 'cin', hz: 200, running: false });
+
+      // The drawer, and the tab; under Schematic there is no drawer to open.
+      island.restoreShareUi('drawer');
+      expect(drawer.dataset.open).toBe('true');
+      click('.pg-drawer-close');
+      island.restoreShareUi('schematic,drawer');
+      expect(view()).toBe('schematic');
+      expect(drawer.dataset.open).toBe('false');
+      island.restoreShareUi('live,drawer');
+      expect(view()).toBe('live');
+      expect(drawer.dataset.open).toBe('true');
+
+      // A link opens panels and closes none.
+      island.restoreShareUi('live');
+      expect(island.shareUi()).toEqual({ view: 'live', data: true, base: originalBase, clock: true, pin: 'cin', hz: 200, drawer: true });
+      expect(island.clockState().running).toBe(false);
+    } finally {
+      if (expanded('.pg-clock-btn')) click('.pg-clock-close');
+      if (expanded('.pg-data-btn')) click('.pg-data-btn');
+      if (drawer.dataset.open === 'true') click('.pg-drawer-close');
+      click('.pg-view-tab[data-view="live"]');
+    }
+  }));
 
   test('Connect agent copies browser instructions and offers multiline fallback', async () => {
     await driveAsync(async (doc) => {

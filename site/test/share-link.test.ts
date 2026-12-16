@@ -10,7 +10,9 @@ import {
   SHARE_CAP,
   decodeShare,
   decodeShareImages,
+  decodeShareUi,
   encodeShare,
+  encodeShareUi,
   fromBase64Url,
   readHash,
   shareUrl,
@@ -278,5 +280,95 @@ describe('kept memory images in a link', () => {
     for (const bad of ['{', '[]', '"x"', '{"a.circ":"01"}', '{"a.circ":{"m":1}}', '{"a.circ":{"m":"0g"}}', '{"a.circ":{"m":"012"}}', '{"a.circ":{"m":"01"},"b.circ":{"n":"AB"}}']) {
       expect(await decodeShareImages(pack(bad))).toEqual({ ok: false, reason: 'bad-json' });
     }
+  });
+});
+
+describe('open panels in a link', () => {
+  const source = 'input a\noutput q(in = a)\n';
+
+  test('a link with no panel state is the link it always was', async () => {
+    const bare = await encodeShare(source, zlibCodec);
+    for (const ui of [undefined, {}, { view: 'live' as const }, { view: 'live' as const, data: false, clock: false, drawer: false }]) {
+      const link = await encodeShare(source, zlibCodec, SHARE_CAP, undefined, ui);
+      if (!bare.ok || !link.ok) throw new Error('encode failed');
+      expect(link.fragment).toBe(bare.fragment);
+      expect(link.uiChars).toBe(0);
+    }
+    if (!bare.ok) throw new Error('encode failed');
+    expect(readHash(bare.fragment).ui).toBeUndefined();
+    expect(decodeShareUi(readHash(bare.fragment).ui)).toEqual({});
+  });
+
+  test('each panel is written and read back on its own', () => {
+    const cases: [Parameters<typeof encodeShareUi>[0], string][] = [
+      [{ data: true }, 'data'],
+      [{ clock: true }, 'clock'],
+      [{ drawer: true }, 'drawer'],
+      [{ view: 'truth' }, 'truth'],
+      [{ view: 'schematic' }, 'schematic'],
+      [{ view: 'live', data: true }, 'live,data'],
+      [{ data: true, base: 'decimal' }, 'data,dec'],
+      [{ base: 'binary' }, 'bin'],
+      [{ base: 'hex' }, 'hex'],
+      [{ clock: true, pin: 'clk', hz: 0.5 }, 'clock,pin:clk,hz:0.5'],
+      [{ view: 'live', data: true, clock: true, pin: 'clock', hz: 200, drawer: true }, 'live,data,clock,pin:clock,hz:200,drawer'],
+    ];
+    for (const [ui, text] of cases) {
+      expect(encodeShareUi(ui)).toBe(text);
+      expect(decodeShareUi(text)).toEqual(ui!);
+    }
+  });
+
+  test('the panels ride after the source and the images, and round-trip', async () => {
+    const ui = { view: 'live' as const, data: true, clock: true, pin: 'clock', hz: 200 };
+    const link = await encodeShare(source, zlibCodec, SHARE_CAP, { 'ram.circ': { cells: 'e0' } }, ui);
+    if (!link.ok) throw new Error('encode failed');
+    expect(link.fragment).toEndWith('&ui=live,data,clock,pin:clock,hz:200');
+    expect(link.uiChars).toBe(32);
+    expect(link.chars).toBe(link.payload.length + link.imageChars + 32);
+    const intent = readHash(link.fragment);
+    expect(intent.unknown).toBeUndefined();
+    expect(decodeShareUi(intent.ui)).toEqual(ui);
+    expect(await decodeShare(link.fragment, zlibCodec)).toMatchObject({ ok: true, source });
+    expect(await decodeShareImages(link.fragment, zlibCodec)).toEqual({ ok: true, images: { 'ram.circ': { cells: 'e0' } } });
+  });
+
+  test('a bad value is dropped on its own, and nothing throws', () => {
+    expect(decodeShareUi('live,data,bogus,clock')).toEqual({ view: 'live', data: true, clock: true });
+    expect(decodeShareUi('DATA,Clock, data')).toEqual({});
+    expect(decodeShareUi('data,octal,DEC,decimal')).toEqual({ data: true });
+    expect(encodeShareUi({ data: true, base: 'octal' as never })).toBe('data');
+    expect(decodeShareUi('hz:0,hz:1e3,hz:-5,hz:20000,hz:abc,hz:')).toEqual({});
+    expect(decodeShareUi('hz:10000,pin:9lives,pin:a-b,pin:')).toEqual({ hz: 10000 });
+    expect(decodeShareUi('pin:a b,pin:<script>,data')).toEqual({ data: true });
+    expect(decodeShareUi('live%2Cdata')).toEqual({ view: 'live', data: true });
+    expect(decodeShareUi('%E0%A4%A,data')).toEqual({ data: true });
+    expect(decodeShareUi('')).toEqual({});
+    expect(decodeShareUi(',,,')).toEqual({});
+    expect(decodeShareUi('schematic,truth')).toEqual({ view: 'truth' });
+    // What cannot be read back is not written either.
+    expect(encodeShareUi({ clock: true, pin: 'a b', hz: 1e9 })).toBe('clock');
+    expect(encodeShareUi({ clock: true, hz: Number.NaN })).toBe('clock');
+    expect(encodeShareUi({ view: 'sideways' as never })).toBe('');
+  });
+
+  test('a link with bad panels still opens its source', async () => {
+    const link = await encodeShare(source, zlibCodec);
+    if (!link.ok) throw new Error('encode failed');
+    const hash = `${link.fragment}&ui=bogus,hz:nope`;
+    expect(readHash(hash).unknown).toBeUndefined();
+    expect(await decodeShare(hash, zlibCodec)).toMatchObject({ ok: true, source });
+    expect(decodeShareUi(readHash(hash).ui)).toEqual({});
+  });
+
+  test('the cap is on the source, the images and the panels together', async () => {
+    const fits = await encodeShare(source, null);
+    if (!fits.ok) throw new Error('encode failed');
+    const ui = { data: true, clock: true };
+    const text = encodeShareUi(ui);
+    expect(await encodeShare(source, null, fits.chars + text.length, undefined, ui)).toMatchObject({ ok: true, chars: fits.chars + text.length });
+    expect(await encodeShare(source, null, fits.chars + text.length - 1, undefined, ui)).toEqual({
+      ok: false, reason: 'too-large', key: 'src0', chars: fits.chars + text.length, cap: fits.chars + text.length - 1,
+    });
   });
 });
