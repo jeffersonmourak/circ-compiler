@@ -10,6 +10,7 @@
 // `bun --bun run build` first; the standing gate order already does.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { decodeShare, decodeShareImages, webStreamsCodec } from '../src/utils/share-link.ts';
 import { MAX_SOURCE_BYTES, STORE_KEY, buildCatalogue, defaultEnvelope } from '../src/utils/playground-store.ts';
 import { examples } from '../src/content/examples.ts';
 import { tour } from '../src/content/tour.ts';
@@ -542,6 +543,41 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       expect(doc.querySelector('.pg-console-note')?.hasAttribute('hidden')).toBe(false);
       expect(reply()).toBe('Compile a circuit first.');
     } finally {
+      island.hooks.onArtifact(null, 'files-changed');
+      (doc.querySelector('.pg-view-tab[data-view="schematic"]') as unknown as HTMLElement).click();
+    }
+  }));
+
+  test('a pasted script runs line by line in the console', async () => driveAsync(async (doc) => {
+    const island = (doc.querySelector('.pg') as unknown as { __playground: {
+      hooks: { onArtifact(bytes: Uint8Array | null, reason: string): void };
+      getSession(): Promise<SimSession | null>;
+    } }).__playground;
+    const prompt = doc.querySelector('.pg-console-in') as unknown as HTMLInputElement;
+    const paste = async (text: string) => {
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: { getData: () => text } });
+      prompt.dispatchEvent(event);
+      for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 1));
+      return event.defaultPrevented;
+    };
+    (doc.querySelector('.pg-view-tab[data-view="live"]') as unknown as HTMLElement).click();
+    try {
+      island.hooks.onArtifact(new Uint8Array(readFileSync(resolve(SITE, 'public/wasm/half-adder.wasm'))), 'built');
+      const session = (await island.getSession())!;
+      // One line is left to the browser: it is text for the prompt.
+      expect(await paste('set a 1')).toBe(false);
+      // A script: comment and blank lines included, the last line unfinished.
+      prompt.value = 'set ';
+      prompt.setSelectionRange(4, 4);
+      expect(await paste('a 1\n# then b\n\nset b 1\nget carry\nget su')).toBe(true);
+      const log = doc.querySelector('.pg-console-log')!.textContent!.trimEnd().split('\n');
+      expect(log.slice(-7)).toEqual(['> set a 1', 'ok', '> # then b', '> set b 1', 'ok', '> get carry', 'ok 0x1 0x1']);
+      expect(session.get('carry')).toMatchObject({ ok: true, value: { value: 1n, defined: 1n } });
+      expect(prompt.value).toBe('get su');
+      expect(doc.querySelector('.pg-status')?.textContent).toBe('Ran 4 pasted lines.');
+    } finally {
+      prompt.value = '';
       island.hooks.onArtifact(null, 'files-changed');
       (doc.querySelector('.pg-view-tab[data-view="schematic"]') as unknown as HTMLElement).click();
     }
@@ -1515,22 +1551,46 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
   test('Share copies a link and says so on the button and in the status line', async () => {
     const written: string[] = [];
     await driveAsync(async (doc) => {
+      // The test shares a project of its own, so the link depends on nothing
+      // an earlier test left behind: no kept image, and a known source.
+      const source = 'input a\noutput q(in = a)\n';
+      const previous = doc.querySelector('.pg-switch-project[aria-current="true"]')!.getAttribute('data-pick')!;
+      const click = (selector: string) => (doc.querySelector(selector) as unknown as HTMLElement).click();
+      const open = () => { if (doc.querySelector('.pg-switch')!.hasAttribute('hidden')) click('.pg-crumb'); };
       // happy-dom's clipboard is a stub; record what the island hands it.
       const nav = globalThis.navigator as unknown as { clipboard?: { writeText(t: string): Promise<void> } };
+      const savedClipboard = Object.getOwnPropertyDescriptor(nav, 'clipboard');
       Object.defineProperty(nav, 'clipboard', {
         configurable: true,
         value: { writeText: async (t: string) => { written.push(t); } },
       });
-      (doc.querySelector('.pg-share') as unknown as { click(): void }).click();
-      // The handler is async — an encode through a CompressionStream and the
-      // clipboard write — so the globals have to outlive the click.
-      await new Promise((r) => setTimeout(r, 100));
-      expect(written).toHaveLength(1);
-      expect(written[0]).toMatch(/#src0?=[A-Za-z0-9_-]+$/);
-      expect(doc.querySelector('.pg-status')?.textContent).toMatch(/^Link copied \(\d+ characters\)\.$/);
-      expect(doc.querySelector('.pg-share')?.getAttribute('data-state')).toBe('done');
-      expect(doc.querySelector('.pg-share .pg-action-label')?.textContent).toBe('Copied');
-      expect((doc.querySelector('.pg-share') as unknown as { disabled: boolean }).disabled).toBe(false);
+      try {
+        open();
+        const DiskFile = lastWindow!.File;
+        const projects = doc.querySelector('.pg-switch-picker') as unknown as HTMLInputElement;
+        Object.defineProperty(projects, 'files', { configurable: true, value: [new DiskFile([source], 'share-project.circ')] });
+        projects.dispatchEvent(new Event('change', { bubbles: true }));
+        for (let i = 0; i < 100 && projects.disabled; i++) await new Promise((r) => setTimeout(r, 1));
+        expect(doc.querySelector('.pg-switch-project[aria-current="true"]')!.getAttribute('data-pick')).not.toBe(previous);
+
+        click('.pg-share');
+        // The handler is async — an encode through a CompressionStream and the
+        // clipboard write — so the globals have to outlive the click.
+        await new Promise((r) => setTimeout(r, 100));
+        expect(written).toHaveLength(1);
+        // Source alone: a project with no image makes a link with no image key.
+        expect(written[0]).toMatch(/#src0?=[A-Za-z0-9_-]+$/);
+        const hash = new URL(written[0]).hash;
+        expect(await decodeShare(hash, webStreamsCodec())).toMatchObject({ ok: true, source });
+        expect(await decodeShareImages(hash, webStreamsCodec())).toEqual({ ok: false, reason: 'no-key' });
+        expect(doc.querySelector('.pg-status')?.textContent).toBe(`Link copied (${hash.slice(hash.indexOf('=') + 1).length} characters).`);
+        expect(doc.querySelector('.pg-share')?.getAttribute('data-state')).toBe('done');
+        expect(doc.querySelector('.pg-share .pg-action-label')?.textContent).toBe('Copied');
+        expect((doc.querySelector('.pg-share') as unknown as { disabled: boolean }).disabled).toBe(false);
+      } finally {
+        if (savedClipboard) Object.defineProperty(nav, 'clipboard', savedClipboard); else delete nav.clipboard;
+        open(); click(`.pg-switch-project[data-pick="${previous}"]`);
+      }
     });
   });
 
@@ -1835,9 +1895,14 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       click('.pg-term-mem');
       const load = doc.querySelector('.pg-mem-load') as unknown as HTMLButtonElement;
       expect(load.textContent).toBe('Load image…');
-      expect(Array.from(doc.querySelectorAll('.pg-mem-tools [data-mem]'), (b) => b.getAttribute('data-mem'))).toEqual(['refresh', 'clear', 'load', 'save']);
+      expect(Array.from(doc.querySelectorAll('.pg-mem-tools [data-mem]'), (b) => b.getAttribute('data-mem'))).toEqual(['refresh', 'clear', 'load', 'keep', 'save']);
       expect(load.disabled).toBe(false);
       expect(doc.querySelector('.pg-mem-hex')).toBeNull();
+      // A ram starts with no kept image, and the panel says what that means.
+      const keep = () => doc.querySelector('.pg-mem-keep') as unknown as HTMLButtonElement;
+      const imageLineText = () => doc.querySelector('.pg-mem-image')?.textContent;
+      expect(keep().textContent).toBe('Keep image');
+      expect(imageLineText()).toBe('no kept image · a reset empties this ram');
 
       await choose('prog.bin', [0xab, 0xcd]);
       expect(session.peek('data', 0n)).toMatchObject({ ok: true, value: { value: 0xabn, defined: 255n } });
@@ -1852,8 +1917,57 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       expect(doc.querySelector('.pg-mem-error')?.textContent).toBe('big.bin: 17 words exceed capacity 16');
       expect(session.peek('data', 0n)).toMatchObject({ ok: true, value: { value: 0xabn } });
 
-      // A reset empties a ram: the file was contents, not a preload.
+      // A reset empties a ram with no kept image: the file was contents, not
+      // a preload.
       await session.reset();
+      expect((await island.getSession())!.peek('data', 0n)).toMatchObject({ ok: true, value: { defined: 0n } });
+
+      // Nothing to keep while every word is unknown.
+      keep().click();
+      expect(doc.querySelector('.pg-status')?.textContent).toBe('data holds nothing to keep; every word is unknown.');
+      expect(keep().textContent).toBe('Keep image');
+
+      // Keep image snapshots what the ram holds, up to the last known word;
+      // the unknown word before it becomes zero, and the status says so.
+      await choose('prog.bin', [0xab, 0xcd]);
+      expect((await island.getSession())!.poke('data', 3n, 0x77n, 0xffn).ok).toBe(true);
+      keep().click();
+      expect(doc.querySelector('.pg-status')?.textContent).toBe('Kept 4 words of data; a reset restores them. 1 unknown word before the last became zero.');
+      expect(keep().textContent).toBe('Forget image');
+      expect(keep().getAttribute('data-kept')).toBe('true');
+      expect(imageLineText()).toBe('kept image · 4 words · a reset restores it');
+
+      // What the circuit does after that is not the image: a reset puts the
+      // kept words back and drops the rest.
+      expect((await island.getSession())!.poke('data', 0n, 0x01n, 0xffn).ok).toBe(true);
+      expect((await island.getSession())!.poke('data', 9n, 0x09n, 0xffn).ok).toBe(true);
+      await (await island.getSession())!.reset();
+      const after = (await island.getSession())!;
+      expect([0n, 1n, 2n, 3n].map((addr) => { const r = after.peek('data', addr); return r.ok ? [r.value.value, r.value.defined] : null; }))
+        .toEqual([[0xabn, 255n], [0xcdn, 255n], [0n, 255n], [0x77n, 255n]]);
+      expect(after.peek('data', 9n)).toMatchObject({ ok: true, value: { defined: 0n } });
+
+      // The Share link carries the kept image beside the source.
+      const written: string[] = [];
+      const nav = globalThis.navigator as unknown as { clipboard?: unknown };
+      const savedClipboard = Object.getOwnPropertyDescriptor(nav, 'clipboard');
+      Object.defineProperty(nav, 'clipboard', { configurable: true, value: { writeText: async (t: string) => { written.push(t); } } });
+      try {
+        click('.pg-share');
+        await new Promise((r) => setTimeout(r, 100));
+        expect(written).toHaveLength(1);
+        const images = await decodeShareImages(new URL(written[0]).hash, webStreamsCodec());
+        expect(images).toEqual({ ok: true, images: { 'main.circ': { data: 'abcd0077' } } });
+      } finally {
+        if (savedClipboard) Object.defineProperty(nav, 'clipboard', savedClipboard); else delete nav.clipboard;
+      }
+
+      // Forget image makes it the other kind of ram again.
+      keep().click();
+      expect(doc.querySelector('.pg-status')?.textContent).toBe('data keeps no image now; a reset empties it.');
+      expect(keep().textContent).toBe('Keep image');
+      expect(imageLineText()).toBe('no kept image · a reset empties this ram');
+      await (await island.getSession())!.reset();
       expect((await island.getSession())!.peek('data', 0n)).toMatchObject({ ok: true, value: { defined: 0n } });
     } finally {
       click('.pg-view-tab[data-view="schematic"]');

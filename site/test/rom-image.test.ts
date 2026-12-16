@@ -259,9 +259,24 @@ describe('romPlan and preloadsFor', () => {
     expect(plan.writes).toEqual([{ name: 'code', bytes: null }]);
   });
 
-  test('a ram is never written', () => {
+  test('a ram is not written by an ordinary plan, kept image or not', () => {
     const plan = romPlan(new Map([['data', '01']]), [rom({ name: 'data', kind: 'ram' })]);
     expect(plan.writes).toEqual([]);
+  });
+
+  test('a build or reset plan writes a ram that keeps an image, and only that ram', () => {
+    const rams = [rom({ name: 'kept', kind: 'ram' }), rom({ name: 'bare', kind: 'ram' }), rom({ name: 'emptied', kind: 'ram' })];
+    const plan = romPlan(new Map([['kept', '0102'], ['emptied', '  ']]), rams, { rams: true });
+    // `bare` has no image and `emptied` has an empty one: neither is
+    // written, not even as a clear, so both come up empty.
+    expect(plan.writes).toEqual([{ name: 'kept', bytes: new Uint8Array([1, 2]) }]);
+    expect(plan.errors.size).toBe(0);
+  });
+
+  test('a kept image that no longer fits its ram is an error, not a write', () => {
+    const plan = romPlan(new Map([['data', 'zz']]), [rom({ name: 'data', kind: 'ram' })], { rams: true });
+    expect(plan.writes).toEqual([]);
+    expect(plan.errors.has('data')).toBe(true);
   });
 
   test('the text is re-validated against the CURRENT shape', () => {

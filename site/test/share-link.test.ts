@@ -9,6 +9,7 @@ import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import {
   SHARE_CAP,
   decodeShare,
+  decodeShareImages,
   encodeShare,
   fromBase64Url,
   readHash,
@@ -16,6 +17,7 @@ import {
   toBase64Url,
   webStreamsCodec,
   type DeflateCodec,
+  type ShareImages,
 } from '../src/utils/share-link.ts';
 import { examples } from '../src/content/examples.ts';
 import { tour } from '../src/content/tour.ts';
@@ -216,6 +218,65 @@ describe('every shipped source survives a share round-trip under the cap', () =>
       const plain = await encodeShare(source, null);
       if (!deflated.ok || !plain.ok) throw new Error('unexpected refusal');
       expect(deflated.chars).toBeLessThan(plain.chars);
+    }
+  });
+});
+
+describe('kept memory images in a link', () => {
+  const source = 'input a\noutput q(in = a)\n';
+  const images = { 'ram.circ': { cells: 'e02f7460' }, 'main.circ': { code: '0102', lut: 'ff' } };
+
+  test('a link with none is the link it always was', async () => {
+    const plain = await encodeShare(source, zlibCodec);
+    const nothing: (ShareImages | undefined)[] = [undefined, {}, { 'main.circ': {} }, { 'main.circ': { code: '' } }];
+    for (const none of nothing) {
+      const result = await encodeShare(source, zlibCodec, SHARE_CAP, none);
+      expect(result.ok && result.fragment).toBe(plain.ok && plain.fragment);
+      expect(result.ok && result.imageChars).toBe(0);
+    }
+    expect(await decodeShareImages(plain.ok ? plain.fragment : '', zlibCodec)).toEqual({ ok: false, reason: 'no-key' });
+  });
+
+  test('images round-trip beside the source, deflated and plain', async () => {
+    for (const codec of [zlibCodec, null]) {
+      const result = await encodeShare(source, codec, SHARE_CAP, images);
+      if (!result.ok) throw new Error('expected a link');
+      expect(result.fragment).toContain(codec ? '&img=' : '&img0=');
+      expect(result.chars).toBe(result.payload.length + result.imageChars);
+      expect(result.imageChars).toBeGreaterThan(0);
+      expect(await decodeShare(result.fragment, codec)).toMatchObject({ ok: true, source });
+      expect(await decodeShareImages(result.fragment, codec)).toEqual({ ok: true, images });
+    }
+  });
+
+  test('one project makes one link, whatever order its images are held in', async () => {
+    const a = await encodeShare(source, zlibCodec, SHARE_CAP, images);
+    const b = await encodeShare(source, zlibCodec, SHARE_CAP, { 'main.circ': { lut: 'ff', code: '0102' }, 'ram.circ': { cells: 'e02f7460' } });
+    expect(a.ok && a.fragment).toBe(b.ok && b.fragment);
+  });
+
+  test('the cap is on the source and the images together', async () => {
+    const alone = await encodeShare(source, null);
+    if (!alone.ok) throw new Error('expected a link');
+    const over = await encodeShare(source, null, alone.chars + 10, images);
+    expect(over).toMatchObject({ ok: false, reason: 'too-large', cap: alone.chars + 10 });
+    expect(!over.ok && over.chars).toBeGreaterThan(alone.chars + 10);
+  });
+
+  test('readHash keeps img beside src, and img beats img0', () => {
+    expect(readHash('#src=AA&img=BB')).toEqual({ src: { key: 'src', payload: 'AA' }, img: { key: 'img', payload: 'BB' } });
+    expect(readHash('#src=AA&img0=CC&img=BB').img).toEqual({ key: 'img', payload: 'BB' });
+    expect(readHash('#src=AA&img0=CC').img).toEqual({ key: 'img0', payload: 'CC' });
+    expect(readHash('#src=AA&img=BB').unknown).toBeUndefined();
+  });
+
+  test('a stranger\'s images are a value, never a throw, and never half used', async () => {
+    const pack = (text: string) => `#src0=AA&img0=${toBase64Url(new TextEncoder().encode(text))}`;
+    expect(await decodeShareImages('#src0=AA&img0=***')).toEqual({ ok: false, reason: 'bad-base64' });
+    expect(await decodeShareImages('#src0=AA&img=AAAA', zlibCodec)).toEqual({ ok: false, reason: 'bad-deflate' });
+    expect(await decodeShareImages('#src0=AA&img=AAAA', null)).toEqual({ ok: false, reason: 'no-codec' });
+    for (const bad of ['{', '[]', '"x"', '{"a.circ":"01"}', '{"a.circ":{"m":1}}', '{"a.circ":{"m":"0g"}}', '{"a.circ":{"m":"012"}}', '{"a.circ":{"m":"01"},"b.circ":{"n":"AB"}}']) {
+      expect(await decodeShareImages(pack(bad))).toEqual({ ok: false, reason: 'bad-json' });
     }
   });
 });

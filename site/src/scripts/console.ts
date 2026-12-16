@@ -111,6 +111,22 @@ export class MemoryTabFiles implements FileSource {
   }
 }
 
+/**
+ * A paste of more than one line is a script: every whole line runs in order,
+ * as if each had been typed and entered. `rest` is the text after the last
+ * newline, which stays in the prompt for the reader to finish, as a terminal
+ * leaves it. A paste with no newline is null: it is ordinary text for the
+ * prompt. Blank lines are dropped; a `#` comment is kept, and the console
+ * echoes it as the protocol ignores it.
+ */
+export function pastedScript(before: string, pasted: string): { lines: string[]; rest: string } | null {
+  const normal = pasted.replace(/\r\n?/g, '\n');
+  if (!normal.includes('\n')) return null;
+  const parts = `${before}${normal}`.split('\n');
+  const rest = parts.pop() ?? '';
+  return { lines: parts.filter((line) => line.trim() !== ''), rest };
+}
+
 /** How a submitted line appears in the scrollback, so it cannot read as a reply. */
 export const promptEcho = (line: string): string => `> ${line}`;
 
@@ -159,6 +175,7 @@ export function helpLines(): string[] {
   const width = Math.max(...rows.map(([cmd]) => cmd.length));
   return [
     '# values: decimal, 0x, 0o or 0b, with _ between digits; replies are 0x hex',
+    '# a paste of several lines runs each in turn, as a `--sim` script does',
     ...rows.map(([cmd, note]) => `# ${cmd.padEnd(width)}  ${note}`),
   ];
 }

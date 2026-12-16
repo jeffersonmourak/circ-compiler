@@ -409,7 +409,7 @@ const groups = displayGroups(catalogue, []);
   // `--sim`, and the prompt's own memory. Small, and the session already
   // pulls their one shared dependency, so they ride in the eager bundle.
   import { execute, handshake, type FileSource } from '../scripts/sim-executor.ts';
-  import { HELP_VERB, HistoryRing, MemoryTabFiles, Transcript, commandFor, helpLines, promptEcho, scriptOf } from '../scripts/console.ts';
+  import { HELP_VERB, HistoryRing, MemoryTabFiles, Transcript, commandFor, helpLines, pastedScript, promptEcho, scriptOf } from '../scripts/console.ts';
   import { summaryOf, memoryHeader, legendFor, imageLine } from '../scripts/terminal-line.ts';
   import { addressedWord } from '../scripts/memory-panel.ts';
   import { summarize, summaryLabels } from '../scripts/footer-summary.ts';
@@ -475,7 +475,7 @@ const groups = displayGroups(catalogue, []);
     type Declaration,
     type LinkTable,
   } from '../scripts/source-link.ts';
-  import { decodeShare, encodeShare, readHash, shareUrl, webStreamsCodec } from '../utils/share-link.ts';
+  import { SHARE_CAP, decodeShare, decodeShareImages, encodeShare, readHash, shareUrl, webStreamsCodec, type ShareImages } from '../utils/share-link.ts';
   import { generateSillyName } from '../utils/sillyname.ts';
   import { DiskFileSource, diskWorkspace, httpDiskApi } from '../scripts/disk-storage.ts';
   import {
@@ -1318,6 +1318,31 @@ const groups = displayGroups(catalogue, []);
       void consoleSubmit(line).then(() => {
         if (!consoleIn.disabled) consoleIn.focus();
       });
+    });
+    // A pasted script runs line by line, each echoed and answered as if it
+    // had been typed. It stops if the circuit goes away under it.
+    consoleIn.addEventListener('paste', (e) => {
+      const pasted = e.clipboardData?.getData('text/plain') ?? '';
+      const start = consoleIn.selectionStart ?? consoleIn.value.length;
+      const script = pastedScript(consoleIn.value.slice(0, start), pasted);
+      if (!script) return;
+      e.preventDefault();
+      const after = consoleIn.value.slice(consoleIn.selectionEnd ?? start);
+      consoleIn.value = '';
+      void (async () => {
+        let ran = 0;
+        for (const line of script.lines) {
+          if (!sim.session || consoleState.busy) break;
+          await consoleSubmit(line);
+          ran += 1;
+        }
+        const left = script.lines.length - ran;
+        consoleIn.value = `${script.rest}${after}`;
+        status.textContent = left === 0
+          ? `Ran ${ran} pasted line${ran === 1 ? '' : 's'}.`
+          : `Ran ${ran} of ${script.lines.length} pasted lines; the circuit stopped.`;
+        if (!consoleIn.disabled) consoleIn.focus();
+      })();
     });
     consoleIn.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -2412,7 +2437,7 @@ const groups = displayGroups(catalogue, []);
       shareBtn.disabled = true;
       try {
         const source = toSource(state.tabs);
-        const result = await encodeShare(source, webStreamsCodec());
+        const result = await encodeShare(source, webStreamsCodec(), SHARE_CAP, shareImages());
         if (!result.ok) {
           // Past the cap the link is useless, so offer the thing that is not.
           const copied = await copyText(source);
@@ -2552,6 +2577,21 @@ const groups = displayGroups(catalogue, []);
         images: new Map([...source.images].map(([file, images]) => [file, new Map(images)])),
       };
     }
+    /** The project's kept images as a link carries them: by file name, the
+     *  text reduced to its bytes. An image that does not read as bytes stays
+     *  behind, as it would not load either. */
+    function shareImages(): ShareImages {
+      const out: ShareImages = {};
+      for (const f of state.tabs.files) {
+        const key = sourceImageKey(store.envelope.activeId, f.name);
+        const images = imageContexts.get(key)?.images ?? new Map(Object.entries(store.envelope.sourceImages[key] ?? {}));
+        for (const [name, text] of images) {
+          const parsed = parseRomImage(text, { name, kind: 'rom', width: 8, addrWidth: 16 });
+          if (parsed.ok && parsed.words > 0) (out[f.name] ??= {})[name] = parsed.hex;
+        }
+      }
+      return out;
+    }
     const hasImportedImages = () => state.tabs.files.some((f) => f.name !== activeFile(state.tabs).name &&
       Object.keys(store.envelope.sourceImages[sourceImageKey(store.envelope.activeId, f.name)] ?? {}).length > 0);
     const currentRoms = (): MemorySymbol[] => {
@@ -2679,7 +2719,7 @@ const groups = displayGroups(catalogue, []);
           note: null,
         };
       }
-      if (mem.kind === 'ram') {
+      if (mem.kind === 'ram' && keptWords(mem) === 0) {
         return {
           read: () => ({ value: 0n, defined: 0n }),
           live: false,
@@ -2698,9 +2738,75 @@ const groups = displayGroups(catalogue, []);
           return word === null ? { value: 0n, defined: 0n } : { value: word, defined: mask };
         },
         live: false,
-        editable: true,
-        note: 'Not running: this is the image that will be loaded. Open Live to watch it.',
+        // A ram's kept image is a snapshot of a run, taken with Keep image;
+        // its words are edited in the running circuit, not here.
+        editable: mem.kind === 'rom',
+        note: mem.kind === 'rom'
+          ? 'Not running: this is the image that will be loaded. Open Live to watch it.'
+          : 'Not running: this is the kept image. The ram starts from it, and a reset restores it.',
       };
+    }
+
+    /** How many words of image a ram keeps; 0 for a ram with none. A reset
+     *  restores a ram that keeps an image and empties one that does not. */
+    function keptWords(mem: MemorySymbol): number {
+      if (mem.kind !== 'ram') return 0;
+      const text = romImages.get(mem.name);
+      if (text === undefined) return 0;
+      const parsed = parseRomImage(text, mem);
+      return parsed.ok ? parsed.words : 0;
+    }
+
+    /** Write a ram's kept image, or drop it with `null`. Nothing reaches the
+     *  running circuit: what it holds is already what was kept. */
+    function setKeptImage(mem: MemorySymbol, text: string | null) {
+      if (text === null) romImages.delete(mem.name); else romImages.set(mem.name, text);
+      const key = sourceImageKey(store.envelope.activeId, activeFile(state.tabs).name);
+      store.update((draft) => { draft.sourceImages[key] = Object.fromEntries(romImages); });
+      refreshWorkspaceSnapshot();
+      renderMemory({ force: true });
+    }
+
+    /** Keep what the running ram holds now: its words up to the last known
+     *  one. An image is a prefix, so an unknown word before that is kept as
+     *  zero, and the status line says how many. */
+    function keepRamImage(mem: MemorySymbol) {
+      const host = memHost();
+      const id = host ? memIdOf(mem) : null;
+      if (!host || id === null) {
+        status.textContent = `${mem.name} is not running.`;
+        return;
+      }
+      const total = maxWords(mem.addrWidth);
+      const cells = Array.from({ length: total }, (_, addr) => readCell(host, id, addr));
+      const words = cells.reduce((last, cell, addr) => (cell.defined !== 0n ? addr + 1 : last), 0);
+      if (words === 0) {
+        status.textContent = `${mem.name} holds nothing to keep; every word is unknown.`;
+        return;
+      }
+      // Little-endian words of `value & defined`, as `save` writes them.
+      const bpw = (mem.width + 7) >> 3;
+      const bytes = new Uint8Array(words * bpw);
+      let filled = 0;
+      for (let addr = 0; addr < words; addr += 1) {
+        const cell = cells[addr];
+        if (cell.defined === 0n) filled += 1;
+        const word = cell.value & cell.defined;
+        for (let k = 0; k < bpw; k += 1) bytes[addr * bpw + k] = Number((word >> BigInt(8 * k)) & 0xffn);
+      }
+      const image = imageFromBytes(bytes, mem);
+      if (!image.ok) {
+        status.textContent = image.message;
+        return;
+      }
+      setKeptImage(mem, image.text);
+      status.textContent = `Kept ${words} word${words === 1 ? '' : 's'} of ${mem.name}; a reset restores them.`
+        + (filled > 0 ? ` ${filled} unknown word${filled === 1 ? '' : 's'} before the last became zero.` : '');
+    }
+
+    function forgetRamImage(mem: MemorySymbol) {
+      setKeptImage(mem, null);
+      status.textContent = `${mem.name} keeps no image now; a reset empties it.`;
     }
 
     function renderOneMemory(mem: MemorySymbol): HTMLElement {
@@ -2811,8 +2917,10 @@ const groups = displayGroups(catalogue, []);
         });
         buttons.appendChild(toggle);
       } else {
-        // A ram has no image to keep, so a file goes straight into the running
-        // circuit, as `--sim`'s `load` does, and a reset drops it.
+        // A file goes straight into the running circuit, as `--sim`'s `load`
+        // does. A reset drops it unless the reader keeps it: Keep image
+        // snapshots what the ram holds, and only a ram with a kept image
+        // is restored on reset.
         const picker = document.createElement('input');
         picker.type = 'file';
         picker.className = 'pg-mem-file';
@@ -2829,12 +2937,26 @@ const groups = displayGroups(catalogue, []);
         load.className = 'pg-mem-btn pg-mem-load';
         load.dataset.mem = 'load';
         load.textContent = 'Load image…';
+        const kept = keptWords(mem) > 0;
         load.title = source.live
-          ? `Load a binary file into ${mem.name}; a reset empties it again`
+          ? `Load a binary file into ${mem.name}; ${kept ? 'a reset puts the kept image back' : 'a reset empties it again'}`
           : 'Open Live or Data to load an image into the circuit';
         load.disabled = !source.live;
         load.addEventListener('click', () => picker.click());
-        buttons.append(load, picker);
+        const keep = document.createElement('button');
+        keep.type = 'button';
+        keep.className = 'pg-mem-btn pg-mem-keep';
+        keep.dataset.mem = 'keep';
+        keep.dataset.kept = String(kept);
+        keep.textContent = kept ? 'Forget image' : 'Keep image';
+        keep.title = kept
+          ? `Drop ${mem.name}'s kept image, so a reset empties it`
+          : source.live
+            ? `Keep what ${mem.name} holds now, so a reset restores it and a link carries it`
+            : 'Open Live or Data to keep what the ram holds';
+        keep.disabled = !kept && !source.live;
+        keep.addEventListener('click', () => (kept ? forgetRamImage(mem) : keepRamImage(mem)));
+        buttons.append(load, picker, keep);
       }
       buttons.appendChild(save);
       controls.appendChild(buttons);
@@ -2855,7 +2977,11 @@ const groups = displayGroups(catalogue, []);
 
       const meta = document.createElement('div');
       meta.className = 'pg-rom-meta pg-mem-image';
-      if (mem.kind === 'ram') meta.textContent = imageLine(mem, null);
+      if (mem.kind === 'ram') {
+        const words = keptWords(mem);
+        meta.dataset.kept = String(words > 0);
+        meta.textContent = imageLine(mem, words > 0 ? { file: null, words } : null);
+      }
       wrap.appendChild(meta);
       const err = document.createElement('div');
       err.className = 'pg-rom-error';
@@ -3317,6 +3443,7 @@ const groups = displayGroups(catalogue, []);
       const hash = (window as { __circShareHash?: string }).__circShareHash ?? location.hash;
       const intent = readHash(hash);
       const decoded = intent.src ? await decodeShare(hash, webStreamsCodec()) : null;
+      const sharedImages = intent.src && intent.img ? await decodeShareImages(hash, webStreamsCodec()) : null;
       const { outcome, note } = resolveInitial({
         intent,
         decoded,
@@ -3339,10 +3466,20 @@ const groups = displayGroups(catalogue, []);
           if (!r.created) return;
           draft.scratch = r.list;
           created = r.created.id;
+          // The link's kept images become the new project's own, file by
+          // file, before anything is built from it.
+          if (sharedImages?.ok) {
+            for (const file of splitFiles(r.created.source)) {
+              const images = sharedImages.images[file.name];
+              if (images) draft.sourceImages[sourceImageKey(r.created.id, file.name)] = { ...images };
+            }
+          }
         });
         if (created) {
           loadProject(created);
-          status.textContent = 'Opened the shared circuit as a new project.';
+          status.textContent = !sharedImages ? 'Opened the shared circuit as a new project.'
+            : sharedImages.ok ? 'Opened the shared circuit and its memory images as a new project.'
+            : 'Opened the shared circuit as a new project; its memory images could not be read.';
         } else {
           status.textContent = 'That shared circuit is too large to open.';
         }
@@ -5913,7 +6050,7 @@ const groups = displayGroups(catalogue, []);
     }
     async function createShareLinkForAgent(input: any) {
       const blocked = exactTarget(input); if (blocked) return blocked;
-      const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec());
+      const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec(), SHARE_CAP, shareImages());
       if (!result.ok) return agentError('SHARE_TOO_LARGE', `The encoded share payload has ${result.chars} characters; the cap is ${result.cap}.`, false, { chars: String(result.chars), cap: String(result.cap), key: result.key });
       return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: 8192, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source'], omissions: SOURCE_OMISSIONS } };
     }
