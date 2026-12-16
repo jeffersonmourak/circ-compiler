@@ -41,6 +41,8 @@ const fixtures = [_]Fixture{
         .preloads = &.{.{ .name = "code", .path = "tests/fixtures/mem/rom_pc_walk.bin" }},
     },
     .{ .name = "sim_ram_write_read", .root_path = "tests/fixtures/circuits/sim_ram_write_read.circ" },
+    // A write whose output event is still queued when the address moves on.
+    .{ .name = "sim_ram_stale_read", .root_path = "tests/fixtures/circuits/sim_ram_stale_read.circ" },
     .{ .name = "sim_mem_errors", .root_path = "tests/fixtures/circuits/sim_ram_write_read.circ" },
     .{
         .name = "sim_sharp_ram_ra",

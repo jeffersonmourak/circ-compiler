@@ -1,0 +1,12 @@
+poke m 0 0
+poke m 1 0
+set d 1
+set we 1
+set clk 0
+get q
+set clk 1
+get q
+peek m 0
+peek m 1
+set clk 0
+get q

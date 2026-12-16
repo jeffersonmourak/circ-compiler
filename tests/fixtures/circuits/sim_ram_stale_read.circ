@@ -1,0 +1,8 @@
+// A ram whose address follows its clock two wire delays later. One step of
+// clk writes cell 0 and then, before the ram's own delay has passed, moves
+// the address to cell 1. The output must end on cell 1.
+input clk, we, d
+wire a1(in = clk.out)
+wire a2(in = a1.out)
+ram m[1, 1](addr = a2.out, din = d.out, we = we.out, clk = clk.out)
+output q(in = m.out)

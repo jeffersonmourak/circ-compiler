@@ -225,7 +225,16 @@ fn recalculateAndReschedule(
         try circuit.scheduleInertial(component, calculated_state, current_time);
         return;
     }
-    if (!current_state.equals(calculated_state)) {
+    // A component with output events still in flight will not stay at
+    // `current_state`: it will end on the last state scheduled. Comparing
+    // against the current state alone drops a correction that happens to
+    // equal it, and the stale event in flight then commits for good. A ram
+    // shows it: a write schedules the new word, the address moves on inside
+    // the ram's delay to a cell holding what `out` shows now, and nothing
+    // is scheduled to take the written word back.
+    const stale_in_flight = component.transport_in_flight != 0 and
+        !(BitVecState{ .value = component.pending_value, .defined = component.pending_defined, .width = width }).equals(calculated_state);
+    if (!current_state.equals(calculated_state) or stale_in_flight) {
         if (comptime log.enabled(.info)) {
             log.info(" - Component (id={d}, type={s}) output changed from {s} -> {s}. Scheduling new event.", .{ component.id, @tagName(component.kind), current_state.tagName(), calculated_state.tagName() });
         }
@@ -242,6 +251,9 @@ fn recalculateAndReschedule(
             .component = component,
             .new_state = calculated_state,
         });
+        component.transport_in_flight += 1;
+        component.pending_value = calculated_state.value;
+        component.pending_defined = calculated_state.defined;
     }
 }
 
@@ -547,6 +559,11 @@ pub const Component = struct {
     pending_value: u64 = 0,
     pending_defined: u64 = 0,
     pending_generation: u32 = 0,
+    /// Every other kind delays its output without filtering it, so several
+    /// output events can be queued at once. This counts them; while it is
+    /// not zero, `pending_value`/`pending_defined` hold the last one queued,
+    /// the state the component will end on.
+    transport_in_flight: u32 = 0,
     /// Set on an input pin that `Circuit.foldBoundaryPins` folded into its
     /// driver: the pin shares the driver's state slot, sits in no component's
     /// `outputs`, and is never evaluated or scheduled again.
@@ -1035,7 +1052,10 @@ pub const Circuit = struct {
         errdefer {
             self.event_queue.heap.clearRetainingCapacity();
             self.clearStepScratch();
-            for (self.nodes.items) |component| component.pending_generation = 0;
+            for (self.nodes.items) |component| {
+                component.pending_generation = 0;
+                component.transport_in_flight = 0;
+            }
         }
         // Two-phase processing per timestamp: first commit ALL state changes
         // at time T, then walk every changed component's outputs to schedule
@@ -1070,6 +1090,8 @@ pub const Circuit = struct {
                         component.pending_value != event.new_state.value or
                         component.pending_defined != event.new_state.defined) continue;
                     component.pending_generation = 0;
+                } else if (component.transport_in_flight != 0) {
+                    component.transport_in_flight -= 1;
                 }
 
                 try self.staged_at_step.append(memory.allocator, .{

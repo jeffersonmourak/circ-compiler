@@ -391,6 +391,8 @@ A pin is folded only when it has exactly one driver of its own width; the valida
 
 `not_gate` and `and_gate` use inclusive inertial delay. Each gate retains one pending target and its original deadline while repeated evaluations request the same target; a changed target replaces it, and returning to the committed state cancels it. At the deadline, Phase 1 validates the target against the staged post-timestamp inputs before commit. An unsupported transition is rejected, so an input pulse whose width is less than or equal to the gate delay does not propagate. Wire-like kinds remain transport-delayed. Pending state is component-wide for a multi-bit gate event.
 
+Every other kind is transport-delayed: each change of its computed output is queued, and several can be in flight at once. Such a component counts its queued events (`transport_in_flight`) and remembers the last state queued. It schedules a new event when the computed state differs from its committed state, or from the last state queued while any is in flight. The second test matters for a memory, whose delay is longer than a wire's: a write queues the new word, and the address can move on before that event commits, to a cell holding what `out` already shows. Without the test nothing is queued behind the written word, and `out` stays on a word the addressed cell does not hold (`tests/fixtures/circuits/sim_ram_stale_read.circ`).
+
 ### Bounded settling
 
 `Circuit.MAX_SETTLE_WORK` is 1,000,000 work units per `propagate()` call. Event pops (including stale events), inertial candidate validations, downstream evaluations, and rejected-target recalculations consume the same budget. It bounds repeated feedback without changing the per-timestamp commit/evaluate ordering of circuits that settle.
