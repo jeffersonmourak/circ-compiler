@@ -258,6 +258,7 @@ const project_fixtures = [_]Project{
     .{ .root = "tests/fixtures/circuits/E001_undeclared_gate_input.circ", .golden = "tests/fixtures/expected-diagnostics/E001_undeclared_gate_input.txt" },
     .{ .root = "tests/fixtures/circuits/E001_undeclared_macro_input.circ", .golden = "tests/fixtures/expected-diagnostics/E001_undeclared_macro_input.txt" },
     .{ .root = "tests/fixtures/circuits/E001_output_read_by_instance.circ", .golden = "tests/fixtures/expected-diagnostics/E001_output_read_by_instance.txt" },
+    .{ .root = "tests/fixtures/circuits/E001_output_inline_gate.circ", .golden = "tests/fixtures/expected-diagnostics/E001_output_inline_gate.txt" },
 };
 
 test "Phase 9.3 diagnostic code snapshots (single-file full validator)" {

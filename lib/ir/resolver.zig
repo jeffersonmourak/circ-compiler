@@ -27,7 +27,7 @@ const ResolveContext = struct {
     connections: std.ArrayList(ir.Connection),
     pending_ports: std.ArrayList(PendingPorts),
     /// First entry of `pending_ports` not yet wired. `resolvePendingPorts`
-    /// runs once for the declared components and again after the outputs,
+    /// runs once for the declared components and again after each output,
     /// whose inline gates join the list late.
     pending_cursor: usize = 0,
     undeclared: std.ArrayList(ir.UndeclaredSignal),
@@ -424,6 +424,11 @@ pub fn resolveWithBindings(
         const undeclared_start = ctx.undeclared.items.len;
         const driver = try resolveSource(&ctx, output_decl.value);
         claimUndeclared(&ctx, undeclared_start, .{ .component = output_component_id, .port = "in" }, null);
+        // An inline gate in the driver, `output o(in = and(...).out)`, queued
+        // its ports just now. Wire them here, while this output is the
+        // reader: the gate is part of the output's expression, so it sees
+        // the outputs declared above and no others, as the output does.
+        try resolvePendingPorts(&ctx);
         try ctx.output_pins.append(allocator, .{
             .id = .{ .value = @intCast(ctx.output_pins.items.len) },
             .name = output_decl.name.text,
@@ -441,10 +446,6 @@ pub fn resolveWithBindings(
             .span = toIrSpan(output_decl.span),
         });
     }
-
-    // An output may be driven by an inline gate, `output o(in = and(...).out)`:
-    // its ports were queued while the outputs resolved, so wire them now.
-    try resolvePendingPorts(&ctx);
 
     return .{
         .file_id = .{ .value = file_id },

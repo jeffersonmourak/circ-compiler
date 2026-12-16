@@ -386,6 +386,11 @@ output[8] o(in = nor[8](a = a, b = b).out)     // an 8-bit macro
 
 Without brackets the component is 1 bit wide, as a named one is.
 
+An anonymous component reads the names its enclosing declaration reads.
+Inside an instance's bindings that is the inputs and the instances; inside
+an `output` it is those and the outputs declared above, so
+`output r(in = and(a = q, b = b).out)` may read an earlier output `q`.
+
 ### 4.1 Validation Rules
 
 The compiler enforces a small set of rules on the resulting graph; violations

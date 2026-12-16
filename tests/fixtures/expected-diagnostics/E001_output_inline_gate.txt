@@ -1,0 +1,3 @@
+tests/fixtures/circuits/E001_output_inline_gate.circ:8:28: error: E001: 'late' is an output declared below, on line 9; an output can read only the outputs declared above it
+tests/fixtures/circuits/E001_output_inline_gate.circ:11:27: error: E001: undeclared signal 'nope'
+tests/fixtures/circuits/E001_output_inline_gate.circ:13:27: error: E001: 'q' is an output and cannot be read by an instance; read 'a', which drives it

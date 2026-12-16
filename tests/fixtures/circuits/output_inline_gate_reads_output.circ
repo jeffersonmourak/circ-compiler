@@ -1,0 +1,5 @@
+// An inline gate in an output reads an output declared above it.
+input a, b
+output q(in = a)
+output both(in = and(a = q, b = b).out)
+output neither(in = nor(a = q, b = both).out)

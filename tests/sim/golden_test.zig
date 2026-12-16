@@ -48,6 +48,7 @@ const fixtures = [_]Fixture{
         .preloads = &.{.{ .name = "mem", .path = "tests/fixtures/mem/sharp_ram_ra.bin" }},
     },    .{ .name = "sim_anonymous_gate_width", .root_path = "tests/fixtures/circuits/anonymous_gate_width.circ" },
     .{ .name = "sim_anonymous_gate_in_output", .root_path = "tests/fixtures/circuits/anonymous_gate_in_output.circ" },
+    .{ .name = "sim_output_inline_gate_reads_output", .root_path = "tests/fixtures/circuits/output_inline_gate_reads_output.circ" },
     .{ .name = "sim_anonymous_macro_width", .root_path = "tests/fixtures/circuits/anonymous_macro_width.circ" },
     .{ .name = "sim_sr_latch_nor", .root_path = "tests/fixtures/circuits/sr_latch_nor.circ" },
     .{ .name = "sim_macro_output_width", .root_path = "tests/fixtures/circuits/macro_output_width.circ" },
