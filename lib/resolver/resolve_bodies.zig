@@ -601,6 +601,7 @@ pub fn resolveBodiesWithOverlay(
             .components = module.components,
             .connections = module.connections,
             .imports = try merged_imports.toOwnedSlice(allocator),
+            .undeclared = module.undeclared,
         };
         resolved_modules[file_id] = true;
     }

@@ -209,6 +209,8 @@ const Single = struct { path: []const u8, golden: []const u8 };
 const single_fixtures = [_]Single{
     .{ .path = "tests/fixtures/circuits/E001_undeclared.circ", .golden = "tests/fixtures/expected-diagnostics/E001_undeclared.txt" },
     .{ .path = "tests/fixtures/circuits/E002_unknown_port.circ", .golden = "tests/fixtures/expected-diagnostics/E002_unknown_port.txt" },
+    .{ .path = "tests/fixtures/circuits/E001_undeclared_signal.circ", .golden = "tests/fixtures/expected-diagnostics/E001_undeclared_signal.txt" },
+    .{ .path = "tests/fixtures/circuits/E001_unreadable_output.circ", .golden = "tests/fixtures/expected-diagnostics/E001_unreadable_output.txt" },
     .{ .path = "tests/fixtures/circuits/E002_unknown_input_ports.circ", .golden = "tests/fixtures/expected-diagnostics/E002_unknown_input_ports.txt" },
     .{ .path = "tests/fixtures/circuits/E003_multi_driver.circ", .golden = "tests/fixtures/expected-diagnostics/E003_multi_driver.txt" },
     .{ .path = "tests/fixtures/circuits/E004_unconnected_required_input.circ", .golden = "tests/fixtures/expected-diagnostics/E004_unconnected_required_input.txt" },
@@ -241,6 +243,7 @@ const project_fixtures = [_]Project{
     .{ .root = "tests/fixtures/projects/macro_import_collision/root.circ", .golden = "tests/fixtures/expected-diagnostics/E011_macro_import_collision.txt" },
     .{ .root = "tests/fixtures/projects/E012_unknown_port/root.circ", .golden = "tests/fixtures/expected-diagnostics/E012_unknown_port.txt" },
     .{ .root = "tests/fixtures/projects/E012_unknown_input_ports/root.circ", .golden = "tests/fixtures/expected-diagnostics/E012_unknown_input_ports.txt" },
+    .{ .root = "tests/fixtures/projects/E001_undeclared_signal/root.circ", .golden = "tests/fixtures/expected-diagnostics/E001_undeclared_signal_project.txt" },
     .{ .root = "tests/fixtures/projects/E012_unknown_ports_no_guess/root.circ", .golden = "tests/fixtures/expected-diagnostics/E012_unknown_ports_no_guess.txt" },
     .{ .root = "tests/fixtures/projects/port_names_alu/root.circ", .golden = "tests/fixtures/expected-diagnostics/port_names_alu.txt" },
     .{ .root = "tests/fixtures/projects/E013_missing_input/root.circ", .golden = "tests/fixtures/expected-diagnostics/E013_missing_input.txt" },
@@ -342,4 +345,192 @@ test "an unconnected input with no unknown port still reports on its own" {
     const project = try projectDiagnostics(a, "tests/fixtures/projects/E013_missing_input/root.circ");
     try std.testing.expect(countCode(project, .E013) > 0);
     try std.testing.expectEqual(@as(usize, 0), countCode(project, .E012));
+}
+
+fn singleDiagnostics(allocator: std.mem.Allocator, source: []const u8) ![]const diagnostics.Diagnostic {
+    const ast_file = try translate.parseSource(allocator, 0, source);
+    const ir_module = try resolver.resolve(allocator, ast_file, 0);
+    const list = try validator_run.run(allocator, &ir_module);
+    return list.items;
+}
+
+fn onlyError(items: []const diagnostics.Diagnostic) !diagnostics.Diagnostic {
+    var found: ?diagnostics.Diagnostic = null;
+    for (items) |d| {
+        if (d.level != .err) continue;
+        try std.testing.expect(found == null);
+        found = d;
+    }
+    return found orelse error.TestExpectedError;
+}
+
+test "an undeclared signal is one E001 at the use, with no unconnected-input error" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // On a primitive. W001 for the unused input stays: it is true, and
+    // often the other half of the clue.
+    const primitive = try singleDiagnostics(a, "input a\nnot n(in=c)\noutput o(in=n.out)\n");
+    const on_primitive = try onlyError(primitive);
+    try std.testing.expectEqual(diagnostics.DiagnosticCode.E001, on_primitive.code);
+    try std.testing.expectEqualStrings("undeclared signal 'c'", on_primitive.message);
+    try std.testing.expectEqual(@as(u32, 2), on_primitive.span.start_line);
+    try std.testing.expectEqual(@as(u32, 10), on_primitive.span.start_col);
+    try std.testing.expectEqual(@as(usize, 1), countCode(primitive, .W001));
+
+    // In an `output`: neither "unconnected" nor "no assigned driver".
+    const output = try onlyError(try singleDiagnostics(a, "input a\noutput o(in=c)\n"));
+    try std.testing.expectEqualStrings("undeclared signal 'c'", output.message);
+
+    // `x.out` names an instance, and is not an unknown output port.
+    const instance = try onlyError(try singleDiagnostics(a, "input a\nnot n(in=x.out)\noutput o(in=n.out)\n"));
+    try std.testing.expectEqual(diagnostics.DiagnosticCode.E001, instance.code);
+    try std.testing.expectEqualStrings("undeclared instance 'x'", instance.message);
+
+    // On a sub-circuit input: no E013 beside it. An input left open with
+    // no bad name is still E013.
+    const project = try projectDiagnostics(a, "tests/fixtures/projects/E001_undeclared_signal/root.circ");
+    try std.testing.expectEqual(@as(usize, 3), countCode(project, .E001));
+    try std.testing.expectEqual(@as(usize, 1), countCode(project, .E013));
+    for (project) |d| {
+        if (d.code == .E013) try std.testing.expectEqualStrings("sub-circuit 'ha' is missing required input 'b'", d.message);
+    }
+
+    // A slice or a concat of an undeclared name used to compile.
+    const slice = try onlyError(try singleDiagnostics(a, "input a\nnot n(in=q[0])\noutput o(in=n.out)\n"));
+    try std.testing.expectEqualStrings("undeclared signal 'q'", slice.message);
+    const concat = try onlyError(try singleDiagnostics(a, "input a\noutput[2] o(in={a, zz})\n"));
+    try std.testing.expectEqualStrings("undeclared signal 'zz'", concat.message);
+
+    // A forward reference to an instance is legal and stays clean.
+    const forward = try singleDiagnostics(a, "input a\nnot n(in=m.out)\nnot m(in=a)\noutput o(in=n.out)\n");
+    try std.testing.expectEqual(@as(usize, 0), forward.len);
+
+    // A genuinely open input is still E004, and nothing else.
+    const open = try onlyError(try singleDiagnostics(a, "input a\ninput b\nand g(a=a)\noutput o(in=g.out)\n"));
+    try std.testing.expectEqual(diagnostics.DiagnosticCode.E004, open.code);
+    try std.testing.expectEqualStrings("required input 'b' is unconnected", open.message);
+}
+
+test "an undeclared signal is suggested a name only on strong evidence" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const by_case = try onlyError(try singleDiagnostics(a, "input CarryIn, b\nand g(a=carryin, b=b)\noutput o(in=g.out)\n"));
+    try std.testing.expectEqualStrings("undeclared signal 'carryin'; did you mean 'CarryIn'?", by_case.message);
+
+    const by_edit = try onlyError(try singleDiagnostics(a, "input total, b\nand g(a=totl, b=b)\noutput o(in=g.out)\n"));
+    try std.testing.expectEqualStrings("undeclared signal 'totl'; did you mean 'total'?", by_edit.message);
+
+    // `sum` is one edit from `sum1` and from `sum2`: a tie is no evidence.
+    const tie = try onlyError(try singleDiagnostics(a, "input sum1, sum2\nand g(a=sum, b=sum1)\noutput o(in=g.out)\n"));
+    try std.testing.expectEqualStrings("undeclared signal 'sum'", tie.message);
+
+    // Two names differing from it by case alone: also a tie.
+    const case_tie = try onlyError(try singleDiagnostics(a, "input Sel, SEL\nand g(a=sel, b=Sel)\noutput o(in=g.out)\n"));
+    try std.testing.expectEqualStrings("undeclared signal 'sel'", case_tie.message);
+
+    // One-letter names are all one edit apart: never a suggestion.
+    const short = try onlyError(try singleDiagnostics(a, "input a\nnot n(in=c)\noutput o(in=n.out)\n"));
+    try std.testing.expectEqualStrings("undeclared signal 'c'", short.message);
+}
+
+test "a repeated undeclared name is one error with the other uses as notes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const items = try singleDiagnostics(
+        a,
+        "input total, b\nand g(a=totl, b=b)\nand h(a=totl, b=g.out)\noutput o(in=h.out)\noutput p(in=totl)\n",
+    );
+    const d = try onlyError(items);
+    try std.testing.expectEqualStrings("undeclared signal 'totl'; did you mean 'total'?", d.message);
+    try std.testing.expectEqual(@as(u32, 2), d.span.start_line);
+    try std.testing.expectEqual(@as(usize, 2), d.notes.len);
+    try std.testing.expectEqual(@as(u32, 3), d.notes[0].span.start_line);
+    try std.testing.expectEqual(@as(u32, 5), d.notes[1].span.start_line);
+    try std.testing.expectEqualStrings("'totl' is also used here", d.notes[0].message);
+}
+
+test "an output's name read where it cannot be is not called undeclared" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const by_instance = try onlyError(try singleDiagnostics(
+        a,
+        "input a\nnot n(in=a)\nnot m(in=o)\noutput o(in=n.out)\noutput p(in=m.out)\n",
+    ));
+    try std.testing.expectEqual(diagnostics.DiagnosticCode.E001, by_instance.code);
+    try std.testing.expectEqualStrings(
+        "'o' is an output and cannot be read by an instance; read 'n.out', which drives it",
+        by_instance.message,
+    );
+
+    // No one name drives it: the plain sentence.
+    const no_driver = try onlyError(try singleDiagnostics(
+        a,
+        "input a, b\nnot m(in=o)\noutput[2] o(in={a, b})\noutput p(in=m.out)\n",
+    ));
+    try std.testing.expectEqualStrings("'o' is an output and cannot be read by an instance", no_driver.message);
+
+    const below = try onlyError(try singleDiagnostics(
+        a,
+        "input a\nnot n(in=a)\noutput early(in=late.out)\noutput late(in=n.out)\n",
+    ));
+    try std.testing.expectEqualStrings(
+        "'late' is an output declared below, on line 4; an output can read only the outputs declared above it",
+        below.message,
+    );
+
+    // An output reading one declared above it is legal and stays clean.
+    const above = try singleDiagnostics(a, "input a\nnot n(in=a)\noutput late(in=n.out)\noutput early(in=late.out)\n");
+    try std.testing.expectEqual(@as(usize, 0), above.len);
+}
+
+test "an unknown port and an undeclared signal on one instance report together" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // The undeclared name is on the unknown port itself, so no connection
+    // carries that port. Both mistakes still surface in one round, and
+    // neither input is called unconnected.
+    const on_port = try singleDiagnostics(a, "input a\nand g(zz=c, b=a)\noutput o(in=g.out)\n");
+    try std.testing.expectEqual(@as(usize, 2), on_port.len);
+    try std.testing.expectEqual(@as(usize, 0), countCode(on_port, .E004));
+    for (on_port) |d| switch (d.code) {
+        .E001 => try std.testing.expectEqualStrings("undeclared signal 'c'", d.message),
+        .E002 => {
+            try std.testing.expectEqualStrings("'and' has no input port 'zz'; its inputs are 'a', 'b'; did you mean a=?", d.message);
+            try std.testing.expectEqual(@as(u32, 7), d.span.start_col);
+        },
+        else => return error.TestUnexpectedResult,
+    };
+
+    // The same instance written the other way round: the unknown port has
+    // a connection, the undeclared name is on another unknown port.
+    const mixed = try singleDiagnostics(a, "input A\nand g(in0=A, in1=bb)\noutput o(in=g.out)\n");
+    try std.testing.expectEqual(@as(usize, 2), mixed.len);
+    for (mixed) |d| switch (d.code) {
+        .E001 => try std.testing.expectEqualStrings("undeclared signal 'bb'", d.message),
+        .E002 => try std.testing.expectEqualStrings(
+            "'and' has no input ports 'in0', 'in1'; its inputs are 'a', 'b'; did you mean a=, b=?",
+            d.message,
+        ),
+        else => return error.TestUnexpectedResult,
+    };
+
+    // A sub-circuit, under E012.
+    const project = try projectDiagnostics(a, "tests/fixtures/projects/E001_undeclared_signal/root.circ");
+    var e012: usize = 0;
+    for (project) |d| {
+        if (d.code != .E012) continue;
+        e012 += 1;
+        try std.testing.expectEqualStrings("'xor' has no input port 'zz'; its inputs are 'a', 'b'; did you mean b=?", d.message);
+    }
+    try std.testing.expectEqual(@as(usize, 1), e012);
 }

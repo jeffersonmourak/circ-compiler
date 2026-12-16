@@ -32,6 +32,16 @@ fn hasUnknownInput(module: *const ir.Module, component: ir.Component, inputs: []
         }
         if (!known) return true;
     }
+    // A port bound to an undeclared name makes no connection, but the
+    // source still names it.
+    for (module.undeclared) |ref| {
+        if (ref.sink.component.value != component.id.value) continue;
+        var known = false;
+        for (inputs) |input| {
+            if (std.mem.eql(u8, input, ref.sink.port)) known = true;
+        }
+        if (!known) return true;
+    }
     return false;
 }
 
@@ -52,6 +62,9 @@ pub fn run(
 
         for (required_ports) |port| {
             if (hasDriver(module, component.id, port)) continue;
+            // The source does connect this input, to a name that does not
+            // exist. That is the E001 for the name, not an open input.
+            if (module.hasUndeclaredSource(component.id, port)) continue;
             const message = try std.fmt.allocPrint(allocator, "required input '{s}' is unconnected", .{port});
             var diagnostic = diagnostics.makeDiagnostic(.E004, toDiagnosticSpan(component.span));
             diagnostic.message = message;

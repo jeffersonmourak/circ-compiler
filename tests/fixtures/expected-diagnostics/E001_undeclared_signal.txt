@@ -1,0 +1,16 @@
+tests/fixtures/circuits/E001_undeclared_signal.circ:3:7: warning: W001: input 'CarryIn' is declared but never used
+tests/fixtures/circuits/E001_undeclared_signal.circ:3:23: warning: W001: input 'sum1' is declared but never used
+tests/fixtures/circuits/E001_undeclared_signal.circ:3:29: warning: W001: input 'sum2' is declared but never used
+tests/fixtures/circuits/E001_undeclared_signal.circ:7:14: error: E001: undeclared signal 'c'
+tests/fixtures/circuits/E001_undeclared_signal.circ:9:15: error: E001: undeclared instance 'x'
+tests/fixtures/circuits/E001_undeclared_signal.circ:11:16: error: E001: undeclared signal 'carryin'; did you mean 'CarryIn'?
+tests/fixtures/circuits/E001_undeclared_signal.circ:13:16: error: E001: undeclared signal 'totl'; did you mean 'total'?
+tests/fixtures/circuits/E001_undeclared_signal.circ:15:12: error: E001: undeclared signal 'sum'
+tests/fixtures/circuits/E001_undeclared_signal.circ:17:13: error: E001: undeclared signal 'missing'
+  note: tests/fixtures/circuits/E001_undeclared_signal.circ:17:24: 'missing' is also used here
+  note: tests/fixtures/circuits/E001_undeclared_signal.circ:24:14: 'missing' is also used here
+tests/fixtures/circuits/E001_undeclared_signal.circ:19:15: error: E001: undeclared signal 'nobus'
+tests/fixtures/circuits/E001_undeclared_signal.circ:20:16: error: E001: undeclared signal 'nobit'
+tests/fixtures/circuits/E001_undeclared_signal.circ:21:22: error: E001: undeclared signal 'gone'
+tests/fixtures/circuits/E001_undeclared_signal.circ:25:14: error: E001: undeclared signal 'nowhere'
+tests/fixtures/circuits/E001_undeclared_signal.circ:26:14: error: E001: undeclared instance 'nothing'

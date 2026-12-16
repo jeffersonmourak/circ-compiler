@@ -135,7 +135,7 @@ Facts that materially shape edits:
 | E004 | required input is unconnected |
 | E005 | duplicate instance name |
 | E006 | name shadows built-in |
-| E007 | output has no assigned driver |
+| E007 | retired (output has no assigned driver; that case is now E001). Reserved, never reused |
 | E008 | combinational loop detected |
 | E009 | import not found |
 | E010 | import cycle detected |

@@ -176,3 +176,20 @@ test "unknownPortsMessage: order alone is never a suggestion for asymmetric inpu
     defer a.free(ram);
     try std.testing.expectEqualStrings("'ram' has no input ports 'p', 'q'; its inputs are 'addr', 'din', 'we', 'clk'", ram);
 }
+
+test "suggestName: one case-only match, or one name one edit away" {
+    try std.testing.expectEqualStrings("CarryIn", diagnostics.suggestName("carryin", &.{ "a", "CarryIn", "sum" }).?);
+    try std.testing.expectEqualStrings("total", diagnostics.suggestName("totl", &.{ "total", "b" }).?);
+    // Case beats an edit: `Sum` is `sum`, whatever else is near.
+    try std.testing.expectEqualStrings("sum", diagnostics.suggestName("Sum", &.{ "sum", "Sun" }).?);
+    // Ties, at either strength.
+    try std.testing.expect(diagnostics.suggestName("sum", &.{ "sum1", "sum2" }) == null);
+    try std.testing.expect(diagnostics.suggestName("sel", &.{ "Sel", "SEL" }) == null);
+    // The same name listed twice is one candidate.
+    try std.testing.expectEqualStrings("total", diagnostics.suggestName("totl", &.{ "total", "total" }).?);
+    // Short names are one edit from everything.
+    try std.testing.expect(diagnostics.suggestName("c", &.{ "a", "b" }) == null);
+    try std.testing.expect(diagnostics.suggestName("ab", &.{"abc"}) == null);
+    // Nothing near.
+    try std.testing.expect(diagnostics.suggestName("clock", &.{ "data", "reset" }) == null);
+}

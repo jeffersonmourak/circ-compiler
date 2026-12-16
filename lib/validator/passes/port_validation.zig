@@ -64,13 +64,39 @@ fn hasDriver(module: *const ir.Module, component_id: ir.ComponentId, port: []con
 /// likely stands for. A gate written with the wrong port names is then one
 /// error, and `required_input` stays quiet about the inputs those ports
 /// were meant to feed.
+fn spanBefore(a: ir.Span, b: ir.Span) bool {
+    if (a.start_line != b.start_line) return a.start_line < b.start_line;
+    return a.start_col < b.start_col;
+}
+
 fn reportUnknownInputs(
     allocator: std.mem.Allocator,
     module: *const ir.Module,
     component: ir.Component,
-    first: ir.Connection,
     diagnostic_list: *diagnostics.DiagnosticList,
 ) !void {
+    // The error sits on the first unknown binding in source, whether its
+    // value made a connection or named nothing.
+    var first: ?ir.Span = null;
+    var first_port: []const u8 = "";
+    for (module.connections) |connection| {
+        if (connection.to.component.value != component.id.value) continue;
+        if (isValidInputPort(component, connection.to.port)) continue;
+        if (first == null or spanBefore(connection.span, first.?)) {
+            first = connection.span;
+            first_port = connection.to.port;
+        }
+    }
+    for (module.undeclared) |ref| {
+        if (ref.sink.component.value != component.id.value) continue;
+        if (isValidInputPort(component, ref.sink.port)) continue;
+        if (first == null or spanBefore(ref.sink_span, first.?)) {
+            first = ref.sink_span;
+            first_port = ref.sink.port;
+        }
+    }
+    const at = first orelse return;
+
     var unknown: std.ArrayList([]const u8) = .{};
     defer unknown.deinit(allocator);
     for (module.connections) |connection| {
@@ -78,8 +104,15 @@ fn reportUnknownInputs(
         if (isValidInputPort(component, connection.to.port)) continue;
         if (!contains(unknown.items, connection.to.port)) try unknown.append(allocator, connection.to.port);
     }
+    // A port bound to an undeclared name has no connection, but it was
+    // written, and it is as unknown as the rest.
+    for (module.undeclared) |ref| {
+        if (ref.sink.component.value != component.id.value) continue;
+        if (isValidInputPort(component, ref.sink.port)) continue;
+        if (!contains(unknown.items, ref.sink.port)) try unknown.append(allocator, ref.sink.port);
+    }
 
-    var diagnostic = diagnostics.makeDiagnostic(.E002, toDiagnosticSpan(first.span));
+    var diagnostic = diagnostics.makeDiagnostic(.E002, toDiagnosticSpan(at));
     if (ir.fixedPorts(component.kind)) |ports| {
         var free: std.ArrayList([]const u8) = .{};
         defer free.deinit(allocator);
@@ -97,7 +130,7 @@ fn reportUnknownInputs(
             free.items.len > unknown.items.len,
         );
     } else {
-        diagnostic.message = try std.fmt.allocPrint(allocator, "unknown input port '{s}'", .{first.to.port});
+        diagnostic.message = try std.fmt.allocPrint(allocator, "unknown input port '{s}'", .{first_port});
     }
     try diagnostic_list.append(allocator, diagnostic);
 }
@@ -144,7 +177,7 @@ pub fn run(
             }
             if (!seen) {
                 try reported.append(allocator, to_component.id);
-                try reportUnknownInputs(allocator, module, to_component, connection, diagnostic_list);
+                try reportUnknownInputs(allocator, module, to_component, diagnostic_list);
             }
         }
 
@@ -184,6 +217,22 @@ pub fn run(
             diagnostic.message = message;
             try diagnostic_list.append(allocator, diagnostic);
         }
+    }
+
+    // An unknown port bound to an undeclared name made no connection for
+    // the loop above to meet. It is still an unknown port: report it in
+    // the same round as the E001 for the name.
+    for (module.undeclared) |ref| {
+        const to_component = findComponent(module, ref.sink.component) orelse continue;
+        if (to_component.kind == .slice or to_component.kind == .concat) continue;
+        if (isValidInputPort(to_component, ref.sink.port)) continue;
+        var seen = false;
+        for (reported.items) |id| {
+            if (id.value == to_component.id.value) seen = true;
+        }
+        if (seen) continue;
+        try reported.append(allocator, to_component.id);
+        try reportUnknownInputs(allocator, module, to_component, diagnostic_list);
     }
 
     // Slice-bound validation. Two failure modes:
@@ -239,6 +288,9 @@ pub fn run(
     // port width and reports the mismatch as E014.
     for (module.components) |comp| {
         if (comp.kind != .concat) continue;
+        // An operand that names nothing is missing from the concat, so its
+        // width is short by an unknown amount. E001 reports the name.
+        if (module.hasUndeclaredOperand(comp.id)) continue;
         var operand_count: u8 = 0;
         for (module.connections) |connection| {
             if (connection.to.component.value == comp.id.value and

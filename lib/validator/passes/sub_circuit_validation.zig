@@ -139,7 +139,73 @@ fn unknownInputs(
         }
         if (!repeated) try unknown.append(allocator, conn.to.port);
     }
+    // A port bound to an undeclared name makes no connection, but the
+    // source still names it.
+    for (module.undeclared) |ref| {
+        if (ref.sink.component.value != component.id.value) continue;
+        if (hasInputPort(target, ref.sink.port)) continue;
+        var repeated = false;
+        for (unknown.items) |name| {
+            if (std.mem.eql(u8, name, ref.sink.port)) repeated = true;
+        }
+        if (!repeated) try unknown.append(allocator, ref.sink.port);
+    }
     return unknown.toOwnedSlice(allocator);
+}
+
+fn spanBefore(a: ir.Span, b: ir.Span) bool {
+    if (a.start_line != b.start_line) return a.start_line < b.start_line;
+    return a.start_col < b.start_col;
+}
+
+/// One E012 for every input port `component` names that `target` lacks,
+/// on the first such binding in source, whether its value made a
+/// connection or named nothing.
+fn reportUnknownInputs(
+    allocator: std.mem.Allocator,
+    project: *const ir.Project,
+    module: *const ir.Module,
+    component: ir.Component,
+    target: *const ir.Module,
+    diagnostic_list: *diagnostics.DiagnosticList,
+) !void {
+    var first: ?ir.Span = null;
+    for (module.connections) |conn| {
+        if (conn.to.component.value != component.id.value) continue;
+        if (hasInputPort(target, conn.to.port)) continue;
+        if (first == null or spanBefore(conn.span, first.?)) first = conn.span;
+    }
+    for (module.undeclared) |undeclared| {
+        if (undeclared.sink.component.value != component.id.value) continue;
+        if (hasInputPort(target, undeclared.sink.port)) continue;
+        if (first == null or spanBefore(undeclared.sink_span, first.?)) first = undeclared.sink_span;
+    }
+    const at = first orelse return;
+
+    const unknown = try unknownInputs(allocator, module, component, target);
+    defer allocator.free(unknown);
+    const inputs = try portNames(allocator, target.inputs);
+    defer allocator.free(inputs);
+    var free: std.ArrayList([]const u8) = .{};
+    defer free.deinit(allocator);
+    for (inputs) |port| {
+        if (!hasDriver(module, component.id, port)) try free.append(allocator, port);
+    }
+    var d = diagnostics.makeDiagnostic(.E012, toDiagnosticSpan(at));
+    d.message = try diagnostics.unknownPortsMessage(
+        allocator,
+        .input,
+        unknown,
+        component.kind.sub_circuit_ref.name,
+        inputs,
+        free.items,
+        // A callee's inputs mean different things, so unknown ports are
+        // never paired with them by order. The built-in gates are the
+        // exception: `or`'s `a` and `b` are `and`'s.
+        builtins.isSymmetricGatePath(project.file_paths[target.effectiveSourceFileId().value]),
+        free.items.len > unknown.len,
+    );
+    try diagnostic_list.append(allocator, d);
 }
 
 pub fn runForModule(
@@ -166,31 +232,7 @@ pub fn runForModule(
                     }
                     if (!seen and !isUnresolved(target) and !hasInputPort(target, conn.to.port)) {
                         try reported.append(allocator, to_comp.id);
-                        const unknown = try unknownInputs(allocator, module, to_comp, target);
-                        defer allocator.free(unknown);
-                        const inputs = try portNames(allocator, target.inputs);
-                        defer allocator.free(inputs);
-                        var free: std.ArrayList([]const u8) = .{};
-                        defer free.deinit(allocator);
-                        for (inputs) |port| {
-                            if (!hasDriver(module, to_comp.id, port)) try free.append(allocator, port);
-                        }
-                        var d = diagnostics.makeDiagnostic(.E012, toDiagnosticSpan(conn.span));
-                        d.message = try diagnostics.unknownPortsMessage(
-                            allocator,
-                            .input,
-                            unknown,
-                            ref.name,
-                            inputs,
-                            free.items,
-                            // A callee's inputs mean different things, so
-                            // unknown ports are never paired with them by
-                            // order. The built-in gates are the exception:
-                            // `or`'s `a` and `b` are `and`'s.
-                            builtins.isSymmetricGatePath(project.file_paths[target.effectiveSourceFileId().value]),
-                            free.items.len > unknown.len,
-                        );
-                        try diagnostic_list.append(allocator, d);
+                        try reportUnknownInputs(allocator, project, module, to_comp, target, diagnostic_list);
                     }
                 }
             }
@@ -222,6 +264,22 @@ pub fn runForModule(
         }
     }
 
+    // An unknown port bound to an undeclared name made no connection for
+    // the loop above to meet. Report it in the same round as the E001.
+    for (module.undeclared) |undeclared| {
+        const to_comp = findComponent(module, undeclared.sink.component) orelse continue;
+        if (to_comp.kind != .sub_circuit_ref) continue;
+        const target = targetForRef(project, module.file_id, to_comp.kind.sub_circuit_ref) orelse continue;
+        if (isUnresolved(target) or hasInputPort(target, undeclared.sink.port)) continue;
+        var seen = false;
+        for (reported.items) |id| {
+            if (id.value == to_comp.id.value) seen = true;
+        }
+        if (seen) continue;
+        try reported.append(allocator, to_comp.id);
+        try reportUnknownInputs(allocator, project, module, to_comp, target, diagnostic_list);
+    }
+
     // E013: sub-circuit arity — required inputs not connected
     for (module.components) |component| {
         if (component.kind != .sub_circuit_ref) continue;
@@ -238,6 +296,8 @@ pub fn runForModule(
 
         for (target.inputs) |target_input| {
             if (hasDriver(module, component.id, target_input.name)) continue;
+            // Connected in source to a name that does not exist: E001.
+            if (module.hasUndeclaredSource(component.id, target_input.name)) continue;
             const message = try std.fmt.allocPrint(
                 allocator,
                 "sub-circuit '{s}' is missing required input '{s}'",

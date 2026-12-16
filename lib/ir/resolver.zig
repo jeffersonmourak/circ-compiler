@@ -30,6 +30,8 @@ const ResolveContext = struct {
     /// runs once for the declared components and again after the outputs,
     /// whose inline gates join the list late.
     pending_cursor: usize = 0,
+    undeclared: std.ArrayList(ir.UndeclaredSignal),
+    reader: ir.SignalReader,
     name_to_component: std.StringHashMap(ir.ComponentId),
     import_aliases: std.StringHashMap(void),
     next_component_id: u32,
@@ -102,6 +104,20 @@ fn nextComponentId(ctx: *ResolveContext) ir.ComponentId {
 
 fn ensureNamedReference(ctx: *ResolveContext, named: ast.NamedSignalRef) !ir.SignalEndpoint {
     const component_id = ctx.name_to_component.get(named.target.text) orelse {
+        // No connection can be made. Record the reference so the validator
+        // reports the name (E001); whoever asked for it claims the record
+        // with the port it was to drive (`claimUndeclared`).
+        try ctx.undeclared.append(ctx.allocator, .{
+            .name = named.target.text,
+            .port = named.port.text,
+            // A bare `name` carries a synthesized `out` at the name's span.
+            .dotted = named.port.span.start_line != named.target.span.start_line or
+                named.port.span.start_col != named.target.span.start_col,
+            .span = toIrSpan(named.target.span),
+            .sink = .{ .component = ir.InvalidComponentId, .port = "" },
+            .sink_span = toIrSpan(named.target.span),
+            .reader = ctx.reader,
+        });
         return .{
             .component = ir.InvalidComponentId,
             .port = named.port.text,
@@ -111,6 +127,16 @@ fn ensureNamedReference(ctx: *ResolveContext, named: ast.NamedSignalRef) !ir.Sig
         .component = component_id,
         .port = named.port.text,
     };
+}
+
+/// Give every unbound reference recorded since `start`, and not yet
+/// claimed by a slice or concat nearer to it, the port it was to drive.
+fn claimUndeclared(ctx: *ResolveContext, start: usize, sink: ir.SignalEndpoint, binding: ?ir.Span) void {
+    for (ctx.undeclared.items[start..]) |*ref| {
+        if (ref.sink.component.value != ir.InvalidComponentId.value) continue;
+        ref.sink = sink;
+        if (binding) |span| ref.sink_span = span;
+    }
 }
 
 fn addComponent(
@@ -184,8 +210,10 @@ fn synthesizeSlice(
     hi: u8,
     span: ast.Span,
 ) anyerror!ir.SignalEndpoint {
+    const undeclared_start = ctx.undeclared.items.len;
     const source_endpoint = try resolveSource(ctx, inner);
     const slice_id = nextComponentId(ctx);
+    claimUndeclared(ctx, undeclared_start, .{ .component = slice_id, .port = "in" }, null);
     // Width must stay >= 1 because the engine's tier dispatch asserts
     // `1 <= width <= MAX_WIDTH`. Inverted ranges (`hi <= lo`) are caught
     // by the validator; the placeholder width=1 here keeps the IR
@@ -227,10 +255,16 @@ fn synthesizeConcat(
 ) anyerror!ir.SignalEndpoint {
     var operand_endpoints: std.ArrayList(ir.SignalEndpoint) = .{};
     defer operand_endpoints.deinit(ctx.allocator);
+    // An operand that binds to nothing is claimed once the concat has an
+    // id; until then remember where each operand's records begin.
+    var operand_starts: std.ArrayList(usize) = .{};
+    defer operand_starts.deinit(ctx.allocator);
     for (parts) |part| {
+        try operand_starts.append(ctx.allocator, ctx.undeclared.items.len);
         const ep = try resolveSource(ctx, part);
         try operand_endpoints.append(ctx.allocator, ep);
     }
+    try operand_starts.append(ctx.allocator, ctx.undeclared.items.len);
 
     var total_width: u8 = 0;
     for (operand_endpoints.items) |ep| {
@@ -248,8 +282,13 @@ fn synthesizeConcat(
     });
 
     for (operand_endpoints.items, 0..) |ep, idx| {
-        if (!isValidEndpoint(ep)) continue;
         const port_name = try std.fmt.allocPrint(ctx.allocator, "operand_{d}", .{idx});
+        for (ctx.undeclared.items[operand_starts.items[idx]..operand_starts.items[idx + 1]]) |*ref| {
+            if (ref.sink.component.value == ir.InvalidComponentId.value) {
+                ref.sink = .{ .component = concat_id, .port = port_name };
+            }
+        }
+        if (!isValidEndpoint(ep)) continue;
         try ctx.connections.append(ctx.allocator, .{
             .from = ep,
             .to = .{ .component = concat_id, .port = port_name },
@@ -286,7 +325,12 @@ fn resolvePendingPorts(ctx: *ResolveContext) anyerror!void {
     while (ctx.pending_cursor < ctx.pending_ports.items.len) : (ctx.pending_cursor += 1) {
         const pending = ctx.pending_ports.items[ctx.pending_cursor];
         for (pending.ports) |port_connection| {
+            const undeclared_start = ctx.undeclared.items.len;
             const from_endpoint = try resolveSource(ctx, port_connection.value);
+            claimUndeclared(ctx, undeclared_start, .{
+                .component = pending.component_id,
+                .port = port_connection.port.text,
+            }, toIrSpan(port_connection.span));
             if (!isValidEndpoint(from_endpoint)) continue;
             try ctx.connections.append(ctx.allocator, .{
                 .from = from_endpoint,
@@ -319,6 +363,8 @@ pub fn resolveWithBindings(
         .components = .{},
         .connections = .{},
         .pending_ports = .{},
+        .undeclared = .{},
+        .reader = .instance,
         .name_to_component = std.StringHashMap(ir.ComponentId).init(allocator),
         .import_aliases = std.StringHashMap(void).init(allocator),
         .next_component_id = 0,
@@ -374,7 +420,10 @@ pub fn resolveWithBindings(
         });
         try ctx.name_to_component.put(output_decl.name.text, output_component_id);
 
+        ctx.reader = .output;
+        const undeclared_start = ctx.undeclared.items.len;
         const driver = try resolveSource(&ctx, output_decl.value);
+        claimUndeclared(&ctx, undeclared_start, .{ .component = output_component_id, .port = "in" }, null);
         try ctx.output_pins.append(allocator, .{
             .id = .{ .value = @intCast(ctx.output_pins.items.len) },
             .name = output_decl.name.text,
@@ -404,5 +453,6 @@ pub fn resolveWithBindings(
         .components = try ctx.components.toOwnedSlice(allocator),
         .connections = try ctx.connections.toOwnedSlice(allocator),
         .imports = try ctx.imports.toOwnedSlice(allocator),
+        .undeclared = try ctx.undeclared.toOwnedSlice(allocator),
     };
 }

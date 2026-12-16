@@ -1,0 +1,26 @@
+// A reference to a name the file never declares is E001 at the use, and
+// the input it was to drive is not also reported as unconnected.
+input CarryIn, total, sum1, sum2
+input[4] bus
+
+// A bare name on a primitive.
+not plain(in=c)
+// `x.out` where no instance `x` exists.
+not dotted(in=x.out)
+// Differs from one declared name by case alone.
+not by_case(in=carryin)
+// One edit from exactly one declared name.
+not by_edit(in=totl)
+// One edit from two declared names: no suggestion.
+not tie(in=sum)
+// The same name three times: one error, at the first use.
+and twice(a=missing, b=missing)
+// Inside a slice, an index and a concat.
+not sliced(in=nobus[1..3])
+not indexed(in=nobit[0])
+and joined(a={total, gone}, b=bus[0])
+
+output o1(in=plain.out)
+output o2(in=missing)
+output o3(in=nowhere)
+output o4(in=nothing.out)

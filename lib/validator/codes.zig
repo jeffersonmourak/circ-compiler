@@ -34,6 +34,8 @@ pub const templates = [_]CodeTemplate{
     .{ .code = .E004, .default_message = "required input is unconnected" },
     .{ .code = .E005, .default_message = "duplicate instance name" },
     .{ .code = .E006, .default_message = "name shadows built-in" },
+    // Retired: nothing emits E007. An output lost its driver only when the
+    // driver was an undeclared name, which is E001. The number is reserved.
     .{ .code = .E007, .default_message = "output has no assigned driver" },
     .{ .code = .E008, .default_message = "combinational loop detected" },
     .{ .code = .E009, .default_message = "import not found" },

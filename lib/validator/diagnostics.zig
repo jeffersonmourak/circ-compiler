@@ -116,6 +116,37 @@ fn oneEditApart(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, rest_long, rest_short);
 }
 
+/// The declared name a misspelt one most likely stands for, or null. Only
+/// strong evidence counts, because a wrong guess that compiles is worse
+/// than no guess: exactly one candidate that differs by case alone
+/// (`carryin` for `CarryIn`), or, when none does, exactly one that is one
+/// edit away, both names three letters or longer. Two candidates of the
+/// same strength are a tie, and a tie is no suggestion.
+pub fn suggestName(wrong: []const u8, candidates: []const []const u8) ?[]const u8 {
+    var by_case: ?[]const u8 = null;
+    var by_case_count: usize = 0;
+    var by_edit: ?[]const u8 = null;
+    var by_edit_count: usize = 0;
+    for (candidates, 0..) |candidate, i| {
+        if (std.mem.eql(u8, candidate, wrong)) continue;
+        var seen = false;
+        for (candidates[0..i]) |earlier| {
+            if (std.mem.eql(u8, earlier, candidate)) seen = true;
+        }
+        if (seen) continue;
+        if (std.ascii.eqlIgnoreCase(candidate, wrong)) {
+            by_case = candidate;
+            by_case_count += 1;
+        } else if (wrong.len >= 3 and candidate.len >= 3 and oneEditApart(wrong, candidate)) {
+            by_edit = candidate;
+            by_edit_count += 1;
+        }
+    }
+    if (by_case_count == 1) return by_case;
+    if (by_case_count == 0 and by_edit_count == 1) return by_edit;
+    return null;
+}
+
 fn writeNames(writer: anytype, names: []const []const u8) !void {
     for (names, 0..) |name, i| {
         if (i > 0) try writer.writeAll(", ");

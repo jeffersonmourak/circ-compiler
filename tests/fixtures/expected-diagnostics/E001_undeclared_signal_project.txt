@@ -1,0 +1,8 @@
+tests/fixtures/projects/E001_undeclared_signal/root.circ:7:10: warning: W001: input 'b' is declared but never used
+tests/fixtures/projects/E001_undeclared_signal/root.circ:9:20: error: E001: undeclared signal 'bb'
+tests/fixtures/projects/E001_undeclared_signal/root.circ:10:1: warning: W002: output 'carry' of sub-circuit 'ha' is never read
+tests/fixtures/projects/E001_undeclared_signal/root.circ:10:16: error: E001: undeclared instance 'nope'
+tests/fixtures/projects/E001_undeclared_signal/root.circ:11:1: error: E013: sub-circuit 'ha' is missing required input 'b'
+tests/fixtures/projects/E001_undeclared_signal/root.circ:11:1: warning: W002: output 'carry' of sub-circuit 'ha' is never read
+tests/fixtures/projects/E001_undeclared_signal/root.circ:13:15: error: E012: 'xor' has no input port 'zz'; its inputs are 'a', 'b'; did you mean b=?
+tests/fixtures/projects/E001_undeclared_signal/root.circ:13:18: error: E001: undeclared signal 'gone'
