@@ -1,0 +1,3 @@
+input a
+%%% junk %%%
+output o(in = a)

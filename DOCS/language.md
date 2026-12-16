@@ -82,6 +82,11 @@ A few intentional shapes, and a few accidents, to note in the grammar:
 * The order of items in a program is irrelevant for *semantics* (the validator
   resolves names globally), but parsing is strictly left-to-right
   line-oriented.
+* A line the parser cannot read is a hard error in `circ-compile`, in every
+  mode: `file:line:col: error: syntax: <what was expected>`, exit status 1,
+  and nothing emitted. The parser itself recovers and keeps the declarations
+  around the line, and `--analyze` and the playground report the error
+  beside what they could still resolve.
 * `circ` has no statement terminator. Whitespace separates items; a single
   declaration may span multiple lines as long as its parentheses balance.
 * `output` is an ordinary component-shaped declaration with one port. The
