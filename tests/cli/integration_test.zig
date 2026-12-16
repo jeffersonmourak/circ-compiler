@@ -313,6 +313,66 @@ test "cli memory sources compile in every artifact mode except emit-zig" {
 // branch through a real process. stdin is ignored by `run`, so serve() sees
 // EOF right after the handshake and the success case's stdout is exactly the
 // `ready` block (no `ok bye`).
+test "cli syntax error is a hard error with file and line, and no output" {
+    try buildCli();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const output_path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/syntax_error.wasm", .{tmp.sub_path});
+    defer std.testing.allocator.free(output_path);
+
+    var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/circuits/recovery_junk_line.circ", "-o", output_path });
+    defer result.deinit(std.testing.allocator);
+
+    try std.testing.expectEqual(@as(i32, 1), exitCode(result.term));
+    try std.testing.expectEqualStrings(
+        "tests/fixtures/circuits/recovery_junk_line.circ:2:1: error: syntax: unexpected input; expected a declaration\n",
+        result.stderr,
+    );
+    try expectFileMissing(output_path);
+}
+
+test "cli syntax error stops every mode that reads a circuit" {
+    try buildCli();
+    const modes = [_][]const u8{ "--truth-table", "--preview" };
+    for (modes) |mode| {
+        var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/circuits/recovery_junk_line.circ", mode });
+        defer result.deinit(std.testing.allocator);
+        try std.testing.expectEqual(@as(i32, 1), exitCode(result.term));
+        try std.testing.expect(std.mem.indexOf(u8, result.stderr, ":2:1: error: syntax: ") != null);
+        try std.testing.expectEqual(@as(usize, 0), result.stdout.len);
+    }
+}
+
+test "cli syntax error in an imported file names that file" {
+    try buildCli();
+    var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/projects/recovery_import_junk_line/root.circ", "--truth-table" });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(i32, 1), exitCode(result.term));
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "recovery_import_junk_line/child.circ:2:1: error: syntax: ") != null);
+}
+
+test "sim reports a syntax error in the handshake and exits 1" {
+    try buildCli();
+    var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/circuits/recovery_junk_line.circ", "--sim" });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(i32, 1), exitCode(result.term));
+    try std.testing.expectEqualStrings(
+        "error diags=1\ndiag error syntax tests/fixtures/circuits/recovery_junk_line.circ:2:1 unexpected input; expected a declaration\n",
+        result.stdout,
+    );
+}
+
+test "cli inspect still dumps a file with a syntax error, and counts it" {
+    try buildCli();
+    var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/circuits/recovery_junk_line.circ", "--inspect" });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(i32, 1), exitCode(result.term));
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "=== Parse Tree ===") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, ":2:1: error: syntax: ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "1 errors, 0 warnings") != null);
+}
+
 test "sim --mem preload prints the unchanged handshake" {
     try buildCli();
     var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/circuits/sim_rom_pc_walk.circ", "--sim", "--mem=code=tests/fixtures/mem/rom_pc_walk.bin" });

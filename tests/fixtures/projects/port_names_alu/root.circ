@@ -1,0 +1,43 @@
+// A 1-bit ALU as a chatbot wrote it for a student: every two-input gate
+// names its inputs in0/in1 where circ has a/b. One mistake on 21 gates.
+input A
+input B
+input CarryIn
+input Binvert
+input S1
+input S0
+
+not not_b(in=B)
+not not_binv(in=Binvert)
+and b_pass(in0=B, in1=not_binv.out)
+and b_inv(in0=not_b.out, in1=Binvert)
+or b_sel(in0=b_pass.out, in1=b_inv.out)
+
+and alu_and(in0=A, in1=b_sel.out)
+or alu_or(in0=A, in1=b_sel.out)
+
+xor fa_p(in0=A, in1=b_sel.out)
+xor fa_sum(in0=fa_p.out, in1=CarryIn)
+and fa_g(in0=A, in1=b_sel.out)
+and fa_pc(in0=fa_p.out, in1=CarryIn)
+or fa_cout(in0=fa_g.out, in1=fa_pc.out)
+
+not not_s1(in=S1)
+not not_s0(in=S0)
+
+and sel_00(in0=not_s1.out, in1=not_s0.out)
+and sel_01(in0=not_s1.out, in1=S0)
+and sel_10(in0=S1, in1=not_s0.out)
+and sel_11(in0=S1, in1=S0)
+
+and out_00(in0=alu_and.out, in1=sel_00.out)
+and out_01(in0=alu_or.out, in1=sel_01.out)
+and out_10(in0=fa_sum.out, in1=sel_10.out)
+and out_11(in0=fa_sum.out, in1=sel_11.out)
+
+or mux_or1(in0=out_00.out, in1=out_01.out)
+or mux_or2(in0=out_10.out, in1=out_11.out)
+or mux_final(in0=mux_or1.out, in1=mux_or2.out)
+
+output Result(in=mux_final.out)
+output CarryOut(in=fa_cout.out)

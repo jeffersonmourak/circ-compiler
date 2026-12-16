@@ -1,0 +1,20 @@
+// Unknown input ports on sub-circuits: the message a primitive gets under
+// E002, here under E012, and no E013 for the inputs those ports were
+// meant to feed. `xor` is a built-in gate, so its misnamed ports pair off
+// with `a`, `b` in order as `and`'s do; `ha` is a file of this project,
+// and ports that match none of its inputs by name get no suggestion.
+import ha "half_adder.circ"
+
+input a
+input b
+
+xor both(in0=a, in1=b)
+xor one(a=a, in1=b)
+xor short(x=a)
+ha adder(x=a, y=b)
+
+output o1(in=both.out)
+output o2(in=one.out)
+output o3(in=short.out)
+output s(in=adder.sum)
+output c(in=adder.carry)

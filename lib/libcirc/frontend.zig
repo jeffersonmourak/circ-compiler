@@ -126,6 +126,59 @@ pub const Front = struct {
     }
 };
 
+/// One line the parser could not read, in any file of the compile.
+pub const SyntaxError = struct {
+    path: []const u8,
+    line: u32,
+    col: u32,
+    message: []const u8,
+};
+
+/// Every recovered syntax error of the compile: the root's, then each
+/// imported file's, in project order. The parser recovers from such a line
+/// and hands back the declarations around it, which is what an editor
+/// wants; a compile must not go on from there, because the dropped line
+/// changes what the circuit does. `root_display` names the root the way
+/// the caller prints it.
+pub fn syntaxErrors(
+    allocator: std.mem.Allocator,
+    front: *const Front,
+    root_display: []const u8,
+) std.mem.Allocator.Error![]SyntaxError {
+    var list: std.ArrayList(SyntaxError) = .{};
+    for (front.ast_file.errors) |mark| {
+        if (mark.kind != .syntax) continue;
+        try list.append(allocator, .{
+            .path = root_display,
+            .line = mark.span.start_line,
+            .col = mark.span.start_col,
+            .message = mark.message,
+        });
+    }
+    if (front.project) |project| {
+        for (project.file_paths, project.source_blobs, 0..) |path, source, index| {
+            // The root is above; a `<builtin>/` macro or a specialization
+            // has no source of the user's to report on.
+            if (index == project.root_file_id.value) continue;
+            if (std.mem.startsWith(u8, path, "<")) continue;
+            const file = translate.parseSource(allocator, @intCast(index), source) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                continue;
+            };
+            for (file.errors) |mark| {
+                if (mark.kind != .syntax) continue;
+                try list.append(allocator, .{
+                    .path = path,
+                    .line = mark.span.start_line,
+                    .col = mark.span.start_col,
+                    .message = mark.message,
+                });
+            }
+        }
+    }
+    return list.toOwnedSlice(allocator);
+}
+
 /// Build the overlay from the request's files, keys normalised the way the
 /// loader looks them up.
 pub fn buildOverlay(allocator: std.mem.Allocator, files: []const File) std.mem.Allocator.Error!?file_loader.Overlay {

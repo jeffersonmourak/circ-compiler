@@ -1,0 +1,5 @@
+// The imported file has a line the parser cannot read.
+import child "child.circ"
+input a
+child c(a = a)
+output o(in = c.o)

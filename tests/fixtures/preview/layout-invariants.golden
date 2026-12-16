@@ -120,6 +120,8 @@ or_4bit opaque I0=0 I1=0 I2=0 I3=0 X=0 B=8 S=8/12 C=0 F=0 size=35x31
 or_4bit expanded I0=0 I1=0 I2=0 I3=0 X=0 B=8 S=20/24 C=0 F=0 size=49x31
 or_4bit_macro opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=2/3 C=0 F=0 size=36x7
 or_4bit_macro expanded I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=5/6 C=0 F=0 size=53x7
+output_inline_gate_reads_output opaque I0=0 I1=0 I2=0 I3=0 X=11 B=18 S=2/7 C=0 F=0 size=69x15
+output_inline_gate_reads_output expanded I0=0 I1=0 I2=0 I3=0 X=7 B=18 S=5/11 C=0 F=0 size=87x14
 parallel_leftward_detours opaque I0=0 I1=0 I2=0 I3=0 X=2 B=8 S=2/4 C=0 F=0 size=24x9
 param_callsite_ident opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=0/0 C=0 F=0 size=0x0
 param_input_multi opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=0/0 C=0 F=0 size=0x0
@@ -232,6 +234,8 @@ project-parametric_w8 expanded I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=31
 project-passthrough_chain opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=32x3
 project-passthrough_chain expanded I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=17x3
 project-primitive_preserve opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=2/3 C=0 F=0 size=27x5
+project-recovery_import_junk_line opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=35x3
+project-recovery_import_junk_line expanded I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=15x3
 project-same_name_half_adder opaque I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=4/5 C=0 F=0 size=61x7
 project-same_name_half_adder expanded I0=0 I1=0 I2=0 I3=0 X=0 B=2 S=3/4 C=0 F=0 size=37x7
 project-shared_spec opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=4/4 C=0 F=0 size=53x7
@@ -240,4 +244,4 @@ project-stress_deep_subcircuit opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 
 project-stress_deep_subcircuit expanded I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=257/257 C=0 F=0 size=2577x3
 project-two_file opaque I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=2/2 C=0 F=0 size=34x3
 project-two_file expanded I0=0 I1=0 I2=0 I3=0 X=0 B=0 S=1/1 C=0 F=0 size=17x3
-# totals: fixture-modes=240 skipped=67 I0=0 I1=0 I2=0 I3=0 X=5500 B=4678 S=2054/3918 C=6180 F=0
+# totals: fixture-modes=244 skipped=79 I0=0 I1=0 I2=0 I3=0 X=5518 B=4714 S=2064/3939 C=6180 F=0

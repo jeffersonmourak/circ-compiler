@@ -162,7 +162,7 @@ Compiled `.wasm` artifacts embed the resolved circuit as a custom section. The c
 | E004 | required input is unconnected |
 | E005 | duplicate instance name |
 | E006 | name shadows built-in (`and`, `not`, `wire`, `led`, `rom`, `ram`, `input_pin`, `output_pin`, …) |
-| E007 | output has no assigned driver |
+| E007 | retired: output has no assigned driver. An output lost its driver only when the driver was an undeclared name, which is now `E001`. The number stays reserved and is not reused. |
 | E008 | combinational loop detected |
 | E009 | import not found |
 | E010 | import cycle detected |

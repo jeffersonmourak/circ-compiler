@@ -268,13 +268,34 @@ pub fn run(
     defer front.deinit(allocator);
 
     // The root is another tool's file (a Logisim project): one line says
-    // so, in every mode, before anything is emitted. Recovered syntax
-    // errors stay unreported here, as they always were.
+    // so, in every mode, before anything is emitted.
     for (front.ast_file.errors) |mark| {
         if (mark.kind == .syntax) continue;
         try stderr_writer.print("{s}:{d}:{d}: error: {s}: {s}\n", .{
             args.input_path, mark.span.start_line, mark.span.start_col, @tagName(mark.kind), mark.message,
         });
+        return 1;
+    }
+
+    // A line the parser could not read is a hard error in every mode. The
+    // parser recovers from it, which is what `--analyze` and the playground
+    // build on, but the declarations it dropped change what the circuit
+    // does, so nothing is emitted and no later diagnostic is printed: those
+    // describe the circuit without the line. `--sim` reports in its
+    // handshake; `--inspect` still prints its dump, which is how one sees
+    // what the parser made of the file.
+    const syntax_errors = try libcirc.frontend.syntaxErrors(allocator, &front, args.input_path);
+    if (syntax_errors.len > 0 and args.mode == .sim) {
+        try stdout_writer.print("error diags={d}\n", .{syntax_errors.len});
+        for (syntax_errors) |e| {
+            try stdout_writer.print("diag error syntax {s}:{d}:{d} {s}\n", .{ e.path, e.line, e.col, e.message });
+        }
+        return 1;
+    }
+    if (syntax_errors.len > 0 and args.mode != .inspect) {
+        for (syntax_errors) |e| {
+            try stderr_writer.print("{s}:{d}:{d}: error: syntax: {s}\n", .{ e.path, e.line, e.col, e.message });
+        }
         return 1;
     }
 
@@ -296,11 +317,15 @@ pub fn run(
         try stdout_writer.writeAll("\n\n=== Resolved IR ===\n");
         try stdout_writer.writeAll(ir_dump);
         try stdout_writer.writeAll("\n\n=== Diagnostics ===\n");
+        for (syntax_errors) |e| {
+            try stdout_writer.print("{s}:{d}:{d}: error: syntax: {s}\n", .{ e.path, e.line, e.col, e.message });
+        }
         _ = try printDiagnosticSet(allocator, stdout_writer, args.input_path, front.diagnostics.items);
-        if (front.diagnostics.items.len == 0) try stdout_writer.writeByte('\n');
+        if (front.diagnostics.items.len == 0 and syntax_errors.len == 0) try stdout_writer.writeByte('\n');
+        const inspect_errors = counts.errors + syntax_errors.len;
         try stdout_writer.writeAll("\n=== Summary ===\n");
-        try stdout_writer.print("{d} errors, {d} warnings\n", .{ counts.errors, counts.warnings });
-        return if (counts.errors > 0) 1 else 0;
+        try stdout_writer.print("{d} errors, {d} warnings\n", .{ inspect_errors, counts.warnings });
+        return if (inspect_errors > 0) 1 else 0;
     }
 
     // --sim emits its diagnostics inside the protocol handshake (as `error`/

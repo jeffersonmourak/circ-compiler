@@ -1,0 +1,18 @@
+// An output's name is declared, so "undeclared" would be false. An
+// instance cannot read it; an output can read only outputs above it.
+input a, b
+
+and both(a=a, b=b)
+// Driven by a named instance: the message says what to read.
+not from_gate(in=result)
+// Driven by an input.
+not from_input(in=copy)
+// Driven by a concat: no one name to read.
+not from_concat(in=pair)
+
+output result(in=both.out)
+output copy(in=a)
+output[2] pair(in={a, b})
+// Reads an output declared below it.
+output early(in=late.out)
+output late(in=from_gate.out)

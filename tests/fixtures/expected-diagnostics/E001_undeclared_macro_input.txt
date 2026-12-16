@@ -1,0 +1,1 @@
+tests/fixtures/circuits/E001_undeclared_macro_input.circ:3:17: error: E001: undeclared instance 'nope'

@@ -257,11 +257,11 @@ describe.skipIf(skip)('circ diagnostics against the committed module', () => {
     expect(errors[0].code).toBe('E001');
   });
 
-  test('the headline example reports E004 over the whole declaration', async () => {
+  test('the headline example reports E001 under exactly the undeclared name', async () => {
     const w = await lib();
-    // Resolves the plan's spike. `DOCS/PLANS_PROMPT.md` promised a squiggle
-    // "under exactly `a`" from `E001`; the compiler emits no per-identifier
-    // spans for validator codes, so what it actually reports is pinned here.
+    // An undeclared signal is `E001` on the name itself, so the squiggle
+    // sits under exactly `a`. The compiler used to drop the reference and
+    // report `E004` over the whole declaration instead.
     const src = 'input b\nnot n(in=a)\noutput o(in=n.out)\n';
     const files = splitFiles(src);
     const out = callOp(w, 'analyze', requestFor(files));
@@ -269,9 +269,12 @@ describe.skipIf(skip)('circ diagnostics against the committed module', () => {
     const analysis = JSON.parse(decode(out.bytes)) as Analysis;
     const mapped = mapDiagnostics(src, files, analysis);
 
-    const error = mapped.find((m) => m.severity === 'error')!;
-    expect(error.code).toBe('E004');
-    expect(src.slice(error.from!, error.to!)).toBe('not n(in=a)');
+    const errors = mapped.filter((m) => m.severity === 'error');
+    expect(errors.length).toBe(1);
+    const error = errors[0];
+    expect(error.code).toBe('E001');
+    expect(error.message).toBe("undeclared signal 'a'");
+    expect(src.slice(error.from!, error.to!)).toBe('a');
 
     // The warning on the unused input DOES span exactly its identifier.
     const warning = mapped.find((m) => m.severity === 'warning')!;

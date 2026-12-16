@@ -1,0 +1,4 @@
+tests/fixtures/circuits/E001_unreadable_output.circ:7:18: error: E001: 'result' is an output and cannot be read by an instance; read 'both.out', which drives it
+tests/fixtures/circuits/E001_unreadable_output.circ:9:19: error: E001: 'copy' is an output and cannot be read by an instance; read 'a', which drives it
+tests/fixtures/circuits/E001_unreadable_output.circ:11:20: error: E001: 'pair' is an output and cannot be read by an instance
+tests/fixtures/circuits/E001_unreadable_output.circ:17:17: error: E001: 'late' is an output declared below, on line 18; an output can read only the outputs declared above it

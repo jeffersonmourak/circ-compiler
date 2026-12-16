@@ -1,0 +1,5 @@
+tests/fixtures/circuits/E002_unknown_input_ports.circ:7:10: error: E002: 'and' has no input ports 'in0', 'in1'; its inputs are 'a', 'b'; did you mean a=, b=?
+tests/fixtures/circuits/E002_unknown_input_ports.circ:9:14: error: E002: 'and' has no input port 'in1'; its inputs are 'a', 'b'; did you mean b=?
+tests/fixtures/circuits/E002_unknown_input_ports.circ:11:21: error: E002: 'and' has no input port 'c'; its inputs are 'a', 'b'
+tests/fixtures/circuits/E002_unknown_input_ports.circ:13:11: error: E002: 'and' has no input port 'x'; its inputs are 'a', 'b', and each must be connected
+tests/fixtures/circuits/E002_unknown_input_ports.circ:15:10: error: E002: 'not' has no input port 'input'; its input is 'in'; did you mean in=?

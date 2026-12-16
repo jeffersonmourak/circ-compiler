@@ -1,0 +1,4 @@
+// A macro input bound to an instance the file never declares.
+input a
+or g(a = a, b = nope.out)
+output o(in = g.out)

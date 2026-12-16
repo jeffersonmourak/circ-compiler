@@ -23,6 +23,40 @@ pub const PrimitiveKind = enum {
     output_pin,
 };
 
+/// The ports of a component whose port set its kind fixes: the type name
+/// as written in source, every input (all are required), every output.
+pub const FixedPorts = struct {
+    type_name: []const u8,
+    inputs: []const []const u8,
+    outputs: []const []const u8,
+    /// The inputs are interchangeable (`and`'s `a` and `b`), so a
+    /// diagnostic may pair misnamed ports with them in order. False where
+    /// order would be a guess at meaning (`ram`'s `addr`, `din`, `we`, `clk`).
+    symmetric_inputs: bool = false,
+};
+
+/// Null for the kinds with no fixed, user-visible port set: sub-circuits
+/// (their ports are the callee's pins), unresolved names, and the `slice`
+/// and `concat` the resolver synthesizes.
+pub fn fixedPorts(kind: ComponentKind) ?FixedPorts {
+    const out: []const []const u8 = &.{"out"};
+    return switch (kind) {
+        .primitive => |primitive| switch (primitive) {
+            .and_gate => .{ .type_name = "and", .inputs = &.{ "a", "b" }, .outputs = out, .symmetric_inputs = true },
+            .not_gate => .{ .type_name = "not", .inputs = &.{"in"}, .outputs = out },
+            .wire => .{ .type_name = "wire", .inputs = &.{"in"}, .outputs = out },
+            .led => .{ .type_name = "led", .inputs = &.{"in"}, .outputs = out },
+            .output_pin => .{ .type_name = "output", .inputs = &.{"in"}, .outputs = out },
+            .input_pin => .{ .type_name = "input", .inputs = &.{}, .outputs = out },
+        },
+        .memory => |m| switch (m.mode) {
+            .rom => .{ .type_name = "rom", .inputs = &.{"addr"}, .outputs = out },
+            .ram => .{ .type_name = "ram", .inputs = &.{ "addr", "din", "we", "clk" }, .outputs = out },
+        },
+        .sub_circuit_ref, .unresolved_name, .slice, .concat => null,
+    };
+}
+
 pub const UnresolvedRef = struct {
     name: []const u8,
     span: Span,
@@ -146,6 +180,31 @@ pub const ResolvedImport = struct {
     span: Span,
 };
 
+/// What was reading a signal: an instance's port list, or an `output`
+/// declaration. The two see different names: an instance reads inputs and
+/// instances anywhere in the file; an output reads those and the outputs
+/// declared above it.
+pub const SignalReader = enum { instance, output };
+
+/// A signal reference the resolver could not bind: `c` or `x.out` where
+/// the file gives the reader no such name. No connection is made for it;
+/// this record is what lets the validator report the name instead of the
+/// input it left open. `sink` is the port the reference was to drive: an
+/// instance input, an output's `in`, or the `in`/`operand_<i>` of the
+/// slice or concat the reference sits in.
+pub const UndeclaredSignal = struct {
+    name: []const u8,
+    port: []const u8,
+    /// Written `name.port`, not a bare `name`.
+    dotted: bool,
+    span: Span,
+    sink: SignalEndpoint,
+    /// The binding that names `sink` (`zz=c`), where an unknown port is
+    /// reported; the reference's own span for a slice or concat operand.
+    sink_span: Span,
+    reader: SignalReader,
+};
+
 pub const Module = struct {
     file_id: FileId,
     inputs: []const InputPin,
@@ -153,6 +212,8 @@ pub const Module = struct {
     components: []const Component,
     connections: []const Connection,
     imports: []const UnresolvedImport,
+    /// References that bound to nothing, in source order of resolution.
+    undeclared: []const UndeclaredSignal = &.{},
     /// File id of the AST this module was resolved from. For original
     /// files, equals `file_id`. For specializations, points at the
     /// parametric callee's original file id so import_table lookups and
@@ -162,6 +223,26 @@ pub const Module = struct {
 
     pub fn effectiveSourceFileId(self: Module) FileId {
         return self.source_file_id orelse self.file_id;
+    }
+
+    /// True when the source connects `port` of `component` to a name that
+    /// does not exist. The port is open, but "unconnected" would be the
+    /// wrong report: the E001 for the name is the whole story.
+    pub fn hasUndeclaredSource(self: *const Module, component: ComponentId, port: []const u8) bool {
+        for (self.undeclared) |ref| {
+            if (ref.sink.component.value == component.value and std.mem.eql(u8, ref.sink.port, port)) return true;
+        }
+        return false;
+    }
+
+    /// True when any reference meant for `component` bound to nothing,
+    /// whichever port it was for. A concat built from such a reference is
+    /// narrower than written, so its width says nothing.
+    pub fn hasUndeclaredOperand(self: *const Module, component: ComponentId) bool {
+        for (self.undeclared) |ref| {
+            if (ref.sink.component.value == component.value) return true;
+        }
+        return false;
     }
 };
 

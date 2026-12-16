@@ -82,6 +82,11 @@ A few intentional shapes, and a few accidents, to note in the grammar:
 * The order of items in a program is irrelevant for *semantics* (the validator
   resolves names globally), but parsing is strictly left-to-right
   line-oriented.
+* A line the parser cannot read is a hard error in `circ-compile`, in every
+  mode: `file:line:col: error: syntax: <what was expected>`, exit status 1,
+  and nothing emitted. The parser itself recovers and keeps the declarations
+  around the line, and `--analyze` and the playground report the error
+  beside what they could still resolve.
 * `circ` has no statement terminator. Whitespace separates items; a single
   declaration may span multiple lines as long as its parentheses balance.
 * `output` is an ordinary component-shaped declaration with one port. The
@@ -381,6 +386,11 @@ output[8] o(in = nor[8](a = a, b = b).out)     // an 8-bit macro
 
 Without brackets the component is 1 bit wide, as a named one is.
 
+An anonymous component reads the names its enclosing declaration reads.
+Inside an instance's bindings that is the inputs and the instances; inside
+an `output` it is those and the outputs declared above, so
+`output r(in = and(a = q, b = b).out)` may read an earlier output `q`.
+
 ### 4.1 Validation Rules
 
 The compiler enforces a small set of rules on the resulting graph; violations
@@ -388,9 +398,41 @@ produce diagnostics with stable codes (`E001`–`E018`, `W001`–`W003`; the
 catalogue with each code's message is in `circuit-format.md` "Diagnostic
 Codes", the registry in `lib/validator/codes.zig`):
 
-* Every signal reference must resolve to a declared name (`E001`).
+* Every signal reference must resolve to a declared name (`E001`). The
+  rule covers every place a signal is read: an instance's port binding, an
+  `output` declaration, and the operand of a slice, an index or a concat.
+  The error sits on the name. A bare name is `undeclared signal 'c'`; in
+  `x.out` it is `undeclared instance 'x'`. Declaration order does not
+  matter for inputs and instances, so a name is undeclared only when the
+  file declares it nowhere. When exactly one declared name differs from it
+  by case alone, or, failing that, exactly one is a single edit away, the
+  message adds `did you mean 'CarryIn'?`; a tie gets no suggestion. A name
+  used many times is one error at its first use, and the other uses are
+  attached to it as notes. The input the reference was to drive is not
+  also reported as unconnected (`E004`/`E013`). `E007`, "output has no
+  assigned driver", is retired: an undeclared driver was the one way an
+  output lost its driver, and that is this rule. The number stays
+  reserved.
+* An output's name is declared, but not every reader may use it, and that
+  too is `E001`. No instance can read an output: `'o' is an output and
+  cannot be read by an instance; read 'n.out', which drives it`, where the
+  message names the driver if one name drives the output. An `output` can
+  read only the outputs declared above it: `'late' is an output declared
+  below, on line 4; an output can read only the outputs declared above
+  it`.
 * Every named port on a component must exist on that component's type
-  (`E002`, `E012`).
+  (`E002`, `E012`). An instance that names input ports its type lacks is
+  reported once, at the first of them. The message is the same for a
+  primitive and a sub-circuit: it lists the type's real inputs and, where
+  every unknown port can be matched to an open one, the names to write
+  (`'and' has no input ports 'in0', 'in1'; its inputs are 'a', 'b'; did
+  you mean a=, b=?`). A port is matched by a near name (`select` for
+  `sel`), by the number it ends in (`in0` for `d0`), or as the last one
+  left. Ports that differ only by number (`in1`, `in2`) match together or
+  not at all, so a caller who numbers from one is not handed `d1`, `d0`.
+  Order alone matches only where the inputs are interchangeable:
+  `and` and the built-in gates. The inputs those ports left open are not
+  reported again under `E004`/`E013`.
 * Every input port that the component requires must be bound exactly once;
   binding a port twice is `E003` (multi-driver), and leaving a required port
   unbound is `E004`/`E013`.

@@ -1,0 +1,14 @@
+// An inline gate in an output's driver reads what the output reads: the
+// inputs, the instances, and the outputs declared above it.
+input a, b
+output q(in = a)
+// Reads an output above: accepted.
+output above(in = and(a = q, b = b).out)
+// Reads an output declared below.
+output below(in = not(in = late).out)
+output late(in = b)
+// Reads a name the file never declares.
+output gone(in = not(in = nope).out)
+// An inline gate in an instance is read by that instance: no outputs.
+and g(a = a, b = not(in = q).out)
+output named(in = g.out)

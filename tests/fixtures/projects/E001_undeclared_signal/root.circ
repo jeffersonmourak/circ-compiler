@@ -1,0 +1,18 @@
+// An undeclared name on a sub-circuit input: E001 for the name, and no
+// E013 for the input it was to drive. `xor` is a built-in; `ha` is a file
+// of this project. The last line leaves an input open with no bad name,
+// which is still E013.
+import ha "half_adder.circ"
+
+input a, b
+
+xor builtin(a=a, b=bb)
+ha user(a=a, b=nope.out)
+ha open(a=a)
+// An undeclared name on a port the callee lacks: both are reported.
+xor both(a=a, zz=gone)
+
+output o1(in=builtin.out)
+output o2(in=user.sum)
+output o3(in=open.sum)
+output o4(in=both.out)
