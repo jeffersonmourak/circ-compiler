@@ -34,6 +34,8 @@ The entries below record the library half of the libcirc initiative (`lib/libcir
 
 **Alternatives.** `-Doptimize=ReleaseSmall` for everything (slows every native test). Post-processing with `wasm-opt`/`wasm-strip` (another toolchain dependency for a few kilobytes).
 
+**Amended: the runtime defaults to `ReleaseFast`.** The flag still sets one mode for both artifacts, but without it the runtime is `ReleaseFast` and `libcirc.wasm` stays `ReleaseSmall`. The runtime is the simulator, and its size is paid once per artifact; the compiler runs once per edit and is downloaded whole. Measured on the SAP-1 (4,894 components, one clock cycle): 0.57 ms `ReleaseSmall` against 0.27 ms `ReleaseFast` under bun, 0.35 ms against 0.26 ms in Chrome. `circ-runtime.wasm` grows from 28,594 B (12,299 B gzip) to 43,619 B (15,658 B gzip), and `libcirc.wasm`, which embeds it, from 482,484 B to 497,508 B (190,059 B gzip), inside its budget.
+
 ### The renderer follows the compiler, once, per topology version
 
 **Decision.** The site's `circ-renderer` pin and every committed example artifact move together: one commit bumps the pin (`bun add circ-renderer@github:jeffersonmourak/circ-renderer#<ref>`), regenerates `site/public/wasm/*.wasm`, and the committed `libcirc.wasm` comes from the same compiler revision. The playground handshakes `circ_version().full_version` against the versions the renderer decodes and shows a banner instead of a decode throw (decision 7). The v03 (memories) sync of the renderer — kinds `rom`/`ram`, ports `addr/din/we/clk`, the memory aux byte — was such a step, and the layout-parity release (`circ-renderer#0889785`, `2.2.0-alpha.7`) another.

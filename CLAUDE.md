@@ -40,7 +40,7 @@ confident summary.
 | `zig build libcirc-smoke` | Compiles `examples/c/analyze.c` against `libcirc.a` and runs it. |
 | `zig build libcirc-wasm` | Builds the same C ABI for `wasm32-freestanding`: `zig-out/lib/libcirc.wasm` (ten `circ_*` exports + `memory`; follows `-Dwasm-optimize`). `tests/e2e/libcirc_wasm_test.zig` drives it through Node. |
 
-Both wasm artifacts (`zig-out/lib/circ-runtime.wasm` and `libcirc.wasm`) are built ReleaseSmall and stripped regardless of `-Doptimize`; `-Dwasm-optimize=Debug` keeps names and DWARF for bisecting.
+Both wasm artifacts are stripped and ignore `-Doptimize`: `zig-out/lib/circ-runtime.wasm` is built ReleaseFast (it is the simulator) and `libcirc.wasm` ReleaseSmall; `-Dwasm-optimize=Debug` keeps names and DWARF for bisecting.
 
 Useful environment variables:
 

@@ -163,7 +163,7 @@ The front end above is also a library. `lib/libcirc/frontend.zig` runs load → 
 | Build step             | Output                              | Purpose                                                              |
 |------------------------|-------------------------------------|----------------------------------------------------------------------|
 | `circ-compile`         | `zig-out/bin/circ-compile`          | The `.circ` → `.wasm` CLI compiler.                                  |
-| (default `zig build`)  | `zig-out/lib/circ-runtime.wasm`     | The prebuilt runtime template embedded into compiled artifacts; follows `-Dwasm-optimize` (default ReleaseSmall). |
+| (default `zig build`)  | `zig-out/lib/circ-runtime.wasm`     | The prebuilt runtime template embedded into compiled artifacts; follows `-Dwasm-optimize` (default ReleaseFast). |
 | `zig build libcirc`    | `zig-out/lib/libcirc.a` + `include/libcirc.h` | The front end as a static C library (Layer 6).                 |
 | `zig build libcirc-wasm` | `zig-out/lib/libcirc.wasm`        | The same C ABI for `wasm32-freestanding`; the site's `/playground` runs it in a Web Worker. |
 | `zig build test`       | fast unit + integration suite       | Suite under `tests/` (dev-loop default). Set `CIRC_SKIP_PERF=1` to skip the perf smoke.  |

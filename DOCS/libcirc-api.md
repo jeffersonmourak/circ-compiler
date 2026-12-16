@@ -131,8 +131,9 @@ zig build libcirc-wasm       # zig-out/lib/libcirc.wasm (wasm32-freestanding)
 ```
 
 Both wasm artifacts (the embedded runtime and `libcirc.wasm`) follow
-`-Dwasm-optimize=<mode>` (default `ReleaseSmall`, stripped), independently
-of the CLI's `-Doptimize`; `-Dwasm-optimize=Debug` keeps names and DWARF for
+`-Dwasm-optimize=<mode>`, independently of the CLI's `-Doptimize`. Without
+the flag `libcirc.wasm` is `ReleaseSmall` and the runtime `ReleaseFast`,
+both stripped; `-Dwasm-optimize=Debug` keeps names and DWARF for
 bisecting.
 
 `examples/c/analyze.c` is the smallest complete client: it prints the

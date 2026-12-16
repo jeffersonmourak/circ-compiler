@@ -159,7 +159,7 @@ const dump = new Uint8Array(w.memory.buffer, w.memBuffer(mem), n).slice();
 | `circ.topology.v0.min`    | Compact topology consumed by `init()`. Required.                    |
 | `circ.topology.v0.full`   | Verbose topology for external tooling (names, origin chains, per-port labels); decode it with `lib/topology/full_decoder.zig`. The runtime never reads it, and the in-tree modes (`--preview`, `--sim`, `--truth-table`) build the same payload in process rather than reading it back. |
 
-`-Dwasm-optimize` defaults to ReleaseSmall and strips the runtime, so a shipped artifact carries no `name` section; only a `-Dwasm-optimize=Debug` build keeps one.
+The runtime is built ReleaseFast and stripped unless `-Dwasm-optimize` says otherwise, so a shipped artifact carries no `name` section; only a `-Dwasm-optimize=Debug` build keeps one.
 
 The `.full` section is not required for execution. Hosts that only run circuits can ignore it; tools that need names, hierarchy, or per-port labels should read `.full`.
 

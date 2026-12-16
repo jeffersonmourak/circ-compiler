@@ -11,12 +11,19 @@ pub fn build(b: *std.Build) void {
     // The two wasm artifacts (circ-runtime.wasm, libcirc.wasm) follow their
     // own optimize mode: a Debug CLI must still embed a small runtime, and a
     // Debug wasm build (names + DWARF, ~47x larger) is only for bisecting.
-    const wasm_optimize = b.option(
+    // Their defaults differ. The runtime is the simulator: every clock edge
+    // runs in it, and ReleaseFast settles a circuit about twice as fast for a
+    // few kilobytes. libcirc.wasm is the compiler, which runs once per edit
+    // and is downloaded whole, so it stays small.
+    const wasm_optimize_option = b.option(
         std.builtin.OptimizeMode,
         "wasm-optimize",
-        "Optimize mode for circ-runtime.wasm and libcirc.wasm (default ReleaseSmall)",
-    ) orelse .ReleaseSmall;
+        "Optimize mode for circ-runtime.wasm and libcirc.wasm (default ReleaseFast for the runtime, ReleaseSmall for libcirc)",
+    );
+    const wasm_optimize = wasm_optimize_option orelse .ReleaseSmall;
     const wasm_strip: bool = wasm_optimize != .Debug;
+    const runtime_optimize = wasm_optimize_option orelse .ReleaseFast;
+    const runtime_strip: bool = runtime_optimize != .Debug;
 
     const parser_gen = b.step("parser:gen", "Regenerate lib/parser/parser.zig from lib/grammar/proto-circ.peg (needs the langlang fork on PATH)");
 
@@ -56,15 +63,15 @@ pub fn build(b: *std.Build) void {
     const runtime_module = b.createModule(.{
         .root_source_file = b.path("templates/main.zig"),
         .target = wasm_target,
-        .optimize = wasm_optimize,
-        .strip = wasm_strip,
+        .optimize = runtime_optimize,
+        .strip = runtime_strip,
     });
     
     runtime_module.addImport("compiled.zig", b.createModule(.{
         .root_source_file = dummy_compiled_file,
         .target = wasm_target,
-        .optimize = wasm_optimize,
-        .strip = wasm_strip,
+        .optimize = runtime_optimize,
+        .strip = runtime_strip,
     }));
     
     // build_options with collect_metrics=false for non-bench circuit consumers.
@@ -84,16 +91,16 @@ pub fn build(b: *std.Build) void {
     const circuit_mod_for_wasm = b.createModule(.{
         .root_source_file = b.path("lib/circuit.zig"),
         .target = wasm_target,
-        .optimize = wasm_optimize,
-        .strip = wasm_strip,
+        .optimize = runtime_optimize,
+        .strip = runtime_strip,
     });
     circuit_mod_for_wasm.addImport("build_options", circuit_options_default_mod);
 
     const memory_mod_for_wasm = b.createModule(.{
         .root_source_file = b.path("lib/memory.zig"),
         .target = wasm_target,
-        .optimize = wasm_optimize,
-        .strip = wasm_strip,
+        .optimize = runtime_optimize,
+        .strip = runtime_strip,
     });
     // memory.zig now imports build_options for the COLLECT_METRICS gate. The
     // WASM runtime keeps it off (zero overhead), same as every non-bench path.
@@ -102,15 +109,15 @@ pub fn build(b: *std.Build) void {
     const transport_mod_for_wasm = b.createModule(.{
         .root_source_file = b.path("lib/transport.zig"),
         .target = wasm_target,
-        .optimize = wasm_optimize,
-        .strip = wasm_strip,
+        .optimize = runtime_optimize,
+        .strip = runtime_strip,
     });
     
     const log_mod_for_wasm = b.createModule(.{
         .root_source_file = b.path("lib/log.zig"),
         .target = wasm_target,
-        .optimize = wasm_optimize,
-        .strip = wasm_strip,
+        .optimize = runtime_optimize,
+        .strip = runtime_strip,
     });
     
     log_mod_for_wasm.addImport("memory.zig", memory_mod_for_wasm);
@@ -124,15 +131,15 @@ pub fn build(b: *std.Build) void {
     const interpreter_mod_for_wasm = b.createModule(.{
         .root_source_file = b.path("templates/interpreter.zig"),
         .target = wasm_target,
-        .optimize = wasm_optimize,
-        .strip = wasm_strip,
+        .optimize = runtime_optimize,
+        .strip = runtime_strip,
     });
     
     const format_mod_for_wasm = b.createModule(.{
         .root_source_file = b.path("lib/topology/format.zig"),
         .target = wasm_target,
-        .optimize = wasm_optimize,
-        .strip = wasm_strip,
+        .optimize = runtime_optimize,
+        .strip = runtime_strip,
     });
     
     interpreter_mod_for_wasm.addImport("format", format_mod_for_wasm);
