@@ -1,0 +1,6 @@
+// dff_inline.circ as a flip-flop module built from latch modules.
+import dff_ms "dff_ms.circ"
+input d, clk
+dff_ms ff(d = d, clk = clk)
+output q(in = ff.q)
+output qn(in = ff.qn)

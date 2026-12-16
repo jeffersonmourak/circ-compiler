@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 pub const memory = @import("memory.zig");
 /// Raw memory image codec. Re-exported so every consumer reaches it as
 /// `engine.memimage`; a second relative import from another module would
@@ -546,6 +547,10 @@ pub const Component = struct {
     pending_value: u64 = 0,
     pending_defined: u64 = 0,
     pending_generation: u32 = 0,
+    /// Set on an input pin that `Circuit.foldBoundaryPins` folded into its
+    /// driver: the pin shares the driver's state slot, sits in no component's
+    /// `outputs`, and is never evaluated or scheduled again.
+    folded: bool = false,
 
     const Kind = union(ComponentType) {
         input_pin_gate: struct { inputs: std.ArrayList(*Component) = .{} },
@@ -767,6 +772,14 @@ pub const Circuit = struct {
     /// Reused staging buffers for deterministic pre-commit validation.
     staged_at_step: std.ArrayList(StagedEvent) = .{},
     next_generation: u32 = 1,
+    /// True while a connection made since the last fold may have given an
+    /// input pin a driver. `propagate` and `propagateEvent` fold first.
+    fold_pending: bool = false,
+    /// Test-only waveform tap: called once for every state change a timestamp
+    /// commits, with the time it took effect. Void outside test builds, so a
+    /// shipping engine carries neither the field nor the call.
+    commit_probe: if (builtin.is_test) ?*const fn (time: Timestamp, component: *const Component, new_state: BitVecState) void else void =
+        if (builtin.is_test) null else {},
     /// Width-tiered SoA pool array indexed by tier number (tier N owns
     /// width-N state slots). Tier 0 is reserved/unused; the convention
     /// `tier = width` makes `tiers[handle.tier]` the canonical lookup for
@@ -872,10 +885,12 @@ pub const Circuit = struct {
     }
 
     pub fn connect(self: *Circuit, from: ComponentPortReference, to: ComponentPortReference) !void {
-        _ = self;
-
         const fromComponent, _ = from;
         const toComponent, const toPort = to;
+        // A folded pin is out of the graph: whatever reads it is fed by the
+        // component it folded into.
+        if (fromComponent.folded) return self.connect(.{ boundaryDriver(fromComponent).?, OUT_PORT_NAME }, to);
+        self.fold_pending = true;
 
         try fromComponent.outputs.append(memory.allocator, toComponent);
 
@@ -937,8 +952,84 @@ pub const Circuit = struct {
         }
     }
 
+    /// True for an input pin with a driver: a sub-circuit's boundary pin, as
+    /// opposed to a root input, which only the host drives.
+    pub fn isDrivenPin(component: *const Component) bool {
+        return switch (component.kind) {
+            .input_pin_gate => |gate| gate.inputs.items.len != 0,
+            else => false,
+        };
+    }
+
+    /// The component a boundary pin relays, or null when the pin cannot be
+    /// folded: no driver, several drivers, or a driver of another width.
+    fn boundaryDriver(pin: *const Component) ?*Component {
+        switch (pin.kind) {
+            .input_pin_gate => |gate| {
+                if (gate.inputs.items.len != 1) return null;
+                const driver = gate.inputs.items[0];
+                if (driver.state_handle.tier != pin.state_handle.tier) return null;
+                return driver;
+            },
+            else => return null,
+        }
+    }
+
+    /// Takes every sub-circuit input pin out of the simulation graph. A
+    /// boundary pin names a signal; it is not a circuit element, so the same
+    /// gates must settle at the same times whether they are written inline or
+    /// wrapped in a module. Each pin with exactly one driver of its own width
+    /// comes to share that driver's state slot, and its consumers move into
+    /// the driver's `outputs` at the pin's position. The pin keeps its id and
+    /// reads as its driver does, with no event and no delay of its own.
+    ///
+    /// A chain of pins (a module inside a module) folds from the outside in,
+    /// so every pin of the chain lands on the one real driver. Pins that
+    /// drive one another in a ring have no driver to land on: they are left
+    /// as they are, each a delayed relay, so the ring can never spin at one
+    /// timestamp.
+    fn foldBoundaryPins(self: *Circuit) !void {
+        self.fold_pending = false;
+        for (self.nodes.items) |pin| {
+            if (pin.folded) continue;
+            var driver = boundaryDriver(pin) orelse continue;
+            // Walk to the head of the chain. Each hop is one of `nodes`, so a
+            // walk longer than that has entered a ring.
+            var hops: usize = 0;
+            var ring = false;
+            while (!driver.folded) {
+                const next = boundaryDriver(driver) orelse break;
+                hops += 1;
+                if (next == pin or hops > self.nodes.items.len) {
+                    ring = true;
+                    break;
+                }
+                driver = next;
+            }
+            if (ring) continue;
+            try self.foldChain(pin);
+        }
+    }
+
+    /// Folds `pin` after folding the pin that drives it, if one does.
+    fn foldChain(self: *Circuit, pin: *Component) !void {
+        const driver = boundaryDriver(pin).?;
+        if (!driver.folded and boundaryDriver(driver) != null) try self.foldChain(driver);
+        // A folded driver already shares the head's slot and has handed its
+        // consumers on; `pin` is one of them, so it sits in the head's list.
+        var head = driver;
+        while (head.folded) head = boundaryDriver(head).?;
+
+        const at = std.mem.indexOfScalar(*Component, head.outputs.items, pin) orelse return;
+        try head.outputs.replaceRange(memory.allocator, at, 1, pin.outputs.items);
+        pin.outputs.clearRetainingCapacity();
+        pin.state_handle = head.state_handle;
+        pin.folded = true;
+    }
+
     pub fn propagate(self: *Circuit) !void {
         if (self.settle_failed) return error.NoSettle;
+        if (self.fold_pending) try self.foldBoundaryPins();
         var remaining: usize = MAX_SETTLE_WORK;
         // No partially processed timestamp or queued oscillation survives failure.
         errdefer {
@@ -1061,6 +1152,9 @@ pub const Circuit = struct {
             for (self.staged_at_step.items) |staged| {
                 if (!staged.accepted or staged.old_state.equals(staged.event.new_state)) continue;
                 if (COLLECT_METRICS) self.metrics.events_committed += 1;
+                if (builtin.is_test) {
+                    if (self.commit_probe) |probe| probe(self.current_time, staged.event.component, staged.event.new_state);
+                }
                 if (comptime log.enabled(.info)) {
                     log.info("[Time: {d}] Updating component id={d} to {s}", .{ self.current_time, staged.event.component.id, staged.event.new_state.tagName() });
                 }
@@ -1154,6 +1248,10 @@ pub const Circuit = struct {
 
     pub fn propagateEvent(self: *Circuit, component: *Component, new_state: BitVecState) !void {
         if (self.settle_failed) return error.NoSettle;
+        // A pin with a driver is not the host's to set: folded, it shares its
+        // driver's slot, and a write would overwrite the driver's own output.
+        if (isDrivenPin(component)) return error.DrivenPin;
+        if (self.fold_pending) try self.foldBoundaryPins();
         // Short-circuit no-op events: when the caller drives a component to
         // its current state, the event would just be popped and skipped at
         // Phase 1 (the `BitVecState.equals` dedup inside propagate), wasting
@@ -2147,6 +2245,164 @@ test "Circuit: wire-like components retain transport delay" {
 
     try std.testing.expect(circuit.readState(wire.state_handle).equals(BitVecState.low(1)));
     try std.testing.expectEqual(@as(Timestamp, PROPAGATION_DELAY + WIRE_PROPAGATION_DELAY + 1), circuit.current_time);
+}
+
+test "Circuit: a boundary pin adds no delay" {
+    // root -> not, against root -> pin -> pin -> not: the two inverters
+    // change at the same timestamp.
+    var circuit = try Circuit.init();
+    defer circuit.deinit();
+    const root = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const direct = try circuit.createComponent(.{ .not_gate = .{} }, 1);
+    const outer = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const inner = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const wrapped = try circuit.createComponent(.{ .not_gate = .{} }, 1);
+    // Consumers first, drivers last: the order the flattener emits.
+    try circuit.connect(inner.port(OUT_PORT_NAME), wrapped.port(IN_PORT_NAME));
+    try circuit.connect(outer.port(OUT_PORT_NAME), inner.port(IN_PORT_NAME));
+    try circuit.connect(root.port(OUT_PORT_NAME), direct.port(IN_PORT_NAME));
+    try circuit.connect(root.port(OUT_PORT_NAME), outer.port(IN_PORT_NAME));
+
+    try circuit.propagateEvent(root, BitVecState.high(1));
+
+    try std.testing.expect(outer.folded and inner.folded);
+    try std.testing.expect(circuit.readState(direct.state_handle).equals(BitVecState.low(1)));
+    try std.testing.expect(circuit.readState(wrapped.state_handle).equals(BitVecState.low(1)));
+    // One root drive and one gate: nothing later is left in the queue.
+    try std.testing.expectEqual(@as(Timestamp, 2 * PROPAGATION_DELAY), circuit.current_time);
+    // The pins read as their driver does, and the gates are fed by it directly.
+    try std.testing.expect(circuit.readState(outer.state_handle).equals(BitVecState.high(1)));
+    try std.testing.expect(circuit.readState(inner.state_handle).equals(BitVecState.high(1)));
+    try std.testing.expectEqualSlices(*Component, &.{ direct, wrapped }, root.outputs.items);
+}
+
+test "Circuit: a pin with a driver refuses a host drive" {
+    var circuit = try Circuit.init();
+    defer circuit.deinit();
+    const root = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const gate = try circuit.createComponent(.{ .not_gate = .{} }, 1);
+    const pin = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const reader = try circuit.createComponent(.{ .not_gate = .{} }, 1);
+    try circuit.connect(root.port(OUT_PORT_NAME), gate.port(IN_PORT_NAME));
+    try circuit.connect(gate.port(OUT_PORT_NAME), pin.port(IN_PORT_NAME));
+    try circuit.connect(pin.port(OUT_PORT_NAME), reader.port(IN_PORT_NAME));
+    try circuit.propagateEvent(root, BitVecState.low(1));
+
+    // Refused before and after the fold, and the driver's output is untouched.
+    try std.testing.expectError(error.DrivenPin, circuit.propagateEvent(pin, BitVecState.low(1)));
+    try std.testing.expect(circuit.readState(gate.state_handle).equals(BitVecState.high(1)));
+    try std.testing.expect(circuit.readState(pin.state_handle).equals(BitVecState.high(1)));
+    try std.testing.expect(circuit.readState(reader.state_handle).equals(BitVecState.low(1)));
+}
+
+test "Circuit: a consumer connected after the fold reads the pin's driver" {
+    var circuit = try Circuit.init();
+    defer circuit.deinit();
+    const root = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const pin = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const late = try circuit.createComponent(.{ .not_gate = .{} }, 1);
+    try circuit.connect(root.port(OUT_PORT_NAME), pin.port(IN_PORT_NAME));
+    try circuit.propagateEvent(root, BitVecState.low(1));
+    try std.testing.expect(pin.folded);
+
+    try circuit.connect(pin.port(OUT_PORT_NAME), late.port(IN_PORT_NAME));
+    try circuit.propagateEvent(root, BitVecState.high(1));
+    try std.testing.expect(circuit.readState(late.state_handle).equals(BitVecState.low(1)));
+}
+
+test "Circuit: a pin with two drivers or a driver of another width is not folded" {
+    var circuit = try Circuit.init();
+    defer circuit.deinit();
+    const a = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const b = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const both = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const wide = try circuit.createComponent(.{ .input_pin_gate = .{} }, 4);
+    const narrow = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    try circuit.connect(a.port(OUT_PORT_NAME), both.port(IN_PORT_NAME));
+    try circuit.connect(b.port(OUT_PORT_NAME), both.port(IN_PORT_NAME));
+    try circuit.connect(wide.port(OUT_PORT_NAME), narrow.port(IN_PORT_NAME));
+
+    try circuit.propagateEvent(a, BitVecState.high(1));
+    try std.testing.expect(!both.folded and !narrow.folded);
+    try std.testing.expect(circuit.readState(both.state_handle).equals(BitVecState.high(1)));
+}
+
+test "Circuit: a ring of pins is left alone and settles" {
+    // p1 -> p2 -> p1, with a pin and a gate hanging off the ring. No gate
+    // breaks the ring; the validator rejects it (E008), and a topology that
+    // reaches the engine anyway must not spin.
+    var circuit = try Circuit.init();
+    defer circuit.deinit();
+    const p1 = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const p2 = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const tail = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const reader = try circuit.createComponent(.{ .not_gate = .{} }, 1);
+    const root = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const other = try circuit.createComponent(.{ .not_gate = .{} }, 1);
+    try circuit.connect(p1.port(OUT_PORT_NAME), p2.port(IN_PORT_NAME));
+    try circuit.connect(p2.port(OUT_PORT_NAME), p1.port(IN_PORT_NAME));
+    try circuit.connect(p2.port(OUT_PORT_NAME), tail.port(IN_PORT_NAME));
+    try circuit.connect(tail.port(OUT_PORT_NAME), reader.port(IN_PORT_NAME));
+    try circuit.connect(root.port(OUT_PORT_NAME), other.port(IN_PORT_NAME));
+
+    try circuit.propagate();
+    try circuit.propagateEvent(root, BitVecState.high(1));
+
+    try std.testing.expect(!p1.folded and !p2.folded and !tail.folded);
+    try std.testing.expect(!circuit.settle_failed);
+    try std.testing.expect(circuit.readState(p1.state_handle).isUndefined());
+    try std.testing.expect(circuit.readState(reader.state_handle).isUndefined());
+    try std.testing.expect(circuit.readState(other.state_handle).equals(BitVecState.low(1)));
+    try std.testing.expectEqual(@as(Timestamp, 2 * PROPAGATION_DELAY), circuit.current_time);
+    try std.testing.expectError(error.DrivenPin, circuit.propagateEvent(p1, BitVecState.high(1)));
+}
+
+test "Circuit: a ring of pins with a second driver still advances time" {
+    // The ring can be reached here: p1 reads both the root pin and p2. With
+    // two drivers p1 stays a delayed relay, and p2 folds into it, so p1 reads
+    // its own slot back: a change costs one delay and then finds nothing left
+    // to change. It never loops at one timestamp.
+    var circuit = try Circuit.init();
+    defer circuit.deinit();
+    const root = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const p1 = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const p2 = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    try circuit.connect(root.port(OUT_PORT_NAME), p1.port(IN_PORT_NAME));
+    try circuit.connect(p2.port(OUT_PORT_NAME), p1.port(IN_PORT_NAME));
+    try circuit.connect(p1.port(OUT_PORT_NAME), p2.port(IN_PORT_NAME));
+
+    try circuit.propagateEvent(root, BitVecState.high(1));
+    try std.testing.expect(!circuit.settle_failed);
+    try std.testing.expect(!p1.folded and p2.folded);
+    try std.testing.expect(circuit.readState(p2.state_handle).equals(BitVecState.high(1)));
+    try std.testing.expectEqual(@as(Timestamp, 2 * PROPAGATION_DELAY), circuit.current_time);
+
+    try circuit.propagateEvent(root, BitVecState.low(1));
+    try std.testing.expect(!circuit.settle_failed);
+}
+
+test "Circuit: a ring through a pin and a wire settles at once" {
+    // pin -> wire -> pin. The pin folds into the wire, which then reads its
+    // own slot: a change finds nothing left to change, at any timestamp.
+    var circuit = try Circuit.init();
+    defer circuit.deinit();
+    const pin = try circuit.createComponent(.{ .input_pin_gate = .{} }, 1);
+    const wire = try circuit.createComponent(.{ .wire = .{} }, 1);
+    const reader = try circuit.createComponent(.{ .not_gate = .{} }, 1);
+    try circuit.connect(pin.port(OUT_PORT_NAME), wire.port(IN_PORT_NAME));
+    try circuit.connect(wire.port(OUT_PORT_NAME), pin.port(IN_PORT_NAME));
+    try circuit.connect(pin.port(OUT_PORT_NAME), reader.port(IN_PORT_NAME));
+
+    try circuit.propagate();
+    try std.testing.expect(pin.folded);
+    try std.testing.expect(circuit.readState(wire.state_handle).isUndefined());
+
+    // Force a value into the ring, as no host can: it holds and settles.
+    try circuit.propagateEvent(wire, BitVecState.high(1));
+    try std.testing.expect(!circuit.settle_failed);
+    try std.testing.expect(circuit.readState(pin.state_handle).equals(BitVecState.high(1)));
+    try std.testing.expect(circuit.readState(reader.state_handle).equals(BitVecState.low(1)));
+    try std.testing.expectEqual(@as(Timestamp, 2 * PROPAGATION_DELAY), circuit.current_time);
 }
 
 test "Circuit: staged gates can become valid after an upstream rejection" {

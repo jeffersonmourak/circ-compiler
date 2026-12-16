@@ -1409,6 +1409,24 @@ pub fn build(b: *std.Build) void {
     const run_sim_golden_tests = b.addRunArtifact(sim_golden_tests);
     test_step.dependOn(&run_sim_golden_tests.step);
 
+    const boundary_timing_tests_mod = b.createModule(.{
+        .root_source_file = b.path("tests/sim/boundary_timing_test.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    boundary_timing_tests_mod.addImport("scan_imports", resolver_scan_imports_mod);
+    boundary_timing_tests_mod.addImport("import_cycle", resolver_import_cycle_mod);
+    boundary_timing_tests_mod.addImport("resolve_bodies", resolver_resolve_bodies_mod);
+    boundary_timing_tests_mod.addImport("validator_run_project", validator_run_project_mod);
+    boundary_timing_tests_mod.addImport("diagnostics", validator_diagnostics_mod);
+    boundary_timing_tests_mod.addImport("full_serializer", topology_full_serializer_mod);
+    boundary_timing_tests_mod.addImport("engine_session", engine_session_mod);
+    boundary_timing_tests_mod.addImport("circuit", circuit_mod);
+    const boundary_timing_tests = b.addTest(.{
+        .root_module = boundary_timing_tests_mod,
+    });
+    test_step.dependOn(&b.addRunArtifact(boundary_timing_tests).step);
+
     const cli_e2e_options = b.addOptions();
     cli_e2e_options.addOption([]const u8, "circ_compile_path", b.getInstallPath(.bin, "circ-compile"));
     const cli_e2e_tests_mod = b.createModule(.{

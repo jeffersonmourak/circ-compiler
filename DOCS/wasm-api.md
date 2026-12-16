@@ -23,7 +23,7 @@ topology_alloc:     (len: i32) => i32                      // host buffer for to
 init:               ()        => void                       // construct circuit from the topology buffer
 run:                ()        => void                       // drain the event queue until the circuit settles
 getSimulationStatus: ()       => i32                        // -1 before init, 0 usable, 1 settle budget exhausted (new artifacts)
-setPin:             (id: i32, value: i64, defined: i64) => void
+setPin:             (id: i32, value: i64, defined: i64) => i32  // 0 driven, negative refused (void in older artifacts)
 getOutputValue:     (id: i32) => i64                        // BitVecState.value of the component's output
 getOutputDefined:   (id: i32) => i64                        // BitVecState.defined of the component's output
 outputBuffer:       ()        => i32                        // pointer to the bulk output buffer, or -1 (new artifacts)
@@ -73,7 +73,7 @@ The values are exactly the getters' values, including the all-undefined reads th
 
 ### `run()`
 
-Drains the engine's event queue until empty or its settling work budget is exhausted. Settling delays are `5` time-units per gate (memories included) and `1` per `wire`/`output_pin`/`led`/`slice`/`concat` (see `lib/circuit.zig`); successful calls settle the cascade without host-driven ticks.
+Drains the engine's event queue until empty or its settling work budget is exhausted. Settling delays are `5` time-units per gate (memories included) and `1` per `wire`/`output_pin`/`led`/`slice`/`concat` (see `lib/circuit.zig`); a sub-circuit's input pin adds none, so a circuit settles the same inline or split into modules. Successful calls settle the cascade without host-driven ticks.
 
 `run()` is a no-op if `init()` has not run successfully.
 
@@ -87,7 +87,17 @@ The additive `getSimulationStatus()` export distinguishes this failure from an u
 
 ### `setPin(component_id, value, defined)`
 
-Drives a top-level input pin to the BitVecState `(value, defined)`. `component_id` is the global integer ID of an `input_pin_gate`; passing the ID of a non-input or out-of-range component is a silent no-op (it does not throw or trap).
+Drives a top-level input pin to the BitVecState `(value, defined)` and returns a status. `component_id` is the global integer ID of a root input pin: an `input_pin` record of the `circ.topology.v0.full` section with an empty `origin`.
+
+| Status | Meaning |
+| --- | --- |
+| `0` | driven; this includes a drive to the value the pin already holds |
+| `-1` | runtime not initialised, id out of range, or the id is not an input pin |
+| `-8` | the pin has a driver: it is a sub-circuit's input pin |
+
+A refused call changes nothing and does not trap. A sub-circuit's input pin names the signal that drives it; the engine folds it into that driver, so the host cannot set it. Read it with the getters like any other component.
+
+Artifacts built before the status existed return nothing (`undefined` in JavaScript), ignore a bad id silently, and accept a drive of a sub-circuit's pin, which holds a value its driver never produced until that driver next changes. A host that drives every input pin at boot must drive root pins only.
 
 For width-1 inputs, the usual encodings are `setPin(id, 0n, 1n)` for low, `setPin(id, 1n, 1n)` for high, and `setPin(id, 0n, 0n)` for undefined. For wider inputs, each bit of `value` and `defined` corresponds to a bit position; bits set beyond the component's declared width are masked silently.
 

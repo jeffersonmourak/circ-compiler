@@ -1,0 +1,13 @@
+// Gated D latch: a cross-coupled NOR pair behind two steering gates.
+input d, en
+not nd(in = d)
+and r(a = nd.out, b = en)
+and s(a = d, b = en)
+not q_na(in = r.out)
+not q_nb(in = qn_gate.out)
+and q_gate(a = q_na.out, b = q_nb.out)
+not qn_na(in = s.out)
+not qn_nb(in = q_gate.out)
+and qn_gate(a = qn_na.out, b = qn_nb.out)
+output q(in = q_gate.out)
+output qn(in = qn_gate.out)

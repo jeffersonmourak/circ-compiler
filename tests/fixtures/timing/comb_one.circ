@@ -1,0 +1,7 @@
+// comb_inline.circ wrapped in one module.
+import comb_core "comb_core.circ"
+input a, b
+comb_core core(a = a, b = b)
+output x(in = core.x)
+output g(in = core.g)
+output h(in = core.h)

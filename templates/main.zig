@@ -167,20 +167,29 @@ fn getSimulationStatus_impl() callconv(.c) i32 {
     return if (runtime_circuit.settle_failed) 1 else 0;
 }
 
-fn setPin_impl(component_id: i32, value: i64, defined: i64) callconv(.c) void {
-    if (!runtime_initialized or component_id < 0) return;
+/// Status of a `setPin`: 0 driven; -1 uninitialised, bad id, or not an input
+/// pin; -8 the pin has a driver. A sub-circuit's input pin is a name for the
+/// signal that drives it, so the host cannot set it: the engine folds it into
+/// that driver, and a write would overwrite the driver's own output.
+const PIN_REFUSED: i32 = -1;
+const PIN_DRIVEN: i32 = -8;
+
+fn setPin_impl(component_id: i32, value: i64, defined: i64) callconv(.c) i32 {
+    if (!runtime_initialized or component_id < 0) return PIN_REFUSED;
     const id: u32 = @intCast(component_id);
-    if (id >= runtime_circuit.nodes.items.len) return;
+    if (id >= runtime_circuit.nodes.items.len) return PIN_REFUSED;
 
     const comp = runtime_circuit.nodes.items[id];
-    if (comp.kind != .input_pin_gate) return;
+    if (comp.kind != .input_pin_gate) return PIN_REFUSED;
+    if (engine.Circuit.isDrivenPin(comp)) return PIN_DRIVEN;
 
     const width = comp.state_handle.tier;
     const state = engine.BitVecState.fromRaw(@bitCast(value), @bitCast(defined), width);
     runtime_circuit.propagateEvent(comp, state) catch |err| {
         if (err == error.NoSettle) @trap();
-        return;
+        return PIN_REFUSED;
     };
+    return 0;
 }
 
 fn getOutputValue_impl(component_id: i32) callconv(.c) i64 {

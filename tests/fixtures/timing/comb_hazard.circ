@@ -1,0 +1,8 @@
+input a
+not ha(in = a)
+and g_gate(a = a, b = ha.out)
+not d1(in = ha.out)
+not d2(in = d1.out)
+and h_gate(a = a, b = d2.out)
+output g(in = g_gate.out)
+output h(in = h_gate.out)

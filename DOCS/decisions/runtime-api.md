@@ -83,6 +83,14 @@ The `circ_alloc`/`circ_free`/`circ_version`/`circ_analyze`/`circ_compile`/`circ_
 
 **Alternatives.** A change log of the components that moved since the last read (less to copy, but a second kind of state for every host to keep in step). Returning `(ptr, len)` per call (needs the `freeBuffer` this API omits). Leaving it to the host to call the getters less often (the renderer needs every wire's value to colour it).
 
+### A module boundary adds no delay; `setPin` returns a status
+
+**Decision.** A sub-circuit's input pin is a name, not a circuit element. Before the first propagation the engine folds every input pin that has exactly one driver of its own width into that driver: the pin shares the driver's state slot, its consumers move into the driver's `outputs`, and the pin is never evaluated or scheduled again. The topology bytes, the component ids, and the value every id reads are unchanged. Output pins are untouched: the flattener already connects a parent to the component behind a module's output, so that pin was never on a logic path. `setPin` now returns `i32`: `0` driven, `-1` uninitialised, bad id, or not an input pin, `-8` the pin has a driver.
+
+**Rationale.** A driven input pin used to take the gate delay, 5 units per crossing per nesting level, so the same gates settled at different times inline and wrapped in a module, and the five built-in macros were each a gate delay slower per input than their own bodies written out. Splitting a circuit into files must not change its behavior. The pins were also work: on the SAP-1 showcase, 924 of 2,803 evaluations and 944 of 2,346 events per clock cycle. Folding them brings a cycle from 0.195 ms to 0.124 ms native and from 0.26 ms to 0.16 ms in wasm under bun, with every output of the count program unchanged over 1,500 cycles. A shared slot makes the pin read as its driver at every instant, which a zero-delay relay does not: a relay updates one evaluation later within the timestamp, and a gate's inertial check at its deadline can then see a stale pin. The status exists because a write to a folded pin would overwrite its driver's output; it is a code and not a trap so that a host written for the old runtime, which drove every input pin at boot, keeps working and now boots correctly.
+
+**Alternatives.** Keeping the pins with a delay of zero (no event saved, not exactly equivalent to inline, and a ring of pins would spin at one timestamp until the settle budget ran out). Dropping the pins from the topology (the canvas draws one port per declared pin, hover-to-source and kept memory images are keyed by component id, and every layout golden and the renderer's corpus would move). Folding output pins as well (they cost about 220 evaluations a cycle on the SAP-1, but the engine cannot tell a module's output pin from a root output, so root outputs would lose their wire delay too).
+
 ---
 
 ## Native memories

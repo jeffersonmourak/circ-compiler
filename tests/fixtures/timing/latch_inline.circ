@@ -1,0 +1,14 @@
+// Cross-coupled NOR latch, written with primitive gates only.
+// nor(a, b) is and(not a, not b).
+input r, s
+
+not q_na(in = r)
+not q_nb(in = qn_gate.out)
+and q_gate(a = q_na.out, b = q_nb.out)
+
+not qn_na(in = s)
+not qn_nb(in = q_gate.out)
+and qn_gate(a = qn_na.out, b = qn_nb.out)
+
+output q(in = q_gate.out)
+output qn(in = qn_gate.out)

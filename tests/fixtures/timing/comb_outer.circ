@@ -1,0 +1,8 @@
+import comb_xor "comb_xor.circ"
+import comb_hazard "comb_hazard.circ"
+input a, b
+comb_xor sum(a = a, b = b)
+comb_hazard hazard(a = a)
+output x(in = sum.x)
+output g(in = hazard.g)
+output h(in = hazard.h)

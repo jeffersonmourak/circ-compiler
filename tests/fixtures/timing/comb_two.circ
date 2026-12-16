@@ -1,0 +1,7 @@
+// comb_inline.circ wrapped in two nested modules.
+import comb_outer "comb_outer.circ"
+input a, b
+comb_outer outer(a = a, b = b)
+output x(in = outer.x)
+output g(in = outer.g)
+output h(in = outer.h)

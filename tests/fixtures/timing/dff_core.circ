@@ -1,0 +1,27 @@
+// dff_inline.circ as one module.
+input d, clk
+
+not nclk(in = clk)
+
+not m_nd(in = d)
+and m_r(a = m_nd.out, b = nclk.out)
+and m_s(a = d, b = nclk.out)
+not m_q_na(in = m_r.out)
+not m_q_nb(in = m_qn.out)
+and m_q(a = m_q_na.out, b = m_q_nb.out)
+not m_qn_na(in = m_s.out)
+not m_qn_nb(in = m_q.out)
+and m_qn(a = m_qn_na.out, b = m_qn_nb.out)
+
+not s_nd(in = m_q.out)
+and s_r(a = s_nd.out, b = clk)
+and s_s(a = m_q.out, b = clk)
+not s_q_na(in = s_r.out)
+not s_q_nb(in = s_qn.out)
+and s_q(a = s_q_na.out, b = s_q_nb.out)
+not s_qn_na(in = s_s.out)
+not s_qn_nb(in = s_q.out)
+and s_qn(a = s_qn_na.out, b = s_qn_nb.out)
+
+output q(in = s_q.out)
+output qn(in = s_qn.out)
