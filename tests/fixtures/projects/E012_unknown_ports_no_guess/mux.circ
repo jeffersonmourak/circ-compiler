@@ -1,0 +1,8 @@
+input sel
+input d0
+input d1
+not nsel(in=sel)
+and lo(a=d0, b=nsel.out)
+and hi(a=d1, b=sel)
+or pick(a=lo.out, b=hi.out)
+output out(in=pick.out)

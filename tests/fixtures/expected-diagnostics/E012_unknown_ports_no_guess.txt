@@ -1,0 +1,3 @@
+tests/fixtures/projects/E012_unknown_ports_no_guess/root.circ:10:11: error: E012: 'mux' has no input ports 'x', 'y', 'z'; its inputs are 'sel', 'd0', 'd1'
+tests/fixtures/projects/E012_unknown_ports_no_guess/root.circ:11:11: error: E012: 'mux' has no input ports 'in0', 'in1', 'select'; its inputs are 'sel', 'd0', 'd1'; did you mean d0=, d1=, sel=?
+tests/fixtures/projects/E012_unknown_ports_no_guess/root.circ:13:14: error: E012: 'mux' has no input ports 'in1', 'in2'; its inputs are 'sel', 'd0', 'd1'

@@ -1,0 +1,4 @@
+tests/fixtures/projects/E012_unknown_input_ports/root.circ:11:10: error: E012: 'xor' has no input ports 'in0', 'in1'; its inputs are 'a', 'b'; did you mean a=, b=?
+tests/fixtures/projects/E012_unknown_input_ports/root.circ:12:14: error: E012: 'xor' has no input port 'in1'; its inputs are 'a', 'b'; did you mean b=?
+tests/fixtures/projects/E012_unknown_input_ports/root.circ:13:11: error: E012: 'xor' has no input port 'x'; its inputs are 'a', 'b', and each must be connected
+tests/fixtures/projects/E012_unknown_input_ports/root.circ:14:10: error: E012: 'ha' has no input ports 'x', 'y'; its inputs are 'a', 'b'

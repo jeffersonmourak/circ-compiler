@@ -1,1 +1,1 @@
-tests/fixtures/circuits/E002_memory_unknown_port.circ:3:31: error: E002: unknown input port 'din'
+tests/fixtures/circuits/E002_memory_unknown_port.circ:3:31: error: E002: 'rom' has no input port 'din'; its input is 'addr'

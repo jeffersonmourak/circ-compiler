@@ -1,0 +1,21 @@
+// Unknown input ports on primitives: one E002 per instance, and no E004
+// for the inputs those ports were meant to feed.
+input a
+input b
+
+// Both ports misnamed: the two pair off with the two inputs in order.
+and both(in0=a, in1=b)
+// One misnamed, one input left: it can only be `b`.
+and one(a=a, in1=b)
+// Both inputs connected: the third port has nowhere to go.
+and extra(a=a, b=b, c=a)
+// One unknown port and two open inputs: no guess, and one input short.
+and short(x=a)
+// A near name on a one-input gate.
+not near(input=a)
+
+output o1(in=both.out)
+output o2(in=one.out)
+output o3(in=extra.out)
+output o4(in=short.out)
+output o5(in=near.out)

@@ -1,0 +1,17 @@
+// A mux's inputs mean different things. Ports that match none of them by
+// name get the list and no "did you mean": pairing x, y, z with sel, d0,
+// d1 in order would put data on the select line and compile clean.
+import mux "mux.circ"
+
+input x
+input y
+input s
+
+mux guess(x=x, y=y, z=s)
+mux named(in0=x, in1=y, select=s)
+// Numbered from one: `in1` is not `d1`. No part of the family is guessed.
+mux from_one(in1=x, in2=y, sel=s)
+
+output o1(in=guess.out)
+output o2(in=named.out)
+output o3(in=from_one.out)

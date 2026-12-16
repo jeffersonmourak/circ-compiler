@@ -179,6 +179,7 @@ pub fn create(b: *std.Build, opts: Options) Modules {
 
     // ---- resolver (project) ----
     const builtins = mk.module("lib/resolver/builtins.zig");
+    sub_circuit_validation.addImport("builtins", builtins);
     const file_loader = mk.module("lib/resolver/file_loader.zig");
     file_loader.addImport("builtins", builtins);
     const scan_imports = mk.module("lib/resolver/scan_imports.zig");

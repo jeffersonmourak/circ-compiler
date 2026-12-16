@@ -45,6 +45,31 @@ pub const table: []const Entry = &.{
     .{ .name = .xnor, .source = @embedFile("builtin_circ/xnor.circ") },
 };
 
+/// True when `path` is one of the built-in macro files. Every one of them
+/// is a two-input gate whose inputs `a` and `b` are interchangeable, which
+/// is what lets a diagnostic pair misnamed ports with them in order; a
+/// built-in with inputs that mean different things must not answer true
+/// here. The test below holds the table to that.
+pub fn isSymmetricGatePath(path: []const u8) bool {
+    if (!std.mem.startsWith(u8, path, builtin_vpath_prefix)) return false;
+    const file = path[builtin_vpath_prefix.len..];
+    for (table) |entry| {
+        if (std.mem.eql(u8, entry.name.fileName(), file)) return true;
+    }
+    return false;
+}
+
+test "every built-in macro is a gate over inputs a and b" {
+    for (table) |entry| {
+        try std.testing.expect(std.mem.indexOf(u8, entry.source, "] a, b\n") != null);
+        const path = try std.fmt.allocPrint(std.testing.allocator, "{s}{s}", .{ builtin_vpath_prefix, entry.name.fileName() });
+        defer std.testing.allocator.free(path);
+        try std.testing.expect(isSymmetricGatePath(path));
+    }
+    try std.testing.expect(!isSymmetricGatePath("mux.circ"));
+    try std.testing.expect(!isSymmetricGatePath("<builtin>/mux.circ"));
+}
+
 pub fn sourceForName(name: []const u8) ?[]const u8 {
     for (table) |entry| {
         if (std.mem.eql(u8, entry.name.slice(), name)) return entry.source;

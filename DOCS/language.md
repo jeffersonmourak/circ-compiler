@@ -390,7 +390,18 @@ Codes", the registry in `lib/validator/codes.zig`):
 
 * Every signal reference must resolve to a declared name (`E001`).
 * Every named port on a component must exist on that component's type
-  (`E002`, `E012`).
+  (`E002`, `E012`). An instance that names input ports its type lacks is
+  reported once, at the first of them. The message is the same for a
+  primitive and a sub-circuit: it lists the type's real inputs and, where
+  every unknown port can be matched to an open one, the names to write
+  (`'and' has no input ports 'in0', 'in1'; its inputs are 'a', 'b'; did
+  you mean a=, b=?`). A port is matched by a near name (`select` for
+  `sel`), by the number it ends in (`in0` for `d0`), or as the last one
+  left. Ports that differ only by number (`in1`, `in2`) match together or
+  not at all, so a caller who numbers from one is not handed `d1`, `d0`.
+  Order alone matches only where the inputs are interchangeable:
+  `and` and the built-in gates. The inputs those ports left open are not
+  reported again under `E004`/`E013`.
 * Every input port that the component requires must be bound exactly once;
   binding a port twice is `E003` (multi-driver), and leaving a required port
   unbound is `E004`/`E013`.

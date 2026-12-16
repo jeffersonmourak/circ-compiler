@@ -23,6 +23,40 @@ pub const PrimitiveKind = enum {
     output_pin,
 };
 
+/// The ports of a component whose port set its kind fixes: the type name
+/// as written in source, every input (all are required), every output.
+pub const FixedPorts = struct {
+    type_name: []const u8,
+    inputs: []const []const u8,
+    outputs: []const []const u8,
+    /// The inputs are interchangeable (`and`'s `a` and `b`), so a
+    /// diagnostic may pair misnamed ports with them in order. False where
+    /// order would be a guess at meaning (`ram`'s `addr`, `din`, `we`, `clk`).
+    symmetric_inputs: bool = false,
+};
+
+/// Null for the kinds with no fixed, user-visible port set: sub-circuits
+/// (their ports are the callee's pins), unresolved names, and the `slice`
+/// and `concat` the resolver synthesizes.
+pub fn fixedPorts(kind: ComponentKind) ?FixedPorts {
+    const out: []const []const u8 = &.{"out"};
+    return switch (kind) {
+        .primitive => |primitive| switch (primitive) {
+            .and_gate => .{ .type_name = "and", .inputs = &.{ "a", "b" }, .outputs = out, .symmetric_inputs = true },
+            .not_gate => .{ .type_name = "not", .inputs = &.{"in"}, .outputs = out },
+            .wire => .{ .type_name = "wire", .inputs = &.{"in"}, .outputs = out },
+            .led => .{ .type_name = "led", .inputs = &.{"in"}, .outputs = out },
+            .output_pin => .{ .type_name = "output", .inputs = &.{"in"}, .outputs = out },
+            .input_pin => .{ .type_name = "input", .inputs = &.{}, .outputs = out },
+        },
+        .memory => |m| switch (m.mode) {
+            .rom => .{ .type_name = "rom", .inputs = &.{"addr"}, .outputs = out },
+            .ram => .{ .type_name = "ram", .inputs = &.{ "addr", "din", "we", "clk" }, .outputs = out },
+        },
+        .sub_circuit_ref, .unresolved_name, .slice, .concat => null,
+    };
+}
+
 pub const UnresolvedRef = struct {
     name: []const u8,
     span: Span,

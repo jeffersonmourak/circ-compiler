@@ -209,6 +209,7 @@ const Single = struct { path: []const u8, golden: []const u8 };
 const single_fixtures = [_]Single{
     .{ .path = "tests/fixtures/circuits/E001_undeclared.circ", .golden = "tests/fixtures/expected-diagnostics/E001_undeclared.txt" },
     .{ .path = "tests/fixtures/circuits/E002_unknown_port.circ", .golden = "tests/fixtures/expected-diagnostics/E002_unknown_port.txt" },
+    .{ .path = "tests/fixtures/circuits/E002_unknown_input_ports.circ", .golden = "tests/fixtures/expected-diagnostics/E002_unknown_input_ports.txt" },
     .{ .path = "tests/fixtures/circuits/E003_multi_driver.circ", .golden = "tests/fixtures/expected-diagnostics/E003_multi_driver.txt" },
     .{ .path = "tests/fixtures/circuits/E004_unconnected_required_input.circ", .golden = "tests/fixtures/expected-diagnostics/E004_unconnected_required_input.txt" },
     .{ .path = "tests/fixtures/circuits/E005_duplicate_name.circ", .golden = "tests/fixtures/expected-diagnostics/E005_duplicate_name.txt" },
@@ -239,6 +240,9 @@ const project_fixtures = [_]Project{
     .{ .root = "tests/fixtures/projects/E010_import_cycle/root.circ", .golden = "tests/fixtures/expected-diagnostics/E010_import_cycle.txt" },
     .{ .root = "tests/fixtures/projects/macro_import_collision/root.circ", .golden = "tests/fixtures/expected-diagnostics/E011_macro_import_collision.txt" },
     .{ .root = "tests/fixtures/projects/E012_unknown_port/root.circ", .golden = "tests/fixtures/expected-diagnostics/E012_unknown_port.txt" },
+    .{ .root = "tests/fixtures/projects/E012_unknown_input_ports/root.circ", .golden = "tests/fixtures/expected-diagnostics/E012_unknown_input_ports.txt" },
+    .{ .root = "tests/fixtures/projects/E012_unknown_ports_no_guess/root.circ", .golden = "tests/fixtures/expected-diagnostics/E012_unknown_ports_no_guess.txt" },
+    .{ .root = "tests/fixtures/projects/port_names_alu/root.circ", .golden = "tests/fixtures/expected-diagnostics/port_names_alu.txt" },
     .{ .root = "tests/fixtures/projects/E013_missing_input/root.circ", .golden = "tests/fixtures/expected-diagnostics/E013_missing_input.txt" },
     .{ .root = "tests/fixtures/projects/E015_scalar_subcircuit_widened/root.circ", .golden = "tests/fixtures/expected-diagnostics/E015_scalar_subcircuit_widened.txt" },
     .{ .root = "tests/fixtures/projects/E016_arity_over/root.circ", .golden = "tests/fixtures/expected-diagnostics/E016_arity_over.txt" },
@@ -275,4 +279,67 @@ test "Phase 9.3 diagnostic code snapshots (project pipeline)" {
             return err;
         };
     }
+}
+
+fn countCode(items: []const diagnostics.Diagnostic, code: diagnostics.DiagnosticCode) usize {
+    var n: usize = 0;
+    for (items) |d| {
+        if (d.code == code) n += 1;
+    }
+    return n;
+}
+
+fn projectDiagnostics(allocator: std.mem.Allocator, root_path: []const u8) ![]const diagnostics.Diagnostic {
+    const scan = try scan_imports.scanProjectImports(allocator, root_path);
+    const cycle = try import_cycle.analyzeImports(allocator, scan.file_paths, scan.import_table);
+    var resolver_diagnostics = diagnostics.initDiagnosticList();
+    const project = try resolve_bodies.resolveBodies(allocator, scan.file_paths, scan.import_table, cycle.topo_order, &resolver_diagnostics);
+    const validated = try validator_run_project.run(allocator, &project);
+    var all = diagnostics.initDiagnosticList();
+    try all.appendSlice(allocator, scan.diagnostics.items);
+    try all.appendSlice(allocator, cycle.diagnostics.items);
+    try all.appendSlice(allocator, resolver_diagnostics.items);
+    try all.appendSlice(allocator, validated.items);
+    return all.items;
+}
+
+test "a wrong port convention is one error per instance, not four" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // 13 `and` gates and 8 `or`/`xor` macros, each written with in0=/in1=.
+    // Each was four errors: two unknown ports, two unconnected inputs.
+    const items = try projectDiagnostics(a, "tests/fixtures/projects/port_names_alu/root.circ");
+    try std.testing.expectEqual(@as(usize, 21), items.len);
+    try std.testing.expectEqual(@as(usize, 13), countCode(items, .E002));
+    try std.testing.expectEqual(@as(usize, 8), countCode(items, .E012));
+    try std.testing.expectEqual(@as(usize, 0), countCode(items, .E004));
+    try std.testing.expectEqual(@as(usize, 0), countCode(items, .E013));
+
+    // A primitive and a sub-circuit get the same sentence under their own code.
+    for (items) |d| {
+        const name: []const u8 = if (d.code == .E002) "and" else if (std.mem.indexOf(u8, d.message, "'xor'") != null) "xor" else "or";
+        const expected = try std.fmt.allocPrint(a, "'{s}' has no input ports 'in0', 'in1'; its inputs are 'a', 'b'; did you mean a=, b=?", .{name});
+        try std.testing.expectEqualStrings(expected, d.message);
+    }
+}
+
+test "an unconnected input with no unknown port still reports on its own" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const ast_file = try translate.parseSource(a, 0, "input a\ninput b\nand g(a=a)\noutput o(in=g.out)\n");
+    const ir_module = try resolver.resolve(a, ast_file, 0);
+    const single = try validator_run.run(a, &ir_module);
+    try std.testing.expectEqual(@as(usize, 1), countCode(single.items, .E004));
+    try std.testing.expectEqual(@as(usize, 0), countCode(single.items, .E002));
+    for (single.items) |d| {
+        if (d.code == .E004) try std.testing.expectEqualStrings("required input 'b' is unconnected", d.message);
+    }
+
+    const project = try projectDiagnostics(a, "tests/fixtures/projects/E013_missing_input/root.circ");
+    try std.testing.expect(countCode(project, .E013) > 0);
+    try std.testing.expectEqual(@as(usize, 0), countCode(project, .E012));
 }
