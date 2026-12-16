@@ -30,6 +30,8 @@ getSimulationStatus: ()       => i32                        // -1 before init, 0
 setPin:             (id: i32, value: i64, defined: i64) => void
 getOutputValue:     (id: i32) => i64                        // BitVecState.value of the component's output
 getOutputDefined:   (id: i32) => i64                        // BitVecState.defined of the component's output
+outputBuffer:       ()        => i32                        // pointer to the bulk output buffer, or -1 (new artifacts)
+storeOutputs:       ()        => i32                        // fill the buffer with every output; node count or a negative status (new artifacts)
 
 // Memory family — meaningful only for ids of rom/ram components (see "Memory exports")
 getMemInfo:         (id: i32) => i32                        // (kind << 16) | (W << 8) | A, or -1
@@ -62,6 +64,16 @@ The compiled `.wasm` carries the circuit topology as a `circ.topology.v0.min` cu
 4. Call `init()`. The runtime parses the buffer, builds the circuit graph, and marks itself initialised.
 
 `init()` is idempotent: calling it after the runtime is initialised is a no-op. With no topology loaded, it initialises an *empty* circuit and latches, so the runtime ignores a later `topology_alloc` + `init()`; only a topology that fails to parse leaves the runtime uninitialised and `init()` retryable. Always copy the section before the first `init`.
+
+### `outputBuffer()` and `storeOutputs()`
+
+A host that draws the whole circuit reads every component after every drive. Through the paired getters that is two calls a component; the SAP-1 showcase has 4,894 components, so one redraw crossed the boundary 9,788 times. The bulk pair does it in one call.
+
+1. Call `outputBuffer()` once. It returns a pointer to a buffer of 16 bytes per component, allocated on the first call and stable afterwards, or `-1` before `init()` or when the allocation fails. The pointer is a multiple of 8.
+2. Call `storeOutputs()` whenever the state is wanted. It writes, for component `i`, what `getOutputValue(i)` returns at bytes `16 * i` and what `getOutputDefined(i)` returns at bytes `16 * i + 8`, each as a little-endian u64, and returns the component count. It returns `-1` before `init()` and `-6` when `outputBuffer()` was never called.
+3. Read the buffer through a view of `memory.buffer` taken after the call: an allocation inside the runtime may replace the buffer object.
+
+The values are exactly the getters' values, including the all-undefined reads that follow an exhausted settle budget. Both exports are additive; a host must feature-detect them and fall back to the getters on an older artifact.
 
 ### `run()`
 
@@ -163,7 +175,7 @@ const dump = new Uint8Array(w.memory.buffer, w.memBuffer(mem), n).slice();
 | `circ.topology.v0.min`    | Compact topology consumed by `init()`. Required.                    |
 | `circ.topology.v0.full`   | Verbose topology for external tooling (names, origin chains, per-port labels); decode it with `lib/topology/full_decoder.zig`. The runtime never reads it, and the in-tree modes (`--preview`, `--sim`, `--truth-table`) build the same payload in process rather than reading it back. |
 
-`-Dwasm-optimize` defaults to ReleaseSmall and strips the runtime, so a shipped artifact carries no `name` section; only a `-Dwasm-optimize=Debug` build keeps one.
+The runtime is built ReleaseFast and stripped unless `-Dwasm-optimize` says otherwise, so a shipped artifact carries no `name` section; only a `-Dwasm-optimize=Debug` build keeps one.
 
 The `.full` section is not required for execution. Hosts that only run circuits can ignore it; tools that need names, hierarchy, or per-port labels should read `.full`.
 

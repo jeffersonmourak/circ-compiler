@@ -177,6 +177,58 @@ test "topology host protocol: inverter round-trip via Node" {
     try runHostScript(allocator, topo.items, script);
 }
 
+test "topology host protocol: storeOutputs agrees with the paired getters" {
+    const allocator = std.testing.allocator;
+    if (!try nodeAvailable(allocator)) return;
+
+    var topo: std.ArrayList(u8) = .{};
+    defer topo.deinit(allocator);
+    try topo.appendSlice(allocator, &format.MAGIC);
+    try topo.append(allocator, format.VERSION);
+    try topo.appendSlice(allocator, &[_]u8{ 3, 0, 0, 0 }); // comp_count = 3
+    try topo.appendSlice(allocator, &[_]u8{ 2, 0, 0, 0 }); // conn_count = 2
+    // 0: input_pin[8]; 1: not_gate[8]; 2: output_pin[8]
+    try topo.appendSlice(allocator, &[_]u8{ 0, 0, 0, 0, @intFromEnum(format.ComponentKind.input_pin), 8 });
+    try topo.appendSlice(allocator, &[_]u8{ 1, 0, 0, 0, @intFromEnum(format.ComponentKind.not_gate), 8 });
+    try topo.appendSlice(allocator, &[_]u8{ 2, 0, 0, 0, @intFromEnum(format.ComponentKind.output_pin), 8 });
+    // 0 -> 1.in, 1 -> 2.in
+    try topo.appendSlice(allocator, &[_]u8{ 0, 0, 0, 0, 1, 0, 0, 0, @intFromEnum(format.PortName.in) });
+    try topo.appendSlice(allocator, &[_]u8{ 1, 0, 0, 0, 2, 0, 0, 0, @intFromEnum(format.PortName.in) });
+
+    const script = script_prologue ++
+        \\        for (const name of ["outputBuffer","storeOutputs"]) {
+        \\            if (typeof x[name] !== "function") throw new Error("missing export " + name);
+        \\        }
+        \\        expect("storeOutputs before outputBuffer", x.storeOutputs(), -6);
+        \\        const out = x.outputBuffer();
+        \\        if (out <= 0 || out % 8 !== 0) throw new Error("outputBuffer: bad pointer " + out);
+        \\        expect("outputBuffer twice is stable", x.outputBuffer(), out);
+        \\        // The view is taken after the call: allocation may grow linear memory.
+        \\        const agree = (label) => {
+        \\            expect(label + ": count", x.storeOutputs(), 3);
+        \\            const words = new BigUint64Array(x.memory.buffer, out, 6);
+        \\            for (let id = 0; id < 3; id++) {
+        \\                expect(label + ": value of " + id, words[2 * id], BigInt.asUintN(64, x.getOutputValue(id)));
+        \\                expect(label + ": defined of " + id, words[2 * id + 1], BigInt.asUintN(64, x.getOutputDefined(id)));
+        \\            }
+        \\            return words;
+        \\        };
+        \\        agree("before any drive");
+        \\        x.setPin(0, 0xa5n, 0xffn);
+        \\        x.run();
+        \\        const driven = agree("fully driven");
+        \\        expect("not of 0xa5", driven[4], 0x5an);
+        \\        expect("not of 0xa5 is defined", driven[5], 0xffn);
+        \\        x.setPin(0, 0x0fn, 0x3cn);
+        \\        x.run();
+        \\        const partial = agree("partly defined");
+        \\        expect("partly defined mask", partial[5], 0x3cn);
+        \\
+    ++ script_epilogue;
+
+    try runHostScript(allocator, topo.items, script);
+}
+
 test "topology host protocol: memory exports over a hand-built v03 payload" {
     const allocator = std.testing.allocator;
     if (!try nodeAvailable(allocator)) return;

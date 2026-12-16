@@ -97,24 +97,48 @@ export class ClockPacer {
   }
 }
 
-/** Cycles per second over the last second of frames, for the readout: what
- *  the circuit actually ran at, which is below the setting once a frame's
- *  budget runs out. */
+/** How long the meter looks back when edges are frequent. */
+const METER_WINDOW_MS = 1000;
+/** The fewest frames with edges it keeps, however far back they reach: a slow
+ *  clock drives two edges a second or fewer, and a one-second window then
+ *  holds one or two of them. */
+const METER_MIN_SAMPLES = 9;
+/** No reading until the edges kept span this long. */
+const METER_MIN_SPAN_MS = 250;
+
+/**
+ * Cycles per second as the circuit actually ran, for the readout; below the
+ * setting once a frame's budget runs out.
+ *
+ * The rate is the edges driven between the oldest and the newest frame that
+ * drove any, over the time between those two frames. Counting the edges that
+ * fall inside a fixed window instead misreads a slow clock: at 1 Hz a second
+ * holds two edges or, when one sits on its boundary, one, and the meter
+ * showed 0.5 Hz for a clock that kept perfect time. A clock that stops
+ * keeping up drives no edge when one is due, so the wait since the newest
+ * edge, once it is clearly longer than the usual gap, counts against the rate.
+ */
 export class RateMeter {
+  /** Frames that drove edges, oldest first. */
   private readonly samples: { at: number; edges: number }[] = [];
 
   add(nowMs: number, edges: number): void {
-    this.samples.push({ at: nowMs, edges });
-    while (this.samples.length > 0 && nowMs - this.samples[0].at > 1000) this.samples.shift();
+    if (edges > 0) this.samples.push({ at: nowMs, edges });
+    while (this.samples.length > METER_MIN_SAMPLES && nowMs - this.samples[0].at > METER_WINDOW_MS) this.samples.shift();
   }
 
-  /** Null until there is a quarter second to measure over. */
+  /** Null until two frames with edges are far enough apart to measure over. */
   hz(nowMs: number): number | null {
     if (this.samples.length < 2) return null;
-    const span = nowMs - this.samples[0].at;
-    if (span < 250) return null;
-    // The first sample's edges fell before the window it opens.
-    const edges = this.samples.slice(1).reduce((sum, sample) => sum + sample.edges, 0);
-    return (edges / 2) * (1000 / span);
+    const first = this.samples[0];
+    const last = this.samples[this.samples.length - 1];
+    const span = last.at - first.at;
+    if (span < METER_MIN_SPAN_MS) return null;
+    // The first frame's edges fell before the span it opens.
+    let edges = 0;
+    for (let i = 1; i < this.samples.length; i += 1) edges += this.samples[i].edges;
+    const usualGap = span / (this.samples.length - 1);
+    const overdue = Math.max(0, nowMs - last.at - 1.5 * usualGap);
+    return (edges / 2) * (1000 / (span + overdue));
   }
 }

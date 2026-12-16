@@ -201,6 +201,36 @@ fn getOutputDefined_impl(component_id: i32) callconv(.c) i64 {
     return @bitCast(runtime_circuit.readState(comp.state_handle).defined);
 }
 
+/// Buffer for `outputBuffer`/`storeOutputs`: one `(value, defined)` pair of
+/// u64 per node, in node order. Allocated once on the first `outputBuffer`
+/// call and reused forever, for the reason `mem_staging` gives.
+var output_staging: ?[]u64 = null;
+
+/// Pointer to the bulk output buffer (16 bytes per node), or -1 before init
+/// or when the allocation fails.
+fn outputBuffer_impl() callconv(.c) i32 {
+    if (!runtime_initialized) return -1;
+    if (output_staging == null) {
+        output_staging = memory.allocator.alloc(u64, runtime_circuit.nodes.items.len * 2) catch return -1;
+    }
+    return @intCast(@intFromPtr(output_staging.?.ptr));
+}
+
+/// Write every node's output into the bulk buffer: what `getOutputValue(i)`
+/// and `getOutputDefined(i)` return, at words `2 * i` and `2 * i + 1`. Returns
+/// the node count; -1 before init; -6 when `outputBuffer` was never called.
+/// One call for a host that draws the whole circuit, in place of two per node.
+fn storeOutputs_impl() callconv(.c) i32 {
+    if (!runtime_initialized) return -1;
+    const staging = output_staging orelse return -6;
+    for (runtime_circuit.nodes.items, 0..) |comp, i| {
+        const state = runtime_circuit.readState(comp.state_handle);
+        staging[2 * i] = state.value;
+        staging[2 * i + 1] = state.defined;
+    }
+    return @intCast(runtime_circuit.nodes.items.len);
+}
+
 comptime {
     if (is_prebuilt) {
         @export(&topology_alloc_impl, .{ .name = "topology_alloc", .linkage = .strong });
@@ -210,6 +240,8 @@ comptime {
         @export(&setPin_impl, .{ .name = "setPin", .linkage = .strong });
         @export(&getOutputValue_impl, .{ .name = "getOutputValue", .linkage = .strong });
         @export(&getOutputDefined_impl, .{ .name = "getOutputDefined", .linkage = .strong });
+        @export(&outputBuffer_impl, .{ .name = "outputBuffer", .linkage = .strong });
+        @export(&storeOutputs_impl, .{ .name = "storeOutputs", .linkage = .strong });
         @export(&getMemInfo_impl, .{ .name = "getMemInfo", .linkage = .strong });
         @export(&memBuffer_impl, .{ .name = "memBuffer", .linkage = .strong });
         @export(&memLoad_impl, .{ .name = "memLoad", .linkage = .strong });

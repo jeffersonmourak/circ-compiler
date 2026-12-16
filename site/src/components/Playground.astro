@@ -414,6 +414,7 @@ const groups = displayGroups(catalogue, []);
   import { addressedWord } from '../scripts/memory-panel.ts';
   import { summarize, summaryLabels } from '../scripts/footer-summary.ts';
   import { pinCountLabel } from '../scripts/pin-count.ts';
+  import { redrawGate } from '../scripts/redraw-gate.ts';
   import { formatZoom } from '../scripts/zoom-label.ts';
   import { chipText } from '../scripts/truth-chip.ts';
   import type { TruthRows } from '../scripts/truth-view.ts';
@@ -3408,7 +3409,7 @@ const groups = displayGroups(catalogue, []);
       observe();
       for (const mem of currentRoms()) updateRomStatus(mem);
       if (result.applied.length > 0) {
-        sim.view?.view.refreshState();
+        canvasGate.request();
         renderMemory();
       }
     }
@@ -4817,6 +4818,14 @@ const groups = displayGroups(catalogue, []);
       return m;
     }
 
+    /** The picture follows the circuit once a frame, and only while Live is
+     *  the view on screen (`redraw-gate.ts` says why). */
+    const canvasGate = redrawGate({
+      visible: () => state.view === 'live',
+      draw: () => { sim.view?.view.refreshState(); },
+      frame: (callback) => requestAnimationFrame(callback),
+    });
+
     /** End the canvas and the session, in that order: the canvas holds the runtime the session owns. */
     function dropSession() {
       hooks.onSessionDropped?.();
@@ -5016,8 +5025,8 @@ const groups = displayGroups(catalogue, []);
           observe();
           // Another face drove the circuit: the picture, the rows and the dump
           // follow. Only redrawn while on screen: each visible word costs a
-          // call across the boundary.
-          sim.view?.view.refreshState();
+          // call across the boundary. The picture follows once a frame.
+          canvasGate.request();
           if (state.dataOpen) renderData();
           if (memVisible()) renderMemory();
           // The filtered table is a function of the pins: a drive re-enumerates
@@ -5125,6 +5134,8 @@ const groups = displayGroups(catalogue, []);
         });
         const view: View = { view: canvas, canvas: canvas.canvas, destroy: () => canvas.destroy() };
         sim.view = view;
+        // A new canvas draws the circuit as it stands.
+        canvasGate.fresh();
         sim.navigated = false;
         const gesture = () => { sim.gestureAt = Date.now(); };
         canvas.canvas.addEventListener('wheel', gesture, { passive: true });
@@ -5478,6 +5489,8 @@ const groups = displayGroups(catalogue, []);
     function setClockHz(hz: number) {
       clock.hz = hz;
       clock.pacer?.setHz(hz);
+      // What the old setting ran at says nothing about the new one.
+      if (clock.running) clock.meter = new RateMeter();
       if (document.activeElement !== clockHz) clockHz.value = formatHz(hz);
       clockSlider.value = String(hzToSlider(hz));
       renderClockReadout(null);
@@ -5535,6 +5548,8 @@ const groups = displayGroups(catalogue, []);
       } else if (!state.artifact && !sim.bytes) {
         simNote.textContent = state.simulateEnabled ? 'Compile a circuit first.' : simNote.textContent;
       }
+      // Drives made while another view was up left the picture behind.
+      canvasGate.shown();
     };
     hooks.onArtifact = (bytes, reason) => {
       if (bytes !== sim.sessionBytes && (sim.lifecycle === 'building' || sim.lifecycle === 'resetting') && sim.operationId) {
@@ -5878,7 +5893,7 @@ const groups = displayGroups(catalogue, []);
         const applied = sim.session.applyPreloads(); setPreloadStatus(applied); sim.imageRevision = revisions.projectVersion(input.projectId)?.imageRevision ?? null;
         const imported = applied.applied.filter((name) => name.includes('#')).length;
         application = { state: applied.errors.size ? applied.applied.length ? 'partial' : 'failed' : 'applied', rootApplied: applied.applied.includes(input.declaration), importedInstancesApplied: imported, failedInstances: applied.errors.size, reportedFailures: [...applied.errors].slice(0, 8).map(([instance, message]) => ({ instance: instance.replace(/#\d+$/, ''), message })), omittedFailureCount: Math.max(0, applied.errors.size - 8), sessionId: sim.id, liveStateRevision: sim.liveStateRevision };
-        sim.view?.view.refreshState(); if (state.dataOpen) renderData(); if (memVisible()) renderMemory();
+        canvasGate.request(); if (state.dataOpen) renderData(); if (memVisible()) renderMemory();
       }
       const base = agentResult('updated', null, null, []);
       const imageRevision = revisions.projectVersion(input.projectId)!.imageRevision;
