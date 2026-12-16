@@ -29,7 +29,8 @@ export interface AnalyzeRelated {
 export interface AnalyzeDiagnostic {
   file_id: number;
   severity: 'error' | 'warning';
-  /** `E001`-`E018`, `W001`-`W003`, or `syntax`. */
+  /** `E001`-`E018`, `W001`-`W003`, `syntax`, or `logisim` (a Logisim
+   *  project in place of circ source; see `foreign-source.ts`). */
   code: string;
   range: AnalyzeRange;
   message: string;

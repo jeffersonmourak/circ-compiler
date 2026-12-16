@@ -13,6 +13,7 @@ import { CircRuntime, buildLayout } from 'circ-renderer';
 import { SimSession } from '../src/scripts/sim-session.ts';
 import { declsFor, linkLayout, type LayoutLike } from '../src/scripts/source-link.ts';
 import type { Analysis } from '../src/scripts/circ-diagnostics.ts';
+import { LOGISIM_CODE } from '../src/scripts/foreign-source.ts';
 
 const skip = process.env.SKIP_LIBCIRC_TEST === '1';
 const wasmPath = resolve(import.meta.dir, '..', 'public', 'wasm', 'libcirc.wasm');
@@ -162,6 +163,19 @@ describe.skipIf(skip)('libcirc.wasm', () => {
 
 describe.skipIf(skip)('libcirc.wasm modes', () => {
   const rtrimLines = (s: string) => s.replace(/\n+$/, '').split('\n').map((l) => l.replace(/\s+$/, '')).join('\n');
+
+  test('a Logisim project is one logisim diagnostic, not a syntax error per line', async () => {
+    const w = await lib();
+    const logisim = readFileSync(resolve(import.meta.dir, '..', '..', 'tests', 'fixtures', 'foreign', 'logisim_project.circ'), 'utf8');
+    for (const op of ['analyze', 'compile'] as const) {
+      const out = callOp(w, op, single(logisim));
+      expect(out.status).toBe(op === 'analyze' ? 0 : 1);
+      const analysis = JSON.parse(text(out.bytes)) as Analysis;
+      expect(analysis.diagnostics.length).toBe(1);
+      expect(analysis.diagnostics[0].code).toBe(LOGISIM_CODE);
+      expect(analysis.diagnostics[0].range).toEqual({ start_line: 1, start_col: 1, end_line: 1, end_col: 55 });
+    }
+  });
 
   test('preview text equals the examples\' preview fields', async () => {
     const w = await lib();

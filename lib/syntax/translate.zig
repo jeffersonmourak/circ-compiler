@@ -748,6 +748,53 @@ pub const ParseFailure = struct {
     message: []const u8,
 };
 
+pub const logisim_message = "this is a Logisim project file, not circ source; circ is a separate text language that shares the .circ extension";
+
+/// How far `isLogisimProject` reads past the first tag for Logisim's name.
+const logisim_sniff_window = 4096;
+
+/// True when `source` is a Logisim (or Logisim-evolution) project: XML whose
+/// root is `<project>`, saved under the same `.circ` extension. No circ
+/// declaration starts with `<`, so a circ file never matches.
+pub fn isLogisimProject(source: []const u8) bool {
+    var text = source;
+    if (std.mem.startsWith(u8, text, "\xEF\xBB\xBF")) text = text[3..];
+    text = std.mem.trimLeft(u8, text, " \t\r\n");
+    if (!std.mem.startsWith(u8, text, "<?xml") and !std.mem.startsWith(u8, text, "<project")) return false;
+    if (std.mem.indexOf(u8, text, "<project") == null) return false;
+    if (std.mem.indexOf(u8, text, "<circuit") != null) return true;
+    const head = text[0..@min(text.len, logisim_sniff_window)];
+    return std.ascii.indexOfIgnoreCase(head, "logisim") != null;
+}
+
+/// The whole-file AST for a Logisim project: no declarations and one
+/// `.logisim` mark over the first line of markup, in place of the thousand
+/// recovered errors the circ grammar would report for XML.
+fn logisimFile(allocator: std.mem.Allocator, file_id: u32, source: []const u8) !ast.File {
+    const start = std.mem.indexOfScalar(u8, source, '<') orelse 0;
+    const line_end = std.mem.indexOfScalarPos(u8, source, start, '\n') orelse source.len;
+    const end = std.mem.trimRight(u8, source[start..line_end], "\r").len + start;
+    const start_lc = offsetToLineCol(source, start);
+    const end_lc = offsetToLineCol(source, end);
+    const span: Span = .{
+        .file_id = file_id,
+        .start_line = start_lc.line,
+        .start_col = start_lc.col,
+        .end_line = end_lc.line,
+        .end_col = end_lc.col,
+    };
+    const errors = try allocator.alloc(ast.ErrorMark, 1);
+    errors[0] = .{ .span = span, .message = logisim_message, .kind = .logisim };
+    return .{
+        .imports = &.{},
+        .inputs = &.{},
+        .outputs = &.{},
+        .components = &.{},
+        .span = span,
+        .errors = errors,
+    };
+}
+
 pub fn parseSource(allocator: std.mem.Allocator, file_id: u32, source: []const u8) !ast.File {
     return parseSourceCapturing(allocator, file_id, source, null);
 }
@@ -766,6 +813,8 @@ pub fn parseSourceCapturing(
     source: []const u8,
     failure_out: ?*ParseFailure,
 ) !ast.File {
+    if (isLogisimProject(source)) return logisimFile(allocator, file_id, source);
+
     var p = try parser.Parser.init(allocator);
     defer p.deinit();
     p.setLabelMessages(&circ_label_messages);

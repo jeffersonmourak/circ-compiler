@@ -183,7 +183,7 @@ fn appendSyntaxDiags(allocator: std.mem.Allocator, file_id: u32, source: []const
         try diags.append(allocator, .{
             .file_id = file_id,
             .severity = "error",
-            .code = "syntax",
+            .code = @tagName(mark.kind),
             .range = .{ .start_line = mark.span.start_line, .start_col = mark.span.start_col, .end_line = mark.span.end_line, .end_col = end_col },
             .message = mark.message,
             .related = &.{},

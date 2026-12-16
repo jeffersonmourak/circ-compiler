@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<project source="3.8.0" version="1.0">
+  This file is intended to be loaded by Logisim-evolution v3.8.0(https://github.com/logisim-evolution/).
+
+  <lib desc="#Wiring" name="0"/>
+  <lib desc="#Gates" name="1"/>
+  <main name="main"/>
+  <circuit name="main">
+    <a name="circuit" val="main"/>
+    <comp lib="0" loc="(150,100)" name="Pin"/>
+    <comp lib="0" loc="(150,140)" name="Pin"/>
+    <comp lib="1" loc="(250,120)" name="AND Gate"/>
+    <comp lib="0" loc="(300,120)" name="Pin">
+      <a name="facing" val="west"/>
+      <a name="output" val="true"/>
+    </comp>
+    <wire from="(150,100)" to="(200,100)"/>
+    <wire from="(150,140)" to="(200,140)"/>
+    <wire from="(250,120)" to="(300,120)"/>
+  </circuit>
+</project>

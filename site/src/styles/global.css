@@ -647,6 +647,35 @@ hr {
   font-size: 0.9rem;
 }
 .pg-banner[hidden] { display: none; }
+/* The Logisim notice: the banner's box, with a line of actions under the
+   sentence. */
+.pg-foreign {
+  margin: 0.6rem 0.75rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--code-bg);
+  font-size: 0.9rem;
+}
+.pg-foreign[hidden] { display: none; }
+.pg-foreign p { margin: 0; }
+.pg-foreign-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  margin-top: 0.5rem !important;
+}
+.pg-foreign-example {
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.pg-foreign-example:hover { background: var(--accent); color: var(--bg); }
 .pg-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

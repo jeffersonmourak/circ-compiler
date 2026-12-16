@@ -132,6 +132,19 @@ const groups = displayGroups(catalogue, []);
   <div class="pg-body">
     <section class="pg-editor" id="pg-pane-editor">
       <div class="pg-banner" hidden></div>
+      {/* Shown while a file is a Logisim project: Logisim saves XML under the
+          same `.circ` extension, and the compiler reports such a file as one
+          `logisim` diagnostic. */}
+      <div class="pg-foreign" role="status" hidden>
+        <p>
+          <strong>This looks like a Logisim project.</strong>
+          circ is a different language. It is plain text, not Logisim's XML, though both save as <code>.circ</code>, and the playground cannot open Logisim files.
+        </p>
+        <p class="pg-foreign-actions">
+          <button type="button" class="pg-foreign-example">Open a circ example</button>
+          <a href={url('/reference/getting-started')}>Read the getting-started guide</a>
+        </p>
+      </div>
       {/* The file strip (design file: 36px, the open file underlined in the
           accent). A switch only: rename, delete and reorder are the tree's,
           and the island fills the tabs from the same state the tree reads. */}
@@ -537,6 +550,7 @@ const groups = displayGroups(catalogue, []);
     type AnalyzeDiagnostic as Diagnostic,
     type TabbedDiagnostic,
   } from '../scripts/circ-diagnostics.ts';
+  import { logisimFiles } from '../scripts/foreign-source.ts';
 
 
   /** A mapped diagnostic plus the file tab it belongs to; `null` when the
@@ -559,6 +573,8 @@ const groups = displayGroups(catalogue, []);
     const statusDetail = el.querySelector<HTMLElement>('.pg-status-detail')!;
     const statusIdentity = el.querySelector<HTMLElement>('.pg-status-identity')!;
     const banner = el.querySelector<HTMLElement>('.pg-banner')!;
+    const foreignNotice = el.querySelector<HTMLElement>('.pg-foreign')!;
+    const foreignExample = el.querySelector<HTMLButtonElement>('.pg-foreign-example')!;
     const diagList = el.querySelector<HTMLUListElement>('.pg-diag')!;
     const outputPane = el.querySelector<HTMLElement>('.pg-output')!;
     const previewEl = el.querySelector<HTMLElement>('.pg-preview')!;
@@ -4408,6 +4424,21 @@ const groups = displayGroups(catalogue, []);
       footerCounts.dataset.severity = summary.errors > 0 ? 'error' : summary.warnings > 0 ? 'warning' : 'none';
     }
 
+    /** The Logisim notice above the file strip: up while the compiler calls
+     *  any file a Logisim project, and counted once each time it comes up. */
+    function renderForeignNotice() {
+      const names = logisimFiles(state.mapped);
+      const shown = names.length > 0;
+      if (shown && foreignNotice.hidden) {
+        const posthog = (window as { posthog?: { capture(event: string, properties?: Record<string, unknown>): void } }).posthog;
+        posthog?.capture('playground_logisim_detected', { files: names.length });
+      }
+      foreignNotice.hidden = !shown;
+    }
+    foreignExample.addEventListener('click', () => {
+      loadProject(el.dataset.defaultPick ?? catalogue[0].id);
+    });
+
     /** The list as a grid (design file 3b: `14px 104px 52px 1fr`): a glyph,
      *  the compiler's own FILE-LOCAL position as the jump, the code, the
      *  message. A combined-document line number means nothing to a reader
@@ -4418,6 +4449,7 @@ const groups = displayGroups(catalogue, []);
       // with the list rather than by whoever remembers to call them.
       renderFooterBar();
       applyTruthGate();
+      renderForeignNotice();
       const cell = (cls: string, text: string): HTMLSpanElement => {
         const el = document.createElement('span');
         el.className = cls;

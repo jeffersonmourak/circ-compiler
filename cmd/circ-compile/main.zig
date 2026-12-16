@@ -267,6 +267,17 @@ pub fn run(
     };
     defer front.deinit(allocator);
 
+    // The root is another tool's file (a Logisim project): one line says
+    // so, in every mode, before anything is emitted. Recovered syntax
+    // errors stay unreported here, as they always were.
+    for (front.ast_file.errors) |mark| {
+        if (mark.kind == .syntax) continue;
+        try stderr_writer.print("{s}:{d}:{d}: error: {s}: {s}\n", .{
+            args.input_path, mark.span.start_line, mark.span.start_col, @tagName(mark.kind), mark.message,
+        });
+        return 1;
+    }
+
     // The import scan or the cycle check reported errors: they are printed
     // as they were found and nothing further runs.
     if (front.early_stop != null) {

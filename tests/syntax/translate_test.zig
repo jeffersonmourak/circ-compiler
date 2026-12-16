@@ -484,3 +484,39 @@ test "slice: half-open bounds for a[0..4] are lo=0, hi=4" {
     try std.testing.expectEqual(@as(u8, 0), s.lo);
     try std.testing.expectEqual(@as(u8, 4), s.hi);
 }
+
+test "logisim: a project file yields one mark and no declarations" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const source = try std.fs.cwd().readFileAlloc(a, "tests/fixtures/foreign/logisim_project.circ", 1024 * 1024);
+    try std.testing.expect(translate.isLogisimProject(source));
+
+    const file = try translate.parseSource(a, 0, source);
+    try std.testing.expectEqual(@as(usize, 0), file.inputs.len);
+    try std.testing.expectEqual(@as(usize, 0), file.components.len);
+    try std.testing.expectEqual(@as(usize, 1), file.errors.len);
+    try std.testing.expect(file.errors[0].kind == .logisim);
+    try std.testing.expectEqualStrings(translate.logisim_message, file.errors[0].message);
+    // The mark covers the XML declaration on line 1.
+    try std.testing.expectEqual(@as(u32, 1), file.errors[0].span.start_line);
+    try std.testing.expectEqual(@as(u32, 1), file.errors[0].span.start_col);
+    try std.testing.expectEqual(@as(u32, 1), file.errors[0].span.end_line);
+    try std.testing.expectEqual(@as(u32, 55), file.errors[0].span.end_col);
+}
+
+test "logisim: detection accepts the saved shapes and nothing else" {
+    // A byte-order mark, leading blank lines, and a file with no XML
+    // declaration are all still Logisim projects.
+    try std.testing.expect(translate.isLogisimProject("\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<project source=\"2.7.1\" version=\"1.0\">\n<circuit name=\"main\"/>\n</project>\n"));
+    try std.testing.expect(translate.isLogisimProject("\n\n  <project source=\"2.7.1\" version=\"1.0\">\nThis file is intended to be loaded by Logisim\n</project>\n"));
+
+    // circ source, even when it names Logisim or a project.
+    try std.testing.expect(!translate.isLogisimProject("// ported from Logisim <project>\ninput a\noutput o(in=a)\n"));
+    try std.testing.expect(!translate.isLogisimProject("input project\noutput o(in=project)\n"));
+    try std.testing.expect(!translate.isLogisimProject(""));
+    // Other XML keeps the ordinary syntax errors.
+    try std.testing.expect(!translate.isLogisimProject("<?xml version=\"1.0\"?>\n<svg><circle/></svg>\n"));
+    try std.testing.expect(!translate.isLogisimProject("<?xml version=\"1.0\"?>\n<project name=\"ant\"><target/></project>\n"));
+}
