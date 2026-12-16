@@ -597,9 +597,12 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     }
   }));
 
-  test('settings retain Compile and Editor while each view owns its controls', () => drive((doc) => {
-    expect(Array.from(doc.querySelectorAll('.pg-settings legend'), (e) => e.textContent)).toEqual(['Compile', 'Editor']);
-    expect(Array.from(doc.querySelectorAll('.pg-settings [data-setting]'), (e) => e.getAttribute('data-setting'))).toEqual(['warningsAsErrors']);
+  test('settings retain Compile, Simulation and Editor while each view owns its controls', () => drive((doc) => {
+    expect(Array.from(doc.querySelectorAll('.pg-settings legend'), (e) => e.textContent)).toEqual(['Compile', 'Simulation', 'Editor']);
+    expect(Array.from(doc.querySelectorAll('.pg-settings [data-setting]'), (e) => e.getAttribute('data-setting'))).toEqual(['warningsAsErrors', 'engine', 'engine']);
+    // The event engine is the default.
+    expect((doc.querySelector('#pg-engine-event') as unknown as HTMLInputElement).checked).toBe(true);
+    expect((doc.querySelector('#pg-engine-compiled') as unknown as HTMLInputElement).checked).toBe(false);
     expect(doc.querySelectorAll('[data-setting="expandMacros"]')).toHaveLength(1);
     expect(doc.querySelectorAll('[data-setting="expandDisplay"]')).toHaveLength(1);
     expect(doc.querySelector('#pg-set-values')).toBeNull();

@@ -27,6 +27,7 @@ export type Command =
   | { verb: 'reset' }
   | { verb: 'quit' }
   | { verb: 'mems' }
+  | { verb: 'faults' }
   | { verb: 'set'; pin: string; value: bigint; mask: bigint | null }
   | { verb: 'get'; pin: string }
   | { verb: 'dump'; which: Which }
@@ -130,6 +131,10 @@ export function parseLine(raw: string): ParseOutcome {
       case 'mems': {
         done();
         return { ok: true, command: { verb: 'mems' } };
+      }
+      case 'faults': {
+        done();
+        return { ok: true, command: { verb: 'faults' } };
       }
       case 'load':
       case 'save': {

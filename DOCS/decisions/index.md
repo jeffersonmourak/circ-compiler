@@ -32,6 +32,7 @@ Each decision follows the format: **decision**, **rationale**, **alternatives**.
 - Ram sampling by path bounds; an overlap is a race
 - Strict by default; the non-strict undefined-value fallback is provisional
 - The sim protocol names the engine only when it is the compiled one; `--engine-strict`, `faults`
+- The playground offers the compiled engine as a setting and runs it not strict; faults polled once a frame
 - `libcirc.wasm` gzip budget raised to 215,000 bytes
 - A glitch on a ram clock is a known divergence
 

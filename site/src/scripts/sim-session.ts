@@ -92,6 +92,35 @@ export interface RuntimeLike {
   storeMemImage(id: number): Uint8Array | null;
   clearMem(id: number): number;
   destroy(): void;
+  /** Absent on a stub and on an older loader: the event engine. */
+  readonly engine?: 'event' | 'compiled';
+  engineFaults?(): { kind: 'race' | 'nosettle'; node: number; loopSize: number }[];
+  engineFaultCount?(): number;
+}
+
+/** Something the compiled engine could not compute, with the sentence `--sim` prints for it. */
+export interface SessionFault {
+  kind: 'race' | 'nosettle';
+  /** The instance path of the ram, or of a gate inside the loop. */
+  place: string;
+  message: string;
+}
+
+/** A component's instance path: the aliases that lead to it, then its name. */
+export function placeOf(topology: TopologyLike, id: number): string {
+  const comp = topology.components.find((c) => c.id === id);
+  if (!comp) return `#${id}`;
+  const frames = comp.origin as readonly { alias?: string }[];
+  return frames.map((frame) => `${frame.alias ?? ''}.`).join('') + (comp.name !== '' ? comp.name : `#${id}`);
+}
+
+/** The sentence `lib/compiled_session.zig` writes for the same fault. */
+export function faultMessage(fault: { kind: 'race' | 'nosettle'; loopSize: number }, place: string): string {
+  if (fault.kind === 'race') {
+    return `ram '${place}': its clock rose in the same step that changed what it stores, and the compiled engine cannot tell which came first; use the event engine`;
+  }
+  if (fault.loopSize === 0) return `ram '${place}': its writes keep raising a clock and never settle; use the event engine`;
+  return `a loop of ${fault.loopSize} gates at '${place}' did not settle; use the event engine`;
 }
 
 export interface SessionWarning {
@@ -273,6 +302,30 @@ export class SimSession {
   /** The current runtime. Replaced by `reset()`; a face that holds it listens for `rebuilt`. */
   get runtime(): RuntimeLike {
     return this.rt;
+  }
+
+  /** The engine the session runs on. */
+  get engine(): 'event' | 'compiled' {
+    return this.rt.engine ?? 'event';
+  }
+
+  /** How many places the compiled engine has warned about; one call, for a once-a-frame poll. */
+  get faultCount(): number {
+    return this.alive ? this.rt.engineFaultCount?.() ?? 0 : 0;
+  }
+
+  /**
+   * Every place the compiled engine has warned about, in the order met. The
+   * page runs that engine not strict, so a fault never stops the session;
+   * `reset()` builds a new runtime and so clears the list. Always empty on
+   * the event engine.
+   */
+  faults(): SessionFault[] {
+    if (!this.alive) return [];
+    return (this.rt.engineFaults?.() ?? []).map((fault) => {
+      const place = placeOf(this.rt.topology, fault.node);
+      return { kind: fault.kind, place, message: faultMessage(fault, place) };
+    });
   }
 
   get hasRam(): boolean {

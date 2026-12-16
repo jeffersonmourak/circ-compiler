@@ -42,6 +42,13 @@ memClear:           (id: i32) => i32                        // every cell become
 setMemWord:         (id: i32, addr: i32, value: i64, defined: i64) => i32   // write one word; status
 getMemValue:        (id: i32, addr: i32) => i64             // BitVecState.value of one cell (0 on any error)
 getMemDefined:      (id: i32, addr: i32) => i64             // BitVecState.defined of one cell (0 on any error)
+
+// Engine choice — optional; without it the artifact runs the event engine (see "Choosing the engine")
+program_alloc:      (len: i32) => i32                       // host buffer for the CHIP program bytes; returns ptr (or -1)
+selectEngine:       (kind: i32, strict: i32) => i32         // before init: 0 event, 1 compiled; status
+getEngine:          ()        => i32                        // 0 event, 1 compiled
+engineFaultCount:   ()        => i32                        // faults the compiled engine has to report
+engineFault:        (index: i32) => i64                     // one fault, packed; -1 out of range
 ```
 
 The i64 fields cross the JS↔WASM boundary as `BigInt`. A component's state is a `BitVecState`-shaped `(value, defined)` pair where each bit of `defined` says whether the corresponding bit of `value` is meaningful:
@@ -118,6 +125,34 @@ A previous draft considered a single-call shape: `getOutputState(id, out_ptr: i3
 - **Simpler host code.** Two function calls return BigInts that the host combines directly. No buffer allocation, no pointer arithmetic, no in-band encoding to standardise (endianness, alignment, sentinel for undefined).
 - **The 2× call overhead is irrelevant in practice.** Hosts typically read once after settle, not in a hot loop. If a future use case needs batched reads, a sibling export (`getOutputStateBatch(ids_ptr, out_ptr, count)`) can be added without breaking the paired API.
 
+## Choosing the engine
+
+Every artifact carries two engines. The event engine models every gate delay and is what an artifact runs unless the host asks otherwise. The compiled engine gives the settled value of every signal after each step and nothing in between, in about a tenth of the time; [compiled-engine.md](/reference/compiled-engine) describes it and lists where the two differ. These exports are additive: a host must feature-detect them, and an older artifact has neither them nor the section.
+
+To run the compiled engine, before `init()`:
+
+1. Read the section: `WebAssembly.Module.customSections(module, "circ.program.v0")`. It holds the circuit's CHIP program (Circ Hardware Intermediate Program).
+2. Call `program_alloc(byteLength)` and copy the bytes to the pointer it returns, as for the topology.
+3. Call `selectEngine(1, strict)`. It returns `0`; `-1` after `init()` or for an unknown engine; `-2` when no program was loaded.
+4. Call `init()`. The runtime checks the program; a program it refuses leaves `getSimulationStatus()` at `-1`.
+
+The compiled engine reads only the program; a host that runs it need not copy the topology. Every other export keeps its signature, its ids and its status codes under either engine. `run()` has nothing to drain on the compiled engine, which settles inside each `setPin`.
+
+`strict` decides what a fault does. The compiled engine has two: a `ram` whose clock rises in the same step that changes what it stores, when the two cannot be ordered, and a feedback loop that does not settle.
+
+- `strict != 0`: the step traps, as an exhausted settle budget does, and `getSimulationStatus()` returns `1`. Outputs then read as undefined. Re-instantiate to go on.
+- `strict == 0`: the engine continues with the affected values undefined (the loop's signals, or the ram cells the write could have reached) and records one fault per place. This behavior is provisional.
+
+`engineFaultCount()` is `1` after a strict fault and the number of places warned about otherwise. `engineFault(i)` packs one fault into an i64: the kind in bits 56 to 63 (`1` a ram race, `2` a loop that did not settle), the loop's gate count in bits 32 to 55 (`0` for a ram), and in bits 0 to 31 the node id of the ram, or of a gate inside the loop. The `circ.topology.v0.full` section names that node.
+
+```js
+const program = new Uint8Array(WebAssembly.Module.customSections(module, 'circ.program.v0')[0]);
+const at = exports.program_alloc(program.length);
+new Uint8Array(exports.memory.buffer).set(program, at);
+if (exports.selectEngine(1, 1) !== 0) throw new Error('no compiled engine');
+exports.init();
+```
+
 ## Memory exports (`rom` / `ram`)
 
 A memory declares only its shape in source (`rom code[8, 4](addr = pc.out)`, `ram data[8, 4](addr = …, din = …, we = …, clk = …)`); its contents are runtime state that the host loads and reads back through the eight `mem*`/`getMem*` exports. Ids are the same positional component ids `setPin` uses. A memory's id is the id of its record in the `circ.topology.v0.full` section (kind `8` for `rom`, `9` for `ram`, matched by `name`); `getMemInfo` confirms the id and returns the widths, so a host can validate its mapping once up front.
@@ -183,6 +218,7 @@ const dump = new Uint8Array(w.memory.buffer, w.memBuffer(mem), n).slice();
 | Section name              | Contents                                                            |
 |---------------------------|---------------------------------------------------------------------|
 | `circ.topology.v0.min`    | Compact topology consumed by `init()`. Required.                    |
+| `circ.program.v0`         | The circuit's CHIP program (Circ Hardware Intermediate Program), consumed by `init()` when the host selects the compiled engine. Optional for a host; absent from older artifacts. |
 | `circ.topology.v0.full`   | Verbose topology for external tooling (names, origin chains, per-port labels); decode it with `lib/topology/full_decoder.zig`. The runtime never reads it, and the in-tree modes (`--preview`, `--sim`, `--truth-table`) build the same payload in process rather than reading it back. |
 
 The runtime is built ReleaseFast and stripped unless `-Dwasm-optimize` says otherwise, so a shipped artifact carries no `name` section; only a `-Dwasm-optimize=Debug` build keeps one.

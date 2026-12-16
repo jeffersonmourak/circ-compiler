@@ -163,6 +163,7 @@ export function helpLines(): string[] {
     ['run', 'drain the event queue (a `set` already settles)'],
     ['reset', 'every pin unknown; the memory panel\'s images reloaded'],
     ['quit', '`ok bye`, then the same as reset'],
+    ['faults', 'what the compiled engine could not compute, and where'],
     ['mems', 'the root memories'],
     ['peek <mem> <addr>', 'read one cell'],
     ['poke <mem> <addr> <value> [<mask>]', 'write one cell and settle'],

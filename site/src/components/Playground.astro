@@ -184,6 +184,14 @@ const groups = displayGroups(catalogue, []);
             <label for="pg-compiler-warn-as-error">Treat warnings as errors</label>
           </fieldset>
           <fieldset class="pg-settings-group">
+            <legend>Simulation</legend>
+            <div><input id="pg-engine-event" type="radio" name="pg-engine" value="event" data-setting="engine" /></div>
+            <label for="pg-engine-event">Event engine</label>
+            <div><input id="pg-engine-compiled" type="radio" name="pg-engine" value="compiled" data-setting="engine" /></div>
+            <label for="pg-engine-compiled">Compiled engine</label>
+            <span class="pg-settings-hint">The event engine models every gate delay. The compiled engine is faster and gives settled values only.</span>
+          </fieldset>
+          <fieldset class="pg-settings-group">
             <legend>Editor</legend>
             <div><input id="pg-editor-wrap-lines" type="checkbox" data-editor-setting="wrapLines" /></div>
             <label for="pg-editor-wrap-lines">Wrap lines</label>
@@ -231,6 +239,9 @@ const groups = displayGroups(catalogue, []);
         <button type="button" class="pg-clock-btn" aria-expanded="false" aria-controls="pg-clock-card">Clock <span class="pg-clock-rate"></span></button>
         <button type="button" class="pg-data-btn" aria-expanded="false" aria-controls="pg-data-card">Data <span class="pg-data-count"></span></button>
       </div>
+      {/* What the compiled engine could not compute, and where. It sits over
+          whichever view is up, because the Data panel does too. */}
+      <div class="pg-engine-warning" role="status" hidden></div>
       <div class="pg-view-panel" id="pg-view-schematic" data-view-panel="schematic" role="tabpanel" hidden><pre class="pg-preview"></pre></div>
       {/* The truth table in a card on the dot grid (design file 3f): the row
           matching the session's pins tinted, a click on a row driving them. */}
@@ -581,6 +592,7 @@ const groups = displayGroups(catalogue, []);
     const previewEl = el.querySelector<HTMLElement>('.pg-preview')!;
     const tableEl = el.querySelector<HTMLElement>('.pg-table')!;
     const simNote = el.querySelector<HTMLElement>('.pg-sim-note')!;
+    const engineWarning = el.querySelector<HTMLElement>('.pg-engine-warning')!;
     const dataNote = el.querySelector<HTMLElement>('.pg-data-note')!;
     const dataFooter = el.querySelector<HTMLElement>('.pg-data-footer')!;
     const dataSummary = el.querySelector<HTMLElement>('.pg-data-summary')!;
@@ -3426,6 +3438,7 @@ const groups = displayGroups(catalogue, []);
       get: settings,
       set: (mutate) => {
         const before = settings().valueFormat;
+        const engineBefore = settings().engine;
         store.update((draft) => mutate(draft.settings));
         workbenchSettingsRevision = revisionIds.next('workbench-settings');
         observe();
@@ -3441,6 +3454,9 @@ const groups = displayGroups(catalogue, []);
           if (state.dataOpen) renderData();
           renderMemory({ force: true });
         }
+        // A session runs on one engine for its whole life: the other engine
+        // is a new session, with the reader's pins replayed onto it.
+        if (settings().engine !== engineBefore) restartSession();
         schedule();
       },
     });
@@ -4841,8 +4857,67 @@ const groups = displayGroups(catalogue, []);
       frame: (callback) => requestAnimationFrame(callback),
     });
 
+    /**
+     * The compiled engine's warnings. The page runs that engine not strict,
+     * so a ram race or a loop that does not settle never stops the session:
+     * the affected values read as undefined and the engine keeps one fault
+     * per place. The page asks how many there are once a frame, never once
+     * per clock edge, and reads the list only when the count moves. A reset
+     * builds a new runtime, the count returns to zero, and the warning goes.
+     */
+    let faultsShown = 0;
+    /** The session being watched; a frame that finds another one stops. */
+    let faultWatch: SimSession | null = null;
+    function renderEngineWarning(session: SimSession | null) {
+      const faults = session ? session.faults() : [];
+      faultsShown = faults.length;
+      engineWarning.hidden = faults.length === 0;
+      engineWarning.replaceChildren();
+      if (faults.length === 0) return;
+      const title = document.createElement('strong');
+      title.textContent = 'The compiled engine could not compute part of this circuit. The values it affects read as undefined.';
+      const list = document.createElement('ul');
+      for (const fault of faults.slice(0, 4)) {
+        const item = document.createElement('li');
+        item.textContent = fault.message;
+        list.append(item);
+      }
+      if (faults.length > 4) {
+        const more = document.createElement('li');
+        more.textContent = `and ${faults.length - 4} more; the console's faults lists them all`;
+        list.append(more);
+      }
+      engineWarning.append(title, list);
+    }
+    function watchEngineFaults(session: SimSession) {
+      // The event engine has no faults: nothing to ask, so no frames.
+      if (session.engine !== 'compiled' || faultWatch === session) return;
+      faultWatch = session;
+      const poll = () => {
+        if (faultWatch !== session || sim.session !== session) return;
+        if (session.faultCount !== faultsShown) renderEngineWarning(session);
+        requestAnimationFrame(poll);
+      };
+      requestAnimationFrame(poll);
+    }
+
+    /** The same artifact on a fresh session, for whichever faces are up. */
+    function restartSession() {
+      dropSession();
+      if (!sim.bytes) return;
+      if (state.dataOpen) void showData();
+      if (state.view === 'live' && state.artifact) {
+        sim.renderedHash = state.artifact.hash;
+        void buildCanvas();
+      } else {
+        void ensureSession();
+      }
+    }
+
     /** End the canvas and the session, in that order: the canvas holds the runtime the session owns. */
     function dropSession() {
+      faultWatch = null;
+      renderEngineWarning(null);
       hooks.onSessionDropped?.();
       sim.unsubscribe?.();
       sim.unsubscribe = null;
@@ -4920,11 +4995,13 @@ const groups = displayGroups(catalogue, []);
         return null;
       }
       dropSession();
+      // Read once: a reset rebuilds on the engine the session began on.
+      const engine = settings().engine;
       let session: SimSession;
       try {
         session = await SimSession.build({
           bytes,
-          load: (b) => loadSimulationRuntime(Runtime, b),
+          load: (b) => loadSimulationRuntime(Runtime, b, { engine }),
           roms,
           images,
           importedImages,
@@ -4953,6 +5030,7 @@ const groups = displayGroups(catalogue, []);
       }
       sim.session = session;
       sim.sessionBytes = bytes;
+      watchEngineFaults(session);
       hooks.onSessionReady?.();
       sim.id = revisionIds.next('session');
       sim.liveStateRevision = revisionIds.next('live-state');

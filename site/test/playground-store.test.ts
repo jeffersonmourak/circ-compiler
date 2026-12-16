@@ -253,6 +253,11 @@ describe('playground store', () => {
     expect(settings.valueFormat).toBe('hex');
     expect(settings.expandMacros).toBe(false);
     expect(normalize({ ...defaultEnvelope(), settings: { truthTableCap: 0 } }).envelope.settings.truthTableCap).toBe(1);
+    // The engine is the event engine unless the stored value names the other.
+    expect(defaultEnvelope().settings.engine).toBe('event');
+    expect(normalize({ ...defaultEnvelope(), settings: { engine: 'compiled' } }).envelope.settings.engine).toBe('compiled');
+    expect(normalize({ ...defaultEnvelope(), settings: { engine: 'fast' } }).envelope.settings.engine).toBe('event');
+    expect(normalize({ ...defaultEnvelope(), settings: {} }).envelope.settings.engine).toBe('event');
 
     // A view this code does not have falls back; the old tab names are views
     // only through the migrator, never at version 2.

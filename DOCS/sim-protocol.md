@@ -280,6 +280,12 @@ and `site/test/sim-transcripts.test.ts` replays every script in
 byte for byte. What follows is the list of differences, all of them about the
 browser having no process, no working directory and no stdin.
 
+- **The engine is a setting, not a flag.** The gear's Simulation group
+  chooses it; the event engine is the default. On the compiled engine the
+  handshake ends `engine=compiled strict=off`: the page never runs it strict,
+  so a step that meets a fault answers `ok`, the affected values read as
+  undefined, and the page shows a notice naming the place. `faults` lists
+  them, and `reset` clears both the list and the notice.
 - **The handshake prints when the session is built**, which is the first
   time the Live view, Data panel or a Truth-table action needs the compiled
   circuit's runtime, and again

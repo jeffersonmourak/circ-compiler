@@ -48,6 +48,12 @@ A second engine beside the event engine. [`../compiled-engine.md`](../compiled-e
 
 **Rationale.** Released `circ-test` bindings match the `ready` line exactly, so a field added for every session would break them against a new compiler. A client that asks for the compiled engine is new by definition and can read two more fields. `--strict` already belongs to `--truth-table`, hence the longer name. A session that is not strict answers `ok` to a step that warned, because the protocol is one reply per command; `faults` is how a client learns of it.
 
+### The playground offers the compiled engine as a setting, not strict
+
+**Decision.** The playground's settings choose the engine; the event engine is the default. The page loads the compiled engine with `selectEngine(1, 0)`. It asks `engineFaultCount()` once per animation frame, never once per clock edge, and reads the faults only when the count moves. Each is shown in a notice with the place it names. A reset builds a new runtime, which clears the notice.
+
+**Rationale.** A reader exploring a circuit is better served by a picture with some signals unknown and a sentence that says why than by a session that stops. One call a frame costs nothing beside a clock that drives hundreds of edges in the same frame. Measured in Chrome 159 on the SAP-1 count program, a cycle costs 13.8 µs on the compiled engine against 154.5 µs, and the Clock panel holds its 10 kHz maximum (9,999 Hz measured at 120 frames a second, canvas and Data panel open) where the event engine reaches about 3.9 kHz.
+
 ### `libcirc.wasm` may weigh 215,000 bytes gzipped
 
 **Decision.** The site's budget for `libcirc.wasm` rises from 204,800 to 215,000 bytes gzip (`site/scripts/build-libcirc.ts`). The raw budget, 614,400, stands.

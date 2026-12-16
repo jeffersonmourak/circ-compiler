@@ -46,7 +46,7 @@ A path through a loop has no latest bound. A step with no root input behind it (
 Two things can go wrong in a step: a ram race, and a loop that does not settle. The strict setting decides what follows.
 
 - **Strict.** The step fails. The fault names the place: the ram, or a gate inside the loop with the loop's size. The engine then refuses further work until it is rebuilt, as the event engine does when its settle budget runs out. The CLI, the sim protocol and `circ-test` run strict unless asked otherwise.
-- **Not strict.** The engine records one warning per place and continues with the affected values undefined: the loop's signals, or every ram cell the write could have reached. The playground runs this way and shows the warning.
+- **Not strict.** The engine records one warning per place and continues with the affected values undefined: the loop's signals, or every ram cell the write could have reached. The playground runs this way: it asks the runtime once a frame how many faults there are, and shows each with the place it names.
 
 The undefined-value behavior of the non-strict setting is **provisional**; see [decisions/compiled-engine.md](decisions/compiled-engine.md).
 
@@ -66,6 +66,7 @@ These are all the divergences known. The side-by-side test counts each one rathe
 | Surface | How |
 | --- | --- |
 | CLI and sim protocol | `circ-compile in.circ --sim --engine=compiled` (default `event`). Strict; `--engine-strict=off` turns that off. The handshake names the engine, and `faults` lists what it met. See [sim-protocol.md](sim-protocol.md). |
+| Playground | The gear in the footer, under Simulation. The choice is stored with the reader's settings and rebuilds the session. The page runs the compiled engine not strict and shows each fault in a notice at the foot of the view; Reset clears it. |
 | `circ-test` | `Dut.load(path, { engine: "compiled" })` in TypeScript, `Dut.loadWith(gpa, path, .{ .engine = .compiled })` in Zig; `strict` defaults to true, and `faults()` reads the list. |
 | Artifact | Copy the `circ.program.v0` section through `program_alloc`, call `selectEngine(1, strict)`, then `init`. See [wasm-api.md](wasm-api.md). |
 
@@ -77,6 +78,9 @@ Measured on the SAP-1 running its count program, one clock cycle (two steps), on
 | --- | --- | --- |
 | Native | 103 µs | 9.9 µs |
 | WebAssembly (Node 24) | 152 µs | 14.4 µs |
+| WebAssembly (Chrome 159) | 155 µs | 13.8 µs |
+
+In the playground the Clock panel drives edges for at most 8 ms of each frame. On the event engine that caps the SAP-1 near 3.9 kHz. On the compiled engine the panel holds its 10 kHz maximum.
 
 The compiled engine runs about 1,600 operations per cycle, as many as the event engine commits events. An artifact grows by its program (64 KB for the SAP-1, on 720 KB) and by the interpreter in the runtime (16 KB).
 

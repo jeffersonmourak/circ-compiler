@@ -1012,6 +1012,25 @@ hr {
 .pg-output[data-view='live'][data-canvas='true']::before { display: none; }
 .pg-live .pg-sim-note { position: absolute; top: 60px; left: 16px; z-index: 5; margin: 0; }
 .pg-live .pg-sim-note:empty { display: none; }
+/* What the compiled engine could not compute: over the view, at its foot,
+   clear of the Clock and Data cards and above the hint line. */
+.pg-engine-warning {
+  position: absolute;
+  bottom: 48px;
+  left: 16px;
+  right: 16px;
+  z-index: 6;
+  max-width: 44rem;
+  padding: 8px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  background: var(--pane-bg);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.pg-engine-warning[hidden] { display: none; }
+.pg-engine-warning ul { margin: 4px 0 0; padding-left: 1.1rem; }
 .pg-hint,
 .pg-zoom {
   position: absolute;
