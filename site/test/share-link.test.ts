@@ -338,7 +338,10 @@ describe('open panels in a link', () => {
     expect(decodeShareUi('DATA,Clock, data')).toEqual({});
     expect(decodeShareUi('data,octal,DEC,decimal')).toEqual({ data: true });
     expect(encodeShareUi({ data: true, base: 'octal' as never })).toBe('data');
-    expect(decodeShareUi('hz:0,hz:1e3,hz:-5,hz:20000,hz:abc,hz:')).toEqual({});
+    expect(decodeShareUi('hz:0,hz:1e3,hz:-5,hz:200000,hz:abc,hz:')).toEqual({});
+    // Up to the compiled engine's maximum; the panel clamps to the engine in use.
+    expect(decodeShareUi('hz:20000')).toEqual({ hz: 20000 });
+    expect(decodeShareUi('hz:100000')).toEqual({ hz: 100000 });
     expect(decodeShareUi('hz:10000,pin:9lives,pin:a-b,pin:')).toEqual({ hz: 10000 });
     expect(decodeShareUi('pin:a b,pin:<script>,data')).toEqual({ data: true });
     expect(decodeShareUi('live%2Cdata')).toEqual({ view: 'live', data: true });
@@ -350,6 +353,21 @@ describe('open panels in a link', () => {
     expect(encodeShareUi({ clock: true, pin: 'a b', hz: 1e9 })).toBe('clock');
     expect(encodeShareUi({ clock: true, hz: Number.NaN })).toBe('clock');
     expect(encodeShareUi({ view: 'sideways' as never })).toBe('');
+  });
+
+  test('the engine rides as one token, and only the compiled one is written', () => {
+    expect(encodeShareUi({ engine: 'compiled' })).toBe('compiled');
+    expect(encodeShareUi({ view: 'live', data: true, engine: 'compiled' })).toBe('live,data,compiled');
+    // The event engine is the default: a link says nothing of it.
+    expect(encodeShareUi({ engine: 'event' })).toBe('');
+    expect(encodeShareUi({ view: 'live', data: true, engine: 'event' })).toBe('live,data');
+    expect(decodeShareUi('live,data,compiled')).toEqual({ view: 'live', data: true, engine: 'compiled' });
+    expect(decodeShareUi('event')).toEqual({ engine: 'event' });
+    // An engine nobody ships, a wrong case, a key-value spelling: nothing.
+    expect(decodeShareUi('fast')).toEqual({});
+    expect(decodeShareUi('Compiled,COMPILED,engine:compiled,compiled2')).toEqual({});
+    expect(decodeShareUi('data,turbo,clock')).toEqual({ data: true, clock: true });
+    expect(encodeShareUi({ data: true, engine: 'fast' as never })).toBe('data');
   });
 
   test('a link with bad panels still opens its source', async () => {

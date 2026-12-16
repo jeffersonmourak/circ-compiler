@@ -23,8 +23,8 @@ describe('the /sap1 link', () => {
     expect(intent.src!.payload.length + intent.img!.payload.length + intent.ui!.length).toBeLessThanOrEqual(SHARE_CAP);
   });
 
-  test('opens the panels a visitor needs: Data in decimal, and Clock on the clock pin at 200 Hz', () => {
-    expect(decodeShareUi(readHash(SAP1_FRAGMENT).ui)).toEqual({ view: 'live', data: true, base: 'decimal', clock: true, pin: 'clock', hz: 200 });
+  test('opens the panels a visitor needs, on the compiled engine: Data in decimal, and Clock on the clock pin at 200 Hz', () => {
+    expect(decodeShareUi(readHash(SAP1_FRAGMENT).ui)).toEqual({ view: 'live', data: true, base: 'decimal', clock: true, pin: 'clock', hz: 200, engine: 'compiled' });
   });
 
   test('opens as the computer, root last, with the count program in the ram', async () => {

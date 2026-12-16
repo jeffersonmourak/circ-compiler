@@ -66,7 +66,7 @@ These are all the divergences known. The side-by-side test counts each one rathe
 | Surface | How |
 | --- | --- |
 | CLI and sim protocol | `circ-compile in.circ --sim --engine=compiled` (default `event`). Strict; `--engine-strict=off` turns that off. The handshake names the engine, and `faults` lists what it met. See [sim-protocol.md](sim-protocol.md). |
-| Playground | The gear in the footer, under Simulation. The choice is stored with the reader's settings and rebuilds the session. The page runs the compiled engine not strict and shows each fault in a notice at the foot of the view; Reset clears it. |
+| Playground | The gear in the footer, under Simulation. The choice is stored with the reader's settings and rebuilds the session. A share link can ask for the compiled engine with the `compiled` token of its `ui` key; that holds for the project the link opens and leaves the stored setting alone. The page runs the compiled engine not strict and shows each fault in a notice at the foot of the view; Reset clears it. |
 | `circ-test` | `Dut.load(path, { engine: "compiled" })` in TypeScript, `Dut.loadWith(gpa, path, .{ .engine = .compiled })` in Zig; `strict` defaults to true, and `faults()` reads the list. |
 | Artifact | Copy the `circ.program.v0` section through `program_alloc`, call `selectEngine(1, strict)`, then `init`. See [wasm-api.md](wasm-api.md). |
 
@@ -80,7 +80,7 @@ Measured on the SAP-1 running its count program, one clock cycle (two steps), on
 | WebAssembly (Node 24) | 152 µs | 14.4 µs |
 | WebAssembly (Chrome 159) | 155 µs | 13.8 µs |
 
-In the playground the Clock panel drives edges for at most 8 ms of each frame. On the event engine that caps the SAP-1 near 3.9 kHz. On the compiled engine the panel holds its 10 kHz maximum.
+In the playground the Clock panel drives edges for at most 8 ms of each frame. On the event engine that caps the SAP-1 near 3.9 kHz, under the panel's 10 kHz maximum. On the compiled engine the panel offers up to 100 kHz. The SAP-1 holds 30 kHz at 120 frames a second and tops out near 41 kHz, where the 8 ms are spent and the page falls to about 82 frames a second.
 
 The compiled engine runs about 1,600 operations per cycle, as many as the event engine commits events. An artifact grows by its program (64 KB for the SAP-1, on 720 KB) and by the interpreter in the runtime (16 KB).
 

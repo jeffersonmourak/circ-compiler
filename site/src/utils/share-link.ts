@@ -43,16 +43,24 @@ export interface ShareUi {
   hz?: number;
   /** The console and memory drawer. */
   drawer?: boolean;
+  /**
+   * The engine the sharer's session ran on. Unlike the rest, it is not a
+   * setting the link changes: it applies to the project the link opens and
+   * leaves the reader's stored engine alone.
+   */
+  engine?: ShareEngine;
 }
+export type ShareEngine = 'event' | 'compiled';
 export type ShareView = 'schematic' | 'live' | 'truth';
 export type ShareBase = 'hex' | 'binary' | 'decimal';
 /** The tokens are the labels on the panel's own buttons. */
 const BASE_TOKENS: Record<ShareBase, string> = { hex: 'hex', binary: 'bin', decimal: 'dec' };
 const SHARE_VIEWS: readonly ShareView[] = ['schematic', 'live', 'truth'];
-/** The Clock panel's own range (`scripts/clock.ts`); a frequency outside it
- *  was not written by a Share button. */
+/** The Clock panel's widest range (`scripts/clock.ts`, the compiled engine's);
+ *  a frequency outside it was not written by a Share button. The panel clamps
+ *  what it is given to the engine in use. */
 const UI_MIN_HZ = 0.1;
-const UI_MAX_HZ = 10_000;
+const UI_MAX_HZ = 100_000;
 const PIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HZ_TEXT = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
 const validHz = (hz: unknown): hz is number => typeof hz === 'number' && Number.isFinite(hz) && hz >= UI_MIN_HZ && hz <= UI_MAX_HZ;
@@ -72,6 +80,8 @@ export function encodeShareUi(ui: ShareUi | undefined): string {
   if (ui.pin !== undefined && PIN_NAME.test(ui.pin)) tokens.push(`pin:${ui.pin}`);
   if (validHz(ui.hz)) tokens.push(`hz:${ui.hz}`);
   if (ui.drawer) tokens.push('drawer');
+  // The event engine is every reader's default, and a link says nothing of it.
+  if (ui.engine === 'compiled') tokens.push('compiled');
   const view = ui.view !== undefined && SHARE_VIEWS.includes(ui.view) ? ui.view : null;
   if (tokens.length === 0 && (view === null || view === 'live')) return '';
   return (view ? [view, ...tokens] : tokens).join(',');
@@ -99,6 +109,7 @@ export function decodeShareUi(value: string | undefined): ShareUi {
     else if (token === 'dec') ui.base = 'decimal';
     else if (token === 'clock') ui.clock = true;
     else if (token === 'drawer') ui.drawer = true;
+    else if (token === 'compiled' || token === 'event') ui.engine = token;
     else if (token.startsWith('pin:')) {
       const name = token.slice(4);
       if (PIN_NAME.test(name)) ui.pin = name;

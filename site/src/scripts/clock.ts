@@ -5,20 +5,25 @@
 
 export const MIN_HZ = 0.1;
 export const MAX_HZ = 10_000;
+/** The compiled engine settles a cycle in a tenth of the time, so its clock
+ *  may be set higher. The event engine keeps `MAX_HZ`. */
+export const COMPILED_MAX_HZ = 100_000;
+/** The highest setting the Clock panel offers on an engine. */
+export const maxHzFor = (engine: 'event' | 'compiled'): number => (engine === 'compiled' ? COMPILED_MAX_HZ : MAX_HZ);
 export const DEFAULT_HZ = 1;
 
 /** A frame that arrives later than this is a tab that was hidden, not a
  *  backlog to work off: the clock resumes instead of catching up. */
 export const MAX_GAP_MS = 250;
 
-export const clampHz = (hz: number): number => Math.min(MAX_HZ, Math.max(MIN_HZ, hz));
+export const clampHz = (hz: number, max: number = MAX_HZ): number => Math.min(max, Math.max(MIN_HZ, hz));
 
 /** `2`, `0.5`, `2.5 Hz`, `1k`, `1.5 kHz`. Null when it is not a frequency. */
-export function parseHz(text: string): number | null {
+export function parseHz(text: string, max: number = MAX_HZ): number | null {
   const match = text.trim().toLowerCase().match(/^(\d+(?:\.\d+)?|\.\d+)\s*(k)?(?:hz)?$/);
   if (!match) return null;
   const hz = Number(match[1]) * (match[2] ? 1000 : 1);
-  return Number.isFinite(hz) && hz > 0 ? clampHz(hz) : null;
+  return Number.isFinite(hz) && hz > 0 ? clampHz(hz, max) : null;
 }
 
 /** The shortest honest spelling: `0.5`, `12`, `2.5k`. No unit. */
@@ -32,15 +37,15 @@ export function formatHz(hz: number): string {
 
 // The slider is logarithmic: a clock is tuned by ratio, not by difference.
 export const SLIDER_STEPS = 1000;
-const SPAN = Math.log(MAX_HZ / MIN_HZ);
+const span = (max: number): number => Math.log(max / MIN_HZ);
 
-export function sliderToHz(position: number): number {
+export function sliderToHz(position: number, max: number = MAX_HZ): number {
   const t = Math.min(1, Math.max(0, position / SLIDER_STEPS));
-  return clampHz(Number((MIN_HZ * Math.exp(t * SPAN)).toPrecision(3)));
+  return clampHz(Number((MIN_HZ * Math.exp(t * span(max))).toPrecision(3)), max);
 }
 
-export function hzToSlider(hz: number): number {
-  return Math.round((Math.log(clampHz(hz) / MIN_HZ) / SPAN) * SLIDER_STEPS);
+export function hzToSlider(hz: number, max: number = MAX_HZ): number {
+  return Math.round((Math.log(clampHz(hz, max) / MIN_HZ) / span(max)) * SLIDER_STEPS);
 }
 
 export interface ClockPin {
@@ -75,12 +80,13 @@ export class ClockPacer {
   private carry = 0;
   private last: number | null = null;
 
-  constructor(private hz: number) {}
+  /** `max` is the engine's ceiling; `setHz` clamps to it. */
+  constructor(private hz: number, private readonly max: number = MAX_HZ) {}
 
   get frequency(): number { return this.hz; }
 
   /** Takes effect from the next frame; the fraction already owed is kept. */
-  setHz(hz: number): void { this.hz = clampHz(hz); }
+  setHz(hz: number): void { this.hz = clampHz(hz, this.max); }
 
   /** Whole edges due at `nowMs`. The first call only starts the timer. */
   due(nowMs: number): number {

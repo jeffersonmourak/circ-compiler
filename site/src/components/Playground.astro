@@ -190,6 +190,7 @@ const groups = displayGroups(catalogue, []);
             <div><input id="pg-engine-compiled" type="radio" name="pg-engine" value="compiled" data-setting="engine" /></div>
             <label for="pg-engine-compiled">Compiled engine</label>
             <span class="pg-settings-hint">The event engine models every gate delay. The compiled engine is faster and gives settled values only.</span>
+            <span class="pg-settings-hint pg-engine-link-note" hidden>A shared link chose the engine for this project. Your own setting is unchanged; choose one here to override the link.</span>
           </fieldset>
           <fieldset class="pg-settings-group">
             <legend>Editor</legend>
@@ -492,7 +493,7 @@ const groups = displayGroups(catalogue, []);
   import { DiskFileSource, diskWorkspace, httpDiskApi } from '../scripts/disk-storage.ts';
   import {
     ClockPacer, RateMeter, DEFAULT_HZ,
-    clockable, formatHz, hzToSlider, nextLevel, parseHz, pickClockPin, sliderToHz,
+    clockable, clampHz, formatHz, hzToSlider, maxHzFor, nextLevel, parseHz, pickClockPin, sliderToHz,
   } from '../scripts/clock.ts';
   import {
     browserStorage,
@@ -865,6 +866,7 @@ const groups = displayGroups(catalogue, []);
       refreshActions: null as null | (() => void),
       /** Open a share link's panels; set once the Clock panel is declared. */
       restoreShareUi: null as null | ((value: string) => void),
+      onEngineChange: null as null | (() => void),
       shareUi: null as null | (() => ShareUi),
     };
     // `renderMemory` is a deliberate test seam alongside the two above: the
@@ -904,6 +906,8 @@ const groups = displayGroups(catalogue, []);
       restoreShareUi: (value: string) => hooks.restoreShareUi?.(value),
       shareUi: () => hooks.shareUi?.(),
       clockState: () => ({ open: clock.open, pin: clock.pin, hz: clock.hz, running: clock.running }),
+      // The engine in use may be a link's; the stored one is the reader's.
+      engineState: () => ({ inUse: engineInUse(), stored: settings().engine, session: sim.session?.engine ?? null }),
     };
 
     // ---- tabs ----
@@ -2568,6 +2572,28 @@ const groups = displayGroups(catalogue, []);
 
     // ---- settings ----
     const settings = () => store.envelope.settings;
+
+    /**
+     * The engine a share link asked for, and the project it opened. It is
+     * held here and never stored: the link runs its own project on that
+     * engine and leaves the reader's setting, and every other project, as
+     * they were. A reload, or a choice in the settings, ends it.
+     */
+    let linkEngine: { projectId: string; engine: 'event' | 'compiled' } | null = null;
+    /** The engine the active project's session runs on. */
+    const engineInUse = (): 'event' | 'compiled' =>
+      linkEngine !== null && linkEngine.projectId === store.envelope.activeId ? linkEngine.engine : settings().engine;
+    const engineRadios = Array.from(el.querySelectorAll<HTMLInputElement>('[data-setting="engine"]'));
+    const engineLinkNote = el.querySelector<HTMLElement>('.pg-engine-link-note')!;
+    /** The radios show the engine in use, which a link may have chosen. */
+    function paintEngine() {
+      const engine = engineInUse();
+      for (const radio of engineRadios) radio.checked = radio.value === engine;
+      engineLinkNote.hidden = !(linkEngine !== null && linkEngine.projectId === store.envelope.activeId);
+    }
+    // A choice in the settings is the reader's own: it ends the link's. This
+    // runs before the drawer's listener, which stores the value chosen.
+    for (const radio of engineRadios) radio.addEventListener('change', () => { linkEngine = null; });
     /** Each file retains its declaration-owned images across runtime rebuilds. */
     let romImages = new Map<string, string>();
     const imageContexts = new Map<string, {
@@ -3435,10 +3461,10 @@ const groups = displayGroups(catalogue, []);
     }
 
     mountSettingsDrawer(el, {
-      get: settings,
+      // The radios show the engine in use, which a link may have chosen.
+      get: () => ({ ...settings(), engine: engineInUse() }),
       set: (mutate) => {
         const before = settings().valueFormat;
-        const engineBefore = settings().engine;
         store.update((draft) => mutate(draft.settings));
         workbenchSettingsRevision = revisionIds.next('workbench-settings');
         observe();
@@ -3456,7 +3482,7 @@ const groups = displayGroups(catalogue, []);
         }
         // A session runs on one engine for its whole life: the other engine
         // is a new session, with the reader's pins replayed onto it.
-        if (settings().engine !== engineBefore) restartSession();
+        syncEngine();
         schedule();
       },
     });
@@ -4901,6 +4927,15 @@ const groups = displayGroups(catalogue, []);
       requestAnimationFrame(poll);
     }
 
+    /** Rebuild the session if it is not on the engine now in use, and bring
+     *  the settings and the Clock panel's range into line with that engine. */
+    function syncEngine() {
+      paintEngine();
+      const running = sim.session?.engine ?? sessionBuild?.engine ?? null;
+      if (running !== null && running !== engineInUse()) restartSession();
+      hooks.onEngineChange?.();
+    }
+
     /** The same artifact on a fresh session, for whichever faces are up. */
     function restartSession() {
       dropSession();
@@ -4948,19 +4983,20 @@ const groups = displayGroups(catalogue, []);
      * then replays the reader's pins by name. Guarded at every await by the
      * bytes: a newer artifact while this one loads wins.
      */
-    let sessionBuild: { bytes: Uint8Array; promise: Promise<SimSession | null> } | null = null;
+    let sessionBuild: { bytes: Uint8Array; engine: 'event' | 'compiled'; promise: Promise<SimSession | null> } | null = null;
     function ensureSession(): Promise<SimSession | null> {
       if (!state.simulateEnabled || !sim.bytes) return Promise.resolve(null);
       const bytes = sim.bytes;
-      if (sim.session && sim.sessionBytes === bytes) return Promise.resolve(sim.session);
-      if (sessionBuild?.bytes === bytes) return sessionBuild.promise;
-      const pending = { bytes, promise: buildSession(bytes) };
+      const engine = engineInUse();
+      if (sim.session && sim.sessionBytes === bytes && sim.session.engine === engine) return Promise.resolve(sim.session);
+      if (sessionBuild?.bytes === bytes && sessionBuild.engine === engine) return sessionBuild.promise;
+      const pending = { bytes, engine, promise: buildSession(bytes, engine) };
       sessionBuild = pending;
       const clear = () => { if (sessionBuild === pending) sessionBuild = null; };
       void pending.promise.then(clear, clear);
       return pending.promise;
     }
-    async function buildSession(bytes: Uint8Array): Promise<SimSession | null> {
+    async function buildSession(bytes: Uint8Array, engine: 'event' | 'compiled'): Promise<SimSession | null> {
       const activeId = store.envelope.activeId;
       const artifact = state.artifact;
       const roms = currentRoms().map((rom) => ({ ...rom }));
@@ -4995,8 +5031,7 @@ const groups = displayGroups(catalogue, []);
         return null;
       }
       dropSession();
-      // Read once: a reset rebuilds on the engine the session began on.
-      const engine = settings().engine;
+      // `engine` was read once: a reset rebuilds on the engine the session began on.
       let session: SimSession;
       try {
         session = await SimSession.build({
@@ -5023,7 +5058,7 @@ const groups = displayGroups(catalogue, []);
         observe();
         return null;
       }
-      if (sim.bytes !== bytes) {
+      if (sim.bytes !== bytes || engine !== engineInUse()) {
         session.destroy();
         operations.supersede(scheduled.id, null, 'new_inputs');
         return null;
@@ -5438,6 +5473,10 @@ const groups = displayGroups(catalogue, []);
     /** A frame's share of the main thread, and a cap for a circuit that settles instantly. */
     const CLOCK_FRAME_BUDGET_MS = 8;
     const CLOCK_MAX_EDGES_PER_FRAME = 4096;
+    const clockHint = el.querySelector<HTMLElement>('.pg-clock-hint')!;
+    /** The highest frequency the panel offers: the compiled engine's is
+     *  higher, because its cycle costs a tenth as much. */
+    const clockMax = (): number => maxHzFor(engineInUse());
     const clock = {
       open: false,
       pin: null as string | null,
@@ -5503,9 +5542,12 @@ const groups = displayGroups(catalogue, []);
       clockRun.dataset.running = String(clock.running);
       clockStep.disabled = clock.running;
       clockBtn.dataset.running = String(clock.running);
+      const max = clockMax();
+      clock.hz = clampHz(clock.hz, max);
+      clockHint.textContent = `0.1 Hz to ${max / 1000} kHz · one cycle is two edges`;
       if (document.activeElement !== clockHz) clockHz.value = formatHz(clock.hz);
       clockHz.removeAttribute('aria-invalid');
-      clockSlider.value = String(hzToSlider(clock.hz));
+      clockSlider.value = String(hzToSlider(clock.hz, max));
       renderClockReadout(null);
     }
 
@@ -5568,7 +5610,7 @@ const groups = displayGroups(catalogue, []);
       if (clock.running || !session || clock.pin === null) return;
       clock.running = true;
       clock.session = session;
-      clock.pacer = new ClockPacer(clock.hz);
+      clock.pacer = new ClockPacer(clock.hz, clockMax());
       clock.meter = new RateMeter();
       clock.edges = 0;
       consoleAppend([`# clock ${clock.pin}: started at ${formatHz(clock.hz)} Hz`], 'page');
@@ -5586,12 +5628,13 @@ const groups = displayGroups(catalogue, []);
     }
 
     function setClockHz(hz: number) {
+      hz = clampHz(hz, clockMax());
       clock.hz = hz;
       clock.pacer?.setHz(hz);
       // What the old setting ran at says nothing about the new one.
       if (clock.running) clock.meter = new RateMeter();
       if (document.activeElement !== clockHz) clockHz.value = formatHz(hz);
-      clockSlider.value = String(hzToSlider(hz));
+      clockSlider.value = String(hzToSlider(hz, clockMax()));
       renderClockReadout(null);
     }
 
@@ -5631,6 +5674,8 @@ const groups = displayGroups(catalogue, []);
         clock: clock.open,
         ...(clock.open ? { hz: clock.hz, ...(clock.pin !== null ? { pin: clock.pin } : {}) } : {}),
         drawer: state.view !== 'schematic' && drawer.dataset.open === 'true',
+        // The event engine is every reader's default; a link says nothing of it.
+        ...(engineInUse() === 'compiled' ? { engine: 'compiled' as const } : {}),
       };
     }
 
@@ -5639,6 +5684,13 @@ const groups = displayGroups(catalogue, []);
      *  never starts the clock: a pin and a frequency are settings, not a run. */
     function restoreShareUi(value: string) {
       const ui = decodeShareUi(value);
+      // The engine first: it sets the range the frequency below is read in.
+      // It is the one thing here that is not saved as a click would save it:
+      // it holds for the project this link opened and for nothing else.
+      if (ui.engine !== undefined && store.envelope.activeId !== null) {
+        linkEngine = ui.engine === settings().engine ? null : { projectId: store.envelope.activeId, engine: ui.engine };
+        syncEngine();
+      }
       if (ui.view !== undefined && ui.view !== state.view && !(ui.view === 'truth' && truthBlock())) showView(ui.view);
       if (ui.data && !state.dataOpen) setDataOpen(true, { focus: false });
       // The base goes through the panel's own radio, as a click on it would.
@@ -5650,12 +5702,15 @@ const groups = displayGroups(catalogue, []);
       if (ui.drawer) setDrawerOpen(true);
     }
     hooks.restoreShareUi = restoreShareUi;
+    // The range is the engine's: a setting above the event engine's maximum
+    // comes down when the session returns to it, panel open or not.
+    hooks.onEngineChange = () => { clock.hz = clampHz(clock.hz, clockMax()); if (clock.open) renderClock(); };
     hooks.shareUi = shareUi;
     clockRun.addEventListener('click', () => { if (clock.running) stopClock(); else startClock(); });
     clockStep.addEventListener('click', stepClock);
-    clockSlider.addEventListener('input', () => setClockHz(sliderToHz(Number(clockSlider.value))));
+    clockSlider.addEventListener('input', () => setClockHz(sliderToHz(Number(clockSlider.value), clockMax())));
     clockHz.addEventListener('input', () => {
-      const hz = parseHz(clockHz.value);
+      const hz = parseHz(clockHz.value, clockMax());
       if (hz === null) { clockHz.setAttribute('aria-invalid', 'true'); return; }
       clockHz.removeAttribute('aria-invalid');
       setClockHz(hz);
@@ -5687,6 +5742,10 @@ const groups = displayGroups(catalogue, []);
         operations.supersede(sim.operationId, null, 'new_inputs');
       }
       sim.bytes = bytes;
+      // Another project may be on another engine: a link's choice holds
+      // only for the project it opened.
+      paintEngine();
+      hooks.onEngineChange?.();
       // A new artifact is a new session; the reader's pins are replayed onto it
       // by name when a face next asks for it.
       if (bytes !== sim.sessionBytes) dropSession();

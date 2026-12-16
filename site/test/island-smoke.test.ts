@@ -1661,7 +1661,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       expect(island.shareUi()).toEqual(closed);
 
       // No panel state, and panel state that says nothing: the page as it was.
-      for (const value of ['', 'bogus', 'hz:99999,pin:9,DATA', '%']) {
+      for (const value of ['', 'bogus', 'hz:999999,pin:9,DATA', '%']) {
         island.restoreShareUi(value);
         expect(island.shareUi()).toEqual(closed);
       }
@@ -1704,7 +1704,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       expect(doc.querySelector('.pg-clock-run')!.textContent!.trim()).toBe('Start');
 
       // A pin the circuit does not have and a frequency out of range change nothing.
-      island.restoreShareUi('pin:nope,hz:20000,hz:0');
+      island.restoreShareUi('pin:nope,hz:200000,hz:0');
       await settle();
       expect(island.clockState()).toEqual({ open: true, pin: 'cin', hz: 200, running: false });
 
@@ -1728,6 +1728,84 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       if (expanded('.pg-data-btn')) click('.pg-data-btn');
       if (drawer.dataset.open === 'true') click('.pg-drawer-close');
       click('.pg-view-tab[data-view="live"]');
+    }
+  }));
+
+  test('a link\'s engine runs its own project and leaves the stored setting alone', async () => driveAsync(async (doc) => {
+    type Island = {
+      hooks: { onArtifact(bytes: Uint8Array | null, reason: string): void };
+      getSession(): Promise<unknown>;
+      restoreShareUi(value: string): void;
+      shareUi(): { engine?: string };
+      clockState(): { hz: number };
+      engineState(): { inUse: string; stored: string; session: string | null };
+    };
+    const island = (doc.querySelector('.pg') as unknown as { __playground: Island }).__playground;
+    const click = (selector: string) => (doc.querySelector(selector) as unknown as HTMLElement).click();
+    const checked = (id: string) => (doc.querySelector(id) as unknown as HTMLInputElement).checked;
+    const note = () => doc.querySelector('.pg-engine-link-note')!.hasAttribute('hidden');
+    const storedEngine = () => JSON.parse(lastWindow!.localStorage.getItem(STORE_KEY) ?? '{}').settings?.engine ?? 'event';
+    const settle = async () => { await island.getSession(); await new Promise((r) => setTimeout(r, 20)); };
+    const pick = (id: string) => { if (doc.querySelector('.pg-switch')!.hasAttribute('hidden')) click('.pg-crumb'); click(`.pg-switch-project[data-pick="${id}"]`); };
+    const home = doc.querySelector('.pg-switch-project[aria-current="true"]')!.getAttribute('data-pick')!;
+    // An artifact of this build: only those carry the compiled engine's program.
+    const lib = await instantiateLibcirc(readFileSync(resolve(SITE, 'public/wasm/libcirc.wasm')));
+    const built = callOp(lib, 'compile', { root: '/playground/main.circ', files: { '/playground/main.circ': 'input a, b\nand g(a = a, b = b)\noutput q(in = g.out)\n' } });
+    expect(built.status).toBe(0);
+    try {
+      island.hooks.onArtifact(built.bytes, 'compiled');
+      await settle();
+      expect(island.engineState()).toEqual({ inUse: 'event', stored: 'event', session: 'event' });
+
+      // An engine nobody ships, or one spelled wrongly, is no choice at all.
+      for (const value of ['fast', 'Compiled', 'engine:compiled', 'compiled2', '%']) {
+        island.restoreShareUi(value);
+        await settle();
+        expect(island.engineState()).toEqual({ inUse: 'event', stored: 'event', session: 'event' });
+      }
+      expect(note()).toBe(true);
+
+      // The link's engine: this project's session runs on it, the radios and
+      // a note say so, and the reader's stored setting has not moved.
+      island.restoreShareUi('compiled');
+      await settle();
+      expect(island.engineState()).toEqual({ inUse: 'compiled', stored: 'event', session: 'compiled' });
+      expect(storedEngine()).toBe('event');
+      expect(checked('#pg-engine-compiled')).toBe(true);
+      expect(note()).toBe(false);
+      expect(island.shareUi().engine).toBe('compiled');
+      // Its clock may be set above the event engine's 10 kHz.
+      island.restoreShareUi('hz:50000');
+      expect(island.clockState().hz).toBe(50000);
+
+      // Another setting changing does not disturb it.
+      click('#pg-compiler-warn-as-error');
+      click('#pg-compiler-warn-as-error');
+      expect(island.engineState().inUse).toBe('compiled');
+      expect(checked('#pg-engine-compiled')).toBe(true);
+      expect(storedEngine()).toBe('event');
+
+      // Any other project is on the reader's own engine, and coming back to
+      // the one the link opened finds the link's again.
+      pick('example:half-adder');
+      expect(island.engineState().inUse).toBe('event');
+      expect(checked('#pg-engine-event')).toBe(true);
+      expect(note()).toBe(true);
+      pick(home);
+      expect(island.engineState().inUse).toBe('compiled');
+
+      // A choice in the settings is the reader's own and ends the link's.
+      click('#pg-engine-event');
+      await settle();
+      expect(island.engineState().inUse).toBe('event');
+      expect(note()).toBe(true);
+      expect(storedEngine()).toBe('event');
+      // Back on the event engine the clock's setting comes down to its range.
+      expect(island.clockState().hz).toBe(10000);
+      expect(island.shareUi().engine).toBeUndefined();
+    } finally {
+      island.restoreShareUi('event');
+      island.restoreShareUi('hz:1');
     }
   }));
 
