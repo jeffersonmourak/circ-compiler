@@ -10,7 +10,7 @@
 // `bun --bun run build` first; the standing gate order already does.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { decodeShareImages, webStreamsCodec } from '../src/utils/share-link.ts';
+import { decodeShare, decodeShareImages, webStreamsCodec } from '../src/utils/share-link.ts';
 import { MAX_SOURCE_BYTES, STORE_KEY, buildCatalogue, defaultEnvelope } from '../src/utils/playground-store.ts';
 import { examples } from '../src/content/examples.ts';
 import { tour } from '../src/content/tour.ts';
@@ -1551,23 +1551,46 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
   test('Share copies a link and says so on the button and in the status line', async () => {
     const written: string[] = [];
     await driveAsync(async (doc) => {
+      // The test shares a project of its own, so the link depends on nothing
+      // an earlier test left behind: no kept image, and a known source.
+      const source = 'input a\noutput q(in = a)\n';
+      const previous = doc.querySelector('.pg-switch-project[aria-current="true"]')!.getAttribute('data-pick')!;
+      const click = (selector: string) => (doc.querySelector(selector) as unknown as HTMLElement).click();
+      const open = () => { if (doc.querySelector('.pg-switch')!.hasAttribute('hidden')) click('.pg-crumb'); };
       // happy-dom's clipboard is a stub; record what the island hands it.
       const nav = globalThis.navigator as unknown as { clipboard?: { writeText(t: string): Promise<void> } };
+      const savedClipboard = Object.getOwnPropertyDescriptor(nav, 'clipboard');
       Object.defineProperty(nav, 'clipboard', {
         configurable: true,
         value: { writeText: async (t: string) => { written.push(t); } },
       });
-      (doc.querySelector('.pg-share') as unknown as { click(): void }).click();
-      // The handler is async — an encode through a CompressionStream and the
-      // clipboard write — so the globals have to outlive the click.
-      await new Promise((r) => setTimeout(r, 100));
-      expect(written).toHaveLength(1);
-      // An earlier test gave this project a rom image, and the link carries it.
-      expect(written[0]).toMatch(/#src0?=[A-Za-z0-9_-]+(&img0?=[A-Za-z0-9_-]+)?$/);
-      expect(doc.querySelector('.pg-status')?.textContent).toMatch(/^Link copied \(\d+ characters\)\.$/);
-      expect(doc.querySelector('.pg-share')?.getAttribute('data-state')).toBe('done');
-      expect(doc.querySelector('.pg-share .pg-action-label')?.textContent).toBe('Copied');
-      expect((doc.querySelector('.pg-share') as unknown as { disabled: boolean }).disabled).toBe(false);
+      try {
+        open();
+        const DiskFile = lastWindow!.File;
+        const projects = doc.querySelector('.pg-switch-picker') as unknown as HTMLInputElement;
+        Object.defineProperty(projects, 'files', { configurable: true, value: [new DiskFile([source], 'share-project.circ')] });
+        projects.dispatchEvent(new Event('change', { bubbles: true }));
+        for (let i = 0; i < 100 && projects.disabled; i++) await new Promise((r) => setTimeout(r, 1));
+        expect(doc.querySelector('.pg-switch-project[aria-current="true"]')!.getAttribute('data-pick')).not.toBe(previous);
+
+        click('.pg-share');
+        // The handler is async — an encode through a CompressionStream and the
+        // clipboard write — so the globals have to outlive the click.
+        await new Promise((r) => setTimeout(r, 100));
+        expect(written).toHaveLength(1);
+        // Source alone: a project with no image makes a link with no image key.
+        expect(written[0]).toMatch(/#src0?=[A-Za-z0-9_-]+$/);
+        const hash = new URL(written[0]).hash;
+        expect(await decodeShare(hash, webStreamsCodec())).toMatchObject({ ok: true, source });
+        expect(await decodeShareImages(hash, webStreamsCodec())).toEqual({ ok: false, reason: 'no-key' });
+        expect(doc.querySelector('.pg-status')?.textContent).toBe(`Link copied (${hash.slice(hash.indexOf('=') + 1).length} characters).`);
+        expect(doc.querySelector('.pg-share')?.getAttribute('data-state')).toBe('done');
+        expect(doc.querySelector('.pg-share .pg-action-label')?.textContent).toBe('Copied');
+        expect((doc.querySelector('.pg-share') as unknown as { disabled: boolean }).disabled).toBe(false);
+      } finally {
+        if (savedClipboard) Object.defineProperty(nav, 'clipboard', savedClipboard); else delete nav.clipboard;
+        open(); click(`.pg-switch-project[data-pick="${previous}"]`);
+      }
     });
   });
 
