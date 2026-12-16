@@ -48,6 +48,12 @@ A second engine beside the event engine. [`../compiled-engine.md`](../compiled-e
 
 **Rationale.** Released `circ-test` bindings match the `ready` line exactly, so a field added for every session would break them against a new compiler. A client that asks for the compiled engine is new by definition and can read two more fields. `--strict` already belongs to `--truth-table`, hence the longer name. A session that is not strict answers `ok` to a step that warned, because the protocol is one reply per command; `faults` is how a client learns of it.
 
+### `libcirc.wasm` may weigh 215,000 bytes gzipped
+
+**Decision.** The site's budget for `libcirc.wasm` rises from 204,800 to 215,000 bytes gzip (`site/scripts/build-libcirc.ts`). The raw budget, 614,400, stands.
+
+**Rationale.** `libcirc.wasm` embeds the runtime and now builds the CHIP program for every artifact it compiles. The interpreter and the program builder brought it from 190,453 to about 207,900 bytes gzip (501,401 to about 544,000 raw). Two attempts to shrink the interpreter (one copy of the sweep, a size-optimized build of it) saved under 1 KB and were dropped. The maintainer chose to raise the budget rather than spend more time trimming now.
+
 ### A glitch on a ram clock is a known divergence
 
 **Decision.** A clock pulse that begins and ends inside one step is not detected. It is documented as a divergence.
