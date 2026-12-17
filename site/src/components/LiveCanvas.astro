@@ -38,6 +38,11 @@ interface Props {
   fit?: 'parent';
   /** Decorative, fixed-cell preview inside a gallery link. */
   thumbnail?: boolean;
+  /**
+   * Chip faces, by the name each module is imported under: what
+   * `cardFaces(source, faces)` makes of a content file's `faces`.
+   */
+  faces?: Record<string, import('../utils/module-faces.ts').FaceEntry>;
 }
 
 // Padding of 2 cells: the value chip above a pin reaches 1.42 cells over its
@@ -55,12 +60,14 @@ const {
   link,
   fit,
   thumbnail = false,
+  faces,
 } = Astro.props;
 const wasmHref = url(`/wasm/${wasm}`);
 // Serialised into the markup rather than passed to the script: the script is
 // hoisted and shared by every canvas on the page, so per-canvas data has to
 // travel on the element.
 const memoryAttr = memory && Object.keys(memory).length > 0 ? JSON.stringify(memory) : undefined;
+const facesAttr = faces && Object.keys(faces).length > 0 ? JSON.stringify(faces) : undefined;
 ---
 <div
   class="lc"
@@ -68,6 +75,7 @@ const memoryAttr = memory && Object.keys(memory).length > 0 ? JSON.stringify(mem
   data-circ-cell={cell.toString()}
   data-circ-padding={padding.toString()}
   data-circ-memory={memoryAttr}
+  data-circ-faces={facesAttr}
   data-circ-autorun={autoRun ? '' : undefined}
   data-circ-fit={fit}
   data-circ-values={values ? '' : undefined}
@@ -133,6 +141,22 @@ const memoryAttr = memory && Object.keys(memory).length > 0 ? JSON.stringify(mem
    *  a click and the observer — so without this a card that scrolls into view
    *  as it is clicked builds two canvases and leaks the first. */
   const starting = new WeakSet<HTMLElement>();
+
+  /**
+   * The card's chip faces as canvas options, or none. The faces module is
+   * fetched only by a card that has faces.
+   */
+  async function cardFaceOptions(container: HTMLElement) {
+    const text = container.dataset.circFaces;
+    if (!text) return {};
+    try {
+      const { attachmentOf, normalizeModuleFaces } = await import('../utils/module-faces.ts');
+      const faces = normalizeModuleFaces(JSON.parse(text));
+      return { faces: (chip: { subcircuit: string }) => attachmentOf(faces[chip.subcircuit]) ?? undefined };
+    } catch {
+      return {};
+    }
+  }
 
   /**
    * Put the card's images into a freshly built circuit.
@@ -216,6 +240,7 @@ const memoryAttr = memory && Object.keys(memory).length > 0 ? JSON.stringify(mem
         // Two free rows between stacked boxes: the value chip above a pin
         // needs the second one, or it lands on the box above.
         layoutOptions: { rowGutter: 2 },
+        ...(await cardFaceOptions(container)),
       });
       await applyMemory(container, view);
       refreshValues();

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 export type Doc = {
   /** Stable public knowledge/document identity. */
-  key: 'language' | 'getting-started' | 'circuit-format' | 'wasm-api' | 'preview' | 'sim-protocol' | 'compiled-engine' | 'agent-playground';
+  key: 'language' | 'getting-started' | 'circuit-format' | 'wasm-api' | 'preview' | 'sim-protocol' | 'compiled-engine' | 'chip-faces' | 'agent-playground';
   /** Filename inside `../../DOCS/`, relative path. */
   src: string;
   /** Output path under `src/pages/` (drives the HTML route). */
@@ -63,6 +63,13 @@ export const docs: Doc[] = [
     dst: 'reference/compiled-engine.md',
     title: 'The Compiled Engine',
     description: 'The faster engine that gives settled values only: what it computes, its faults, and where it differs from the event engine.',
+  },
+  {
+    key: 'chip-faces',
+    src: 'chip-faces.md',
+    dst: 'reference/chip-faces.md',
+    title: 'Chip Faces',
+    description: 'Show a module on the Live canvas as a display: the three faces, attaching one, the port map, and share links.',
   },
   {
     key: 'agent-playground',

@@ -15,7 +15,7 @@ import type { SimulationPort } from '../playground-controller.ts';
 import { getSimulationDescriptor, prepareSimulationDescriptor, driveDescriptor, resetDescriptor, readMemoryDescriptor, updateMemoryDescriptor, setMemoryPreloadDescriptor, simulationHandlers } from './simulation.ts';
 import { getVerificationDescriptor, runVerificationDescriptor, verificationHandlers } from './verification.ts';
 import { getSchematicDescriptor, getTopologyDescriptor, getTruthTableDescriptor, inspectionHandlers, requestSchematicDescriptor, requestTruthTableDescriptor } from './inspection.ts';
-import { highlightDescriptor, setViewDescriptor, setWorkbenchSettingsDescriptor, workbenchHandlers } from './workbench.ts';
+import { highlightDescriptor, setModuleFaceDescriptor, setViewDescriptor, setWorkbenchSettingsDescriptor, workbenchHandlers } from './workbench.ts';
 import { createShareLinkDescriptor, downloadArtifactDescriptor, downloadMemoryDescriptor, exportHandlers, exportSourceDescriptor, getTranscriptDescriptor } from './exports.ts';
 import type { HandoffPort, InspectionPort, WorkbenchPort } from '../playground-controller.ts';
 
@@ -96,6 +96,7 @@ export function installPageApi(el: HTMLElement, options: InstallPageApiOptions):
     { descriptor: requestTruthTableDescriptor, handler: inspection.requestTruth },
     { descriptor: getTruthTableDescriptor, handler: inspection.getTruth },
     { descriptor: setWorkbenchSettingsDescriptor, handler: workbench.settings },
+    { descriptor: setModuleFaceDescriptor, handler: workbench.moduleFace },
     { descriptor: setViewDescriptor, handler: workbench.view },
     { descriptor: highlightDescriptor, handler: workbench.highlight },
     { descriptor: exportSourceDescriptor, handler: exports.source },

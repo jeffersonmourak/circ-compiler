@@ -11,6 +11,7 @@
 import type { DecodeResult, HashIntent, ShareKey } from './share-link.ts';
 import { normalizeEditorPreferences, type EditorPreferences } from './editor-preferences.ts';
 import { normalizeSourceImages, type SourceImages } from './source-images.ts';
+import { normalizeModuleFaces, type FaceEntry, type ModuleFaces } from './module-faces.ts';
 /** The content owns the tier vocabulary; this module only maps it to a
  *  heading. A type import is erased, so the store still pulls no content
  *  into the playground bundle. */
@@ -119,6 +120,8 @@ export interface PanelPos { x: number; y: number }
 
 export interface PlaygroundEnvelope {
   sourceImages: SourceImages;
+  /** The chip face each module file wears, keyed as `sourceImages` is. */
+  moduleFaces: ModuleFaces;
   version: number;
   scratch: ScratchProject[];
   activeId: PickId | null;
@@ -193,6 +196,7 @@ export function normalizeTruthTableCap(value: unknown): number {
 export function defaultEnvelope(): PlaygroundEnvelope {
   return {
     sourceImages: {},
+    moduleFaces: {},
     version: STORE_VERSION,
     scratch: [],
     activeId: null,
@@ -368,6 +372,7 @@ export function normalize(raw: unknown): { envelope: PlaygroundEnvelope; note: S
   return {
     envelope: {
       sourceImages: normalizeSourceImages(body.sourceImages),
+      moduleFaces: normalizeModuleFaces(body.moduleFaces),
       version: STORE_VERSION,
       scratch,
       activeId,
@@ -668,11 +673,13 @@ export interface CatalogueItem {
   label: string;
   group: CatalogueGroup;
   source: string;
+  /** The chip faces the content gives its module files, by file name. */
+  faces?: Record<string, FaceEntry>;
 }
 
 export function buildCatalogue(
-  examples: readonly { slug: string; title: string; level: ExampleLevel; source: string }[],
-  tour: readonly { title: string; source: string }[],
+  examples: readonly { slug: string; title: string; level: ExampleLevel; source: string; faces?: Record<string, FaceEntry> }[],
+  tour: readonly { title: string; source: string; faces?: Record<string, FaceEntry> }[],
 ): CatalogueItem[] {
   // Grouped by level rather than taken in file order, so the catalogue stays
   // tiered even if the content array is ever reordered.
@@ -684,6 +691,7 @@ export function buildCatalogue(
         label: e.title,
         group: GROUP_OF_LEVEL[level],
         source: e.source,
+        ...(e.faces ? { faces: e.faces } : {}),
       }));
   return [
     ...tier('intro'),
@@ -694,6 +702,7 @@ export function buildCatalogue(
       label: `${i + 1}. ${t.title}`,
       group: 'Tour' as const,
       source: t.source,
+      ...(t.faces ? { faces: t.faces } : {}),
     })),
   ];
 }

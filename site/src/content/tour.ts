@@ -10,6 +10,8 @@ export interface TourStep {
   prose: string;
   source: string;
   preview: string;
+  /** The chip face each module file wears, by file name (see `Example.faces`). */
+  faces?: Record<string, import('../utils/module-faces.ts').FaceEntry>;
 }
 
 export const tour: TourStep[] = [

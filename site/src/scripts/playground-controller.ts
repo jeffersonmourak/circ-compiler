@@ -23,7 +23,7 @@ export interface AuthoringPort {
 export type SimulationPort = Pick<PlaygroundController,
   'getSimulation' | 'prepareSimulation' | 'drive' | 'reset' | 'readMemory' | 'updateMemory' | 'setMemoryPreload' | 'runVerification' | 'getVerification'>;
 export type InspectionPort = Pick<PlaygroundController, 'requestSchematic' | 'getSchematic' | 'getTopology' | 'requestTruthTable' | 'getTruthTable'>;
-export type WorkbenchPort = Pick<PlaygroundController, 'setWorkbenchSettings' | 'setView' | 'highlight'>;
+export type WorkbenchPort = Pick<PlaygroundController, 'setWorkbenchSettings' | 'setModuleFace' | 'setView' | 'highlight'>;
 export type HandoffPort = Pick<PlaygroundController, 'exportSource' | 'createShareLink' | 'downloadArtifact' | 'downloadMemory' | 'getTranscript'>;
 
 function cloneStatus(status: PlaygroundStatus): PlaygroundStatus {
@@ -99,6 +99,7 @@ export class PlaygroundControllerImpl implements PlaygroundController {
   requestTruthTable(input: Parameters<PlaygroundController['requestTruthTable']>[0]) { return this.inspect('requestTruthTable', input); }
   getTruthTable(input: Parameters<PlaygroundController['getTruthTable']>[0]) { return this.inspect('getTruthTable', input); }
   setWorkbenchSettings(input: Parameters<PlaygroundController['setWorkbenchSettings']>[0]) { return this.control('setWorkbenchSettings', input); }
+  setModuleFace(input: Parameters<PlaygroundController['setModuleFace']>[0]) { return this.control('setModuleFace', input); }
   setView(input: Parameters<PlaygroundController['setView']>[0]) { return this.control('setView', input); }
   highlight(input: Parameters<PlaygroundController['highlight']>[0]) { return this.control('highlight', input); }
   exportSource(input: Parameters<PlaygroundController['exportSource']>[0]) { return this.handOff('exportSource', input); }

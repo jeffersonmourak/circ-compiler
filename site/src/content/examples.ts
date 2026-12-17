@@ -18,6 +18,8 @@
  *  shallow end and see where the deep end is. */
 export type ExampleLevel = 'intro' | 'medium' | 'advanced';
 
+import type { FaceEntry } from '../utils/module-faces.ts';
+
 export interface Example {
   slug: string;
   title: string;
@@ -38,6 +40,12 @@ export interface Example {
    * sixteen unknowns and demonstrates nothing.
    */
   memory?: Record<string, string>;
+  /**
+   * The chip face each module file wears, by file name: the gallery's live
+   * card and the playground both draw it. A reader's own choice in the
+   * playground overrides it.
+   */
+  faces?: Record<string, FaceEntry>;
 }
 
 export const examples: Example[] = [

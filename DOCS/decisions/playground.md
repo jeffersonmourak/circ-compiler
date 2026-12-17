@@ -442,3 +442,54 @@ The entries below record the decisions of the playground-v2 initiative (the site
 **Rationale.** A terminal under a different program is a different terminal; a log that carried one circuit's pins into another's would read as one session that never was. Within a project the reader is still working on the same circuit, and the log of their edits is worth keeping.
 
 **Alternatives.** Clearing on every recompile (the history of a debugging session gone with each keystroke); keeping everything (the human's review found it read as one long session).
+
+### A face is attached to a module file, beside the project
+
+**Decision.** A chip face is stored in the playground envelope as `moduleFaces`, keyed by project and file with the key kept images use (`sourceImageKey`). Each entry holds the face name, an optional port map, options, and `off`. Nothing is written into the `.circ` source or the artifact. `site/src/utils/module-faces.ts` owns the shape and `site/src/scripts/chip-faces.ts` the section, the canvas hook and the agent operation. The three faces are the renderer's (`circ-renderer/faces`), chosen by name.
+
+**Rationale.** A face is a way of looking at a module, not a fact about the circuit: the same file compiles to the same bytes with or without one. Keying by file makes every chip of a module agree and lets the face follow the file through duplicate, fork, rename and delete by the path kept images already take.
+
+**Alternatives.** A pragma or comment in the source (the language would carry a rendering concern, and every tool would have to skip it); binding by instance (two chips of one module could disagree, and a face would be lost when an instance is renamed); a separate storage key (a second thing to migrate and trim).
+
+**Known remainder.** A face on a nested module is not visible yet: the Live canvas collapses a module instantiated by the entry file and does not draw what is inside it. A screen backed by a memory and a face drawn by the reader's code are not built; the entry's `options` and the face name are open so that either can be added without a new shape.
+
+### Face on and off is one switch per module
+
+**Decision.** `off` belongs to the file's entry. The Show control in the Chip faces section and a double-click on any chip of the module both set it, and every chip of the module follows through `setFaceShown`. A face that is off stays attached on the canvas, hidden, so that a double-click brings it back.
+
+**Rationale.** A double-click is not discoverable, so the section needs a control, and the two must be one switch or they will disagree. The renderer toggles one chip; the stored state is per file; the controller reconciles them after every layout.
+
+**Alternatives.** Per-chip state (nowhere to store it that survives a recompile, since chip ids are layout ids); detaching on off (the double-click could not turn it back on).
+
+### The face key of a share link is plain text
+
+**Decision.** A Share link carries faces as `&face=<file>:<face>[,<token>…][;…]`, where a token is `<face port>~<module port>`, `<option>=<value>` or `off`. Files and tokens are sorted, file names are percent-encoded, and an option at its default is omitted. The text counts toward the 8192-character cap. An empty text adds no key, so a link with no faces is byte-identical to the link made before faces existed. The decoder ignores an unknown face, file, port or option and never fails the link.
+
+**Rationale.** The text is short enough that compression would lengthen it, and a reader can write it by hand. Sorting and omitting defaults make one project yield one link. Ignoring the unknown lets a link made by a later build open in an earlier one.
+
+**Alternatives.** Folding faces into the compressed source payload (changes every existing link's bytes and hides the faces from a reader); JSON in the fragment (three times the characters after encoding); an error for an unknown face (a link would stop opening when a face is renamed).
+
+### Content declares faces by file; a reader's choice overrides them
+
+**Decision.** An example or tour step may carry `faces`, keyed by file name. The playground uses them as defaults for that project, and a fork copies them. A reader who removes a content face stores the entry `{ face: 'none' }`, which holds the default off. A docs live card receives its faces keyed by import name (`cardFaces`), since a card has no project.
+
+**Rationale.** A shipped example must be able to show a display with no stored state, and the reader must still be able to take it off; without the marker the default would return on the next read.
+
+**Alternatives.** Seeding the store on first open (a write on a read, and the content could never change the face afterwards).
+
+### The site's chip skin draws the face inside a plain shell
+
+**Decision.** `circ-skins.mjs` draws a chip that shows a face as its outline with no header band, instance name or port names, and hands the inner rectangle to the face.
+
+**Rationale.** The renderer's default skin does this for its own chip; the site overrides that skin, so it must do the same or the header band is painted across the display.
+
+**Alternatives.** Drawing the face under the header (the display is cut off and the box is no smaller).
+
+### A face that cannot bind keeps the plain box, and its message stays under it
+
+**Decision.** A chip whose face cannot bind is laid out as if it had no face. The site's skin asks the canvas for the ring alone (`drawProblem`, clipped to the box) and writes the reason itself on a plate beneath the box, wrapped to the box's width and capped at 56 screen pixels of height. After any face change that does not come from a double-click on a chip, the page fits the circuit again; a double-click keeps the reader's view unless they have not moved it.
+
+**Rationale.** The canvas centres the reason on one line under the box. The grid has no margin beyond its last chip, so a narrow chip in the last column lost the end of its message off the canvas. The box is always on the grid, so a plate no wider than the box is too. A change made in the settings can resize a chip the reader is not looking at, and the old view was fitted to a grid that no longer exists.
+
+**Alternatives.** Changing the canvas's own plate in circ-renderer (the right home, and a follow-up: it needs a renderer release and a pin bump); widening the chip to hold the message (the box would no longer be its plain size); refitting after a double-click too (the view would jump under the reader's pointer).
+

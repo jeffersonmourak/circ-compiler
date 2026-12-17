@@ -12,6 +12,11 @@
 // plain text: `&ui=live,data,dec,clock,pin:clock,hz:200`. It counts toward the cap
 // with the rest. A link without it opens as a link always has.
 //
+// A project whose modules wear chip faces adds a fourth key, also plain text:
+// `&face=digit.circ:seven-segment;count.circ:number,value~q`. The text is
+// written and read by `module-faces.ts`; here it is carried and counted. A
+// link with no faces has no such key and is the link it always was.
+//
 // The codec is injected rather than reached for, so a test can exercise both
 // paths: `CompressionStream` is undefined under bun, and a test supplies a
 // `node:zlib` codec instead. Nothing here throws — every failure is a value,
@@ -200,7 +205,7 @@ export function fromBase64Url(s: string): Uint8Array | null {
 }
 
 export type EncodeResult =
-  | { ok: true; key: ShareKey; payload: string; fragment: string; chars: number; imageChars: number; uiChars: number }
+  | { ok: true; key: ShareKey; payload: string; fragment: string; chars: number; imageChars: number; uiChars: number; faceChars: number }
   | { ok: false; reason: 'too-large'; key: ShareKey; chars: number; cap: number };
 
 export type ImageDecodeResult =
@@ -234,8 +239,9 @@ async function pack(text: string, codec?: DeflateCodec | null): Promise<{ deflat
 
 /**
  * `images` are the project's kept memory images, by file name. They ride in a
- * second key, and `ui` is the sharer's open panels, in a third. `chars` counts
- * all three, because the cap is on the link.
+ * second key, and `ui` is the sharer's open panels, in a third. `faces` is the
+ * project's chip faces, already as text (`encodeShareFaces`), in a fourth.
+ * `chars` counts all four, because the cap is on the link.
  */
 export async function encodeShare(
   source: string,
@@ -243,6 +249,7 @@ export async function encodeShare(
   cap: number = SHARE_CAP,
   images?: ShareImages,
   ui?: ShareUi,
+  faces: string = '',
 ): Promise<EncodeResult> {
   const src = await pack(source, codec);
   const key: ShareKey = src.deflated ? 'src' : 'src0';
@@ -250,10 +257,10 @@ export async function encodeShare(
   const img = tidy ? await pack(JSON.stringify(tidy), codec) : null;
   const imageChars = img ? img.payload.length : 0;
   const panels = encodeShareUi(ui);
-  const chars = src.payload.length + imageChars + panels.length;
+  const chars = src.payload.length + imageChars + panels.length + faces.length;
   if (chars > cap) return { ok: false, reason: 'too-large', key, chars, cap };
-  const tail = (img ? `&${img.deflated ? 'img' : 'img0'}=${img.payload}` : '') + (panels ? `&ui=${panels}` : '');
-  return { ok: true, key, payload: src.payload, fragment: `#${key}=${src.payload}${tail}`, chars, imageChars, uiChars: panels.length };
+  const tail = (img ? `&${img.deflated ? 'img' : 'img0'}=${img.payload}` : '') + (panels ? `&ui=${panels}` : '') + (faces ? `&face=${faces}` : '');
+  return { ok: true, key, payload: src.payload, fragment: `#${key}=${src.payload}${tail}`, chars, imageChars, uiChars: panels.length, faceChars: faces.length };
 }
 
 /**
@@ -272,6 +279,8 @@ export interface HashIntent {
   pick?: string;
   /** The sharer's open panels, as written; `decodeShareUi` reads it. */
   ui?: string;
+  /** The project's chip faces, as written; `decodeShareFaces` reads it. */
+  face?: string;
   /** Present but unrecognised; still owed a fall-through note. */
   unknown?: readonly string[];
 }
@@ -295,6 +304,7 @@ export function readHash(hash: string): HashIntent {
     else if (name === 'img0') img0 = value;
     else if (name === 'pick') intent.pick = decodeURIComponent(value);
     else if (name === 'ui') intent.ui = value;
+    else if (name === 'face') intent.face = value;
     else unknown.push(name);
   }
   // `#src=` wins; `#src0=` only fills in when it is absent.
