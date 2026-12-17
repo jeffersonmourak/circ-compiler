@@ -94,6 +94,8 @@ export interface LayoutState {
   /** The Bench column, in CSS pixels. Intent, like the source column's:
    *  clamped on render, never on commit. */
   benchWidth: number;
+  /** True while the reader has put the source column away (wide layout only). */
+  sourceHidden: boolean;
 }
 export const DEFAULT_SOURCE_WIDTH = 480;
 export const DEFAULT_BENCH_WIDTH = 288;
@@ -214,7 +216,7 @@ export function defaultEnvelope(): PlaygroundEnvelope {
     scratch: [],
     activeId: null,
     activeFile: null,
-    layout: { sourceWidth: DEFAULT_SOURCE_WIDTH, ratios: {}, benchWidth: DEFAULT_BENCH_WIDTH },
+    layout: { sourceWidth: DEFAULT_SOURCE_WIDTH, ratios: {}, benchWidth: DEFAULT_BENCH_WIDTH, sourceHidden: false },
     settings: defaultSettings(),
     editor: normalizeEditorPreferences(undefined),
     view: 'live',
@@ -410,6 +412,7 @@ export function normalize(raw: unknown): { envelope: PlaygroundEnvelope; note: S
         sourceWidth: normalizeSourceWidth(isObject(body.layout) ? body.layout.sourceWidth : null),
         ratios: normalizeRatios(isObject(body.layout) ? body.layout.ratios : null),
         benchWidth: normalizeBenchWidth(isObject(body.layout) ? body.layout.benchWidth : null),
+        sourceHidden: isObject(body.layout) && body.layout.sourceHidden === true,
       },
       settings: normalizeSettings(body.settings),
       editor: normalizeEditorPreferences(body.editor),
