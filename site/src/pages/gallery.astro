@@ -1,11 +1,16 @@
 ---
+import { statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { Code } from 'astro:components';
 import Base from '../layouts/Base.astro';
-import CodePreview from '../components/CodePreview.astro';
 import OpenInPlayground from '../components/OpenInPlayground.astro';
 import LiveCanvas from '../components/LiveCanvas.astro';
 import { examples, type ExampleLevel } from '../content/examples.ts';
 import { cardFaces } from '../utils/module-faces.ts';
-import { GITHUB_REPO, GITHUB_PUBLIC } from '../utils/url.ts';
+import { circLang } from '../utils/circ-lang.mjs';
+import { shikiThemes } from '../utils/shiki-themes.mjs';
+import { url } from '../utils/url.ts';
+import { GALLERY_TAGS, factsLine, factsOf, sizeLabel, tagsOf } from '../scripts/gallery.ts';
 
 // Three tiers, shallow end first. Each carries a one-line brief so a reader
 // landing mid-page knows what they are looking at without scrolling back up.
@@ -23,41 +28,290 @@ const TIERS: { level: ExampleLevel; title: string; blurb: string }[] = [
   {
     level: 'advanced',
     title: 'Advanced',
-    blurb: 'Where width, state, and macros meet — multi-bit arithmetic, feedback, and memory.',
+    blurb: 'Where width, state, and macros meet: multi-bit arithmetic, feedback, and memory.',
   },
 ];
-const tiers = TIERS.map((t) => ({ ...t, items: examples.filter((e) => e.level === t.level) })).filter(
+
+/** The artifact's size, read from the file the button downloads. */
+function wasmSize(name: string): string | null {
+  try {
+    return sizeLabel(statSync(fileURLToPath(new URL(`../../public/wasm/${name}`, import.meta.url))).size);
+  } catch {
+    return null;
+  }
+}
+
+/** A lede's `code` spans, as the text between them. */
+const ledeParts = (lede: string) => lede.split('`').map((text, i) => ({ text, code: i % 2 === 1 }));
+const plain = (lede: string) => lede.replaceAll('`', '');
+
+const cards = examples.map((ex) => {
+  const tags = tagsOf(ex.slug, ex.source);
+  return {
+    ex,
+    tags,
+    facts: factsLine(factsOf(ex.source)),
+    size: ex.wasm ? wasmSize(ex.wasm) : null,
+    text: `${ex.title} ${plain(ex.lede)} ${ex.slug} ${tags.join(' ')}`.toLowerCase(),
+  };
+});
+const tiers = TIERS.map((t) => ({ ...t, items: cards.filter((c) => c.ex.level === t.level) })).filter(
   (t) => t.items.length > 0,
 );
+// A tag no circuit carries is not offered.
+const tags = GALLERY_TAGS.filter((tag) => cards.some((c) => c.tags.includes(tag)));
 ---
 <Base
   title="Gallery — circ"
-  description="A collection of circ circuits. Source on the left, the --preview ASCII schematic on the right, and a live interactive simulator where available."
+  description="Circuits written in circ that you can read, run and open in the playground: source, the --preview schematic, and a live simulation for each."
 >
-  <h1>Gallery</h1>
+  <div class="gal" data-total={cards.length}>
+    <h1>Gallery</h1>
+    <p class="gal-intro">
+      Circuits you can read, run and open in the playground. They come in three tiers, from one
+      language feature at a time up to memory and feedback.
+    </p>
 
-  <p class="examples-intro">
-      A collection of interactive <i><strong>circ</strong>uit</i> examples in three tiers: an
-    <a href="#intro">introduction</a> that adds one language feature at a time,
-    the <a href="#medium">building blocks</a> those primitives compose into, and
-    <a href="#advanced">advanced</a> circuits where width, state, and macros meet.
-  </p>
-
-  {tiers.map((tier) => (
-  <section class="examples-tier">
-    <h2 id={tier.level}>{tier.title}</h2>
-    <p class="muted examples-tier-blurb">{tier.blurb}</p>
-    <div class="examples-grid">
-    {tier.items.map((ex) => (
-      <article class="example-card" id={ex.slug}>
-        <h3>{ex.title}</h3>
-        <p class="lede">{ex.lede}</p>
-        <CodePreview source={ex.source} preview={ex.preview} />
-        <OpenInPlayground id={`example:${ex.slug}`} />
-        {ex.wasm && <LiveCanvas wasm={ex.wasm} memory={ex.memory} faces={cardFaces(ex.source, ex.faces)} autoRun />}
-      </article>
-    ))}
+    <div class="gal-tools" role="search">
+      <label class="gal-search">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+        <input type="search" placeholder="Search circuits" aria-label="Search circuits" autocomplete="off" spellcheck="false" />
+      </label>
+      <div class="gal-chips" role="group" aria-label="Tier">
+        <button type="button" class="gal-chip" data-level="all" aria-pressed="true">All <span>{cards.length}</span></button>
+        {tiers.map((tier) => (
+          <button type="button" class="gal-chip" data-level={tier.level} aria-pressed="false">{tier.title} <span>{tier.items.length}</span></button>
+        ))}
+      </div>
+      <div class="gal-chips" role="group" aria-label="Feature">
+        {tags.map((tag) => (
+          <button type="button" class="gal-chip" data-tag={tag} aria-pressed="false">{tag}</button>
+        ))}
+      </div>
+      <span class="gal-count" role="status">{cards.length} circuits</span>
     </div>
-  </section>
-  ))}
+
+    <p class="gal-empty" hidden>
+      No circuit matches. <button type="button" class="gal-clear">Clear search and filters</button>
+    </p>
+
+    {tiers.map((tier) => (
+    <section class="gal-tier" data-level={tier.level}>
+      <header class="gal-tier-head">
+        <h2 id={tier.level}>{tier.title}</h2>
+        <span class="gal-tier-count">{tier.items.length}</span>
+        <p>{tier.blurb}</p>
+      </header>
+      <div class="gal-grid">
+      {tier.items.map(({ ex, tags, facts, size, text }) => (
+        <Fragment>
+        <article class="gal-card" id={ex.slug} data-level={ex.level} data-tags={tags.join(',')} data-text={text}>
+          <div class="gal-thumb">
+            {ex.wasm && <LiveCanvas wasm={ex.wasm} memory={ex.memory} faces={cardFaces(ex.source, ex.faces)} cell={10} thumbnail autoRun />}
+          </div>
+          <div class="gal-card-body">
+            <h3>{ex.title}</h3>
+            <p class="gal-lede">{plain(ex.lede)}</p>
+            <div class="gal-meta">
+              <span>{facts}</span>
+              {tags.map((tag) => <span class="gal-tag">{tag}</span>)}
+            </div>
+            <div class="gal-card-foot">
+              <OpenInPlayground id={`example:${ex.slug}`} class="gal-open" />
+              <button type="button" class="gal-expand" aria-expanded="false" aria-controls={`gal-x-${ex.slug}`}>
+                <span class="gal-expand-label">Expand</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+              </button>
+            </div>
+          </div>
+        </article>
+        <section class="gal-x" id={`gal-x-${ex.slug}`} data-for={ex.slug} aria-label={`${ex.title}, expanded`} hidden>
+          <div class="gal-x-head">
+            <div class="gal-x-title">
+              <h3>{ex.title}</h3>
+              <p>{ledeParts(ex.lede).map((part) => (part.code ? <code>{part.text}</code> : part.text))}</p>
+            </div>
+            <div class="gal-x-actions">
+              {ex.wasm && (
+                <a class="gal-btn" href={url(`/wasm/${ex.wasm}`)} download={ex.wasm}>
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
+                  .wasm{size && ` · ${size}`}
+                </a>
+              )}
+              <OpenInPlayground id={`example:${ex.slug}`} class="gal-btn gal-btn-primary" />
+              <span class="gal-x-nav">
+                <button type="button" class="gal-icon" data-step="-1" aria-label="Previous circuit"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg></button>
+                <button type="button" class="gal-icon" data-step="1" aria-label="Next circuit"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
+                <button type="button" class="gal-icon gal-x-close" aria-label="Collapse"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+              </span>
+            </div>
+          </div>
+          <div class="gal-x-body">
+            <div class="gal-x-live">
+              {ex.wasm && <LiveCanvas wasm={ex.wasm} memory={ex.memory} faces={cardFaces(ex.source, ex.faces)} values="chips" autoRun />}
+            </div>
+            <div class="gal-x-text">
+              <figure class="gal-pane">
+                <figcaption>source · main.circ <button type="button" class="gal-copy" data-copy="source">Copy</button></figcaption>
+                <Code code={ex.source.trim()} lang={circLang as any} themes={shikiThemes as any} defaultColor={false} />
+              </figure>
+              <figure class="gal-pane gal-pane-preview">
+                <figcaption>circ-compile --preview <button type="button" class="gal-copy" data-copy="preview">Copy</button></figcaption>
+                <pre><code>{ex.preview.replace(/^\n+|\n+$/g, '')}</code></pre>
+              </figure>
+            </div>
+          </div>
+        </section>
+        </Fragment>
+      ))}
+      </div>
+    </section>
+    ))}
+  </div>
 </Base>
+
+<script>
+  // Search, filters and the one expanded card. Everything a card shows is in
+  // the markup already; this only hides, reveals and moves focus.
+  import { NO_FILTER, countLabel, isFiltered, matchesCard, neighbour, type GalleryFilter } from '../scripts/gallery.ts';
+
+  const root = document.querySelector<HTMLElement>('.gal');
+  if (root) {
+    const total = Number(root.dataset.total);
+    const cards = Array.from(root.querySelectorAll<HTMLElement>('.gal-card'));
+    const panelOf = (slug: string) => root.querySelector<HTMLElement>(`.gal-x[data-for="${CSS.escape(slug)}"]`);
+    const cardOf = (slug: string) => cards.find((card) => card.id === slug) ?? null;
+    const search = root.querySelector<HTMLInputElement>('.gal-search input')!;
+    const count = root.querySelector<HTMLElement>('.gal-count')!;
+    const empty = root.querySelector<HTMLElement>('.gal-empty')!;
+    const levelChips = Array.from(root.querySelectorAll<HTMLButtonElement>('.gal-chip[data-level]'));
+    const tagChips = Array.from(root.querySelectorAll<HTMLButtonElement>('.gal-chip[data-tag]'));
+
+    let filter: GalleryFilter = { ...NO_FILTER };
+    let open: string | null = null;
+    const shown = () => cards.filter((card) => !card.hidden).map((card) => card.id);
+
+    function reflectNav() {
+      if (!open) return;
+      const panel = panelOf(open);
+      const list = shown();
+      panel?.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((btn) => {
+        btn.disabled = neighbour(list, open!, Number(btn.dataset.step) as 1 | -1) === null;
+      });
+    }
+
+    function setOpen(slug: string | null, opts: { focus?: boolean; scroll?: boolean } = {}) {
+      if (open && open !== slug) {
+        const was = cardOf(open);
+        const panel = panelOf(open);
+        if (panel) panel.hidden = true;
+        was?.removeAttribute('data-open');
+        was?.querySelector('.gal-expand')?.setAttribute('aria-expanded', 'false');
+        const label = was?.querySelector('.gal-expand-label');
+        if (label) label.textContent = 'Expand';
+      }
+      open = slug;
+      if (!slug) return;
+      const card = cardOf(slug);
+      const panel = panelOf(slug);
+      if (!card || !panel) { open = null; return; }
+      panel.hidden = false;
+      card.setAttribute('data-open', '');
+      card.querySelector('.gal-expand')?.setAttribute('aria-expanded', 'true');
+      const label = card.querySelector('.gal-expand-label');
+      if (label) label.textContent = 'Collapse';
+      reflectNav();
+      if (opts.scroll) card.scrollIntoView({ block: 'start', behavior: 'auto' });
+      if (opts.focus) panel.querySelector<HTMLElement>('.gal-x-close')?.focus({ preventScroll: true });
+    }
+
+    function apply() {
+      let visible = 0;
+      for (const card of cards) {
+        const keep = matchesCard(
+          { level: card.dataset.level ?? '', tags: (card.dataset.tags ?? '').split(',').filter(Boolean), text: card.dataset.text ?? '' },
+          filter,
+        );
+        card.hidden = !keep;
+        if (keep) visible += 1;
+      }
+      // A filtered-out card takes its expansion with it.
+      if (open && cardOf(open)?.hidden) setOpen(null);
+      root!.querySelectorAll<HTMLElement>('.gal-tier').forEach((tier) => {
+        tier.hidden = tier.querySelector('.gal-card:not([hidden])') === null;
+      });
+      count.textContent = countLabel(visible, total, filter);
+      empty.hidden = visible > 0;
+      root!.toggleAttribute('data-filtered', isFiltered(filter));
+      for (const chip of levelChips) chip.setAttribute('aria-pressed', String(chip.dataset.level === filter.level));
+      for (const chip of tagChips) chip.setAttribute('aria-pressed', String(filter.tags.includes(chip.dataset.tag!)));
+      reflectNav();
+    }
+
+    search.addEventListener('input', () => { filter = { ...filter, query: search.value }; apply(); });
+    for (const chip of levelChips) {
+      chip.addEventListener('click', () => { filter = { ...filter, level: chip.dataset.level! }; apply(); });
+    }
+    for (const chip of tagChips) {
+      chip.addEventListener('click', () => {
+        const tag = chip.dataset.tag!;
+        filter = { ...filter, tags: filter.tags.includes(tag) ? filter.tags.filter((t) => t !== tag) : [...filter.tags, tag] };
+        apply();
+      });
+    }
+    root.querySelector('.gal-clear')?.addEventListener('click', () => {
+      filter = { ...NO_FILTER };
+      search.value = '';
+      apply();
+      search.focus();
+    });
+
+    root.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement;
+      const expand = target.closest<HTMLElement>('.gal-expand');
+      if (expand) {
+        const slug = expand.closest<HTMLElement>('.gal-card')!.id;
+        setOpen(open === slug ? null : slug);
+        return;
+      }
+      const panel = target.closest<HTMLElement>('.gal-x');
+      if (!panel) return;
+      const slug = panel.dataset.for!;
+      if (target.closest('.gal-x-close')) {
+        setOpen(null);
+        cardOf(slug)?.querySelector<HTMLElement>('.gal-expand')?.focus();
+        return;
+      }
+      const step = target.closest<HTMLElement>('[data-step]');
+      if (step) {
+        const next = neighbour(shown(), slug, Number(step.dataset.step) as 1 | -1);
+        if (next) setOpen(next, { focus: true, scroll: true });
+        return;
+      }
+      const copy = target.closest<HTMLButtonElement>('.gal-copy');
+      if (copy) {
+        const text = copy.closest('.gal-pane')?.querySelector('pre')?.textContent ?? '';
+        void navigator.clipboard?.writeText(text).then(() => {
+          copy.textContent = 'Copied';
+          setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+        }, () => {});
+      }
+    });
+    root.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !open) return;
+      if (!(event.target as HTMLElement).closest('.gal-x')) return;
+      const slug = open;
+      setOpen(null);
+      cardOf(slug)?.querySelector<HTMLElement>('.gal-expand')?.focus();
+    });
+
+    // A link to one circuit opens it: the landing page's tiles land here.
+    const fromHash = () => {
+      const slug = decodeURIComponent(location.hash.slice(1));
+      if (slug && cardOf(slug)) setOpen(slug, { scroll: true });
+    };
+    window.addEventListener('hashchange', fromHash);
+    fromHash();
+    root.setAttribute('data-ready', '');
+  }
+</script>

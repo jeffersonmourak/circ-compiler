@@ -31,6 +31,23 @@ export interface DataRow {
   text: string;
   /** The one-bit view for a toggle: 0, 1, or 2 for unknown. */
   signal: 0 | 1 | 2;
+  /** One entry per bit, most significant first, for a pin of `BIT_CELL_MAX`
+   *  bits or fewer; null for a wider one, which is read and typed as a value. */
+  bits: (0 | 1 | 2)[] | null;
+}
+
+/** The widest pin drawn bit by bit. Past a byte the cells stop being readable
+ *  at a glance and the value field is the better face. */
+export const BIT_CELL_MAX = 8;
+
+/** `value`'s bits, most significant first: 0, 1, or 2 for an unknown bit. */
+export function bitsOf(v: BitValue): (0 | 1 | 2)[] {
+  const out: (0 | 1 | 2)[] = [];
+  for (let i = v.width - 1; i >= 0; i--) {
+    const mask = 1n << BigInt(i);
+    out.push((v.defined & mask) === 0n ? 2 : (v.value & mask) !== 0n ? 1 : 0);
+  }
+  return out;
 }
 
 export type EditOutcome = { ok: true } | { ok: false; message: string };
@@ -42,8 +59,15 @@ export function rowsFor(session: SessionLike, format: ValueFormat): DataRow[] {
   return session.pins.map((pin) => {
     const r = session.get(pin.name);
     const value: BitValue = r.ok ? r.value : { value: 0n, defined: 0n, width: pin.width };
-    return { name: pin.name, kind: pin.kind, width: pin.width, text: formatPinValue(value, format), signal: signalOf(value) };
+    return { name: pin.name, kind: pin.kind, width: pin.width, text: formatPinValue(value, format), signal: signalOf(value), bits: pin.width <= BIT_CELL_MAX ? bitsOf(value) : null };
   });
+}
+
+/** A pin's bits whatever its width, most significant first: the cells a wide
+ *  pin shows once its Bits are unfolded. Empty for a pin that is not there. */
+export function pinBits(session: SessionLike, name: string): (0 | 1 | 2)[] {
+  const r = session.get(name);
+  return r.ok ? bitsOf(r.value) : [];
 }
 
 /** The protocol's refusal as a sentence a reader can act on. */
@@ -85,5 +109,23 @@ export function toggleRow(session: SessionLike, name: string): EditOutcome {
   const cur = session.get(name);
   const next = cur.ok && signalOf(cur.value) === 1 ? 0n : 1n;
   const r = session.set(name, next, 1n);
+  return r.ok ? { ok: true } : { ok: false, message: describeError(r.code, r.arg) };
+}
+
+/**
+ * Flip one bit of an input, `bit` counted from the least significant. The
+ * other bits keep what they hold, except that a pin with any unknown bit
+ * becomes fully known: a drive names every bit, and a half-known input is
+ * not a state the reader can have asked for by clicking one cell.
+ */
+export function toggleBit(session: SessionLike, name: string, bit: number): EditOutcome {
+  const pin = session.pins.find((p) => p.name === name);
+  if (!pin) return { ok: false, message: describeError('E_NOPIN', name) };
+  if (pin.kind !== 'in') return { ok: false, message: describeError('E_NOTIN', name) };
+  if (!Number.isInteger(bit) || bit < 0 || bit >= pin.width) return { ok: false, message: `${name} has no bit ${bit}.` };
+  const cur = session.get(name);
+  const mask = (1n << BigInt(pin.width)) - 1n;
+  const held = cur.ok ? cur.value.value & cur.value.defined & mask : 0n;
+  const r = session.set(name, held ^ (1n << BigInt(bit)), mask);
   return r.ok ? { ok: true } : { ok: false, message: describeError(r.code, r.arg) };
 }

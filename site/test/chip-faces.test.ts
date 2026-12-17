@@ -110,7 +110,7 @@ describe('the section', () => {
     expect(Array.from(row('digit.circ')!.querySelectorAll('[data-face-field="port"]'), (e) => (e as unknown as HTMLElement).dataset.facePort)).toEqual(['seg', 'dp']);
     expect(field<HTMLInputElement>('digit.circ', '[data-face-field="shown"]').checked).toBe(true);
     // The module's own pins are offered for the map.
-    expect(Array.from(row('digit.circ')!.querySelectorAll('datalist option'), (o) => (o as unknown as HTMLOptionElement).value)).toEqual(['seg', 'dp']);
+    expect(Array.from(row('digit.circ')!.querySelectorAll('[data-face-port="seg"] option'), (o) => (o as unknown as HTMLOptionElement).value)).toEqual(['', 'seg', 'dp']);
     pick('digit.circ', '');
     expect(stored('digit.circ')).toBeUndefined();
     expect(row('digit.circ')!.querySelectorAll('[data-face-field="port"]')).toHaveLength(0);
@@ -119,7 +119,7 @@ describe('the section', () => {
   test('a face that cannot bind shows the reason, and mapping the port clears it', () => {
     const { pick, problem, field, change, stored, faces } = mount();
     pick('count.circ', 'number');
-    expect(problem('count.circ')).toBe('Cannot draw: number: needs value[1..64]');
+    expect(problem('count.circ')).toBe('Cannot draw: number: needs value[1..64]. Map value to a port.');
     // The same words reach the agent's read.
     expect(faces.status().modules).toEqual([{ file: 'count.circ', face: 'number', ports: {}, options: {}, shown: true, state: 'problem', problem: 'number: needs value[1..64]' }]);
 
@@ -130,11 +130,12 @@ describe('the section', () => {
     expect(problem('count.circ')).toBeNull();
     expect(faces.status().modules[0]).toMatchObject({ state: 'shown', problem: null, ports: { value: 'q' } });
 
-    // A port of the wrong width is a problem too.
-    const again = field<HTMLInputElement>('count.circ', '[data-face-port="value"]');
-    again.value = 'nowhere';
+    // The field is a list of the module's own pins, so a port that is not
+    // there cannot be chosen; unmapping brings the problem back.
+    const again = field<HTMLSelectElement>('count.circ', '[data-face-port="value"]');
+    again.value = '';
     change(again);
-    expect(problem('count.circ')).toBe('Cannot draw: number: needs nowhere[1..64]');
+    expect(problem('count.circ')).toBe('Cannot draw: number: needs value[1..64]. Map value to a port.');
   });
 
   test('options are set from the section, and a new face starts with none', () => {
@@ -241,7 +242,7 @@ describe('the agent', () => {
     const set = faces.setForAgent({ ...input('count.circ', 'seven-segment'), expectedFacesRevision: faces.status().revision });
     expect(set.ok && set.value.module).toEqual({ file: 'count.circ', face: 'seven-segment', ports: {}, options: {}, shown: true, state: 'problem', problem: 'seven-segment: needs seg[7]' });
     expect(faces.status().modules[0].problem).toBe('seven-segment: needs seg[7]');
-    expect(problem('count.circ')).toBe('Cannot draw: seven-segment: needs seg[7]');
+    expect(problem('count.circ')).toBe('Cannot draw: seven-segment: needs seg[7]. Map seg to a port.');
   });
 
   test('a redrawn canvas follows an agent write', () => {

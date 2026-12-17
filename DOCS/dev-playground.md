@@ -19,7 +19,7 @@ launcher sets `CIRC_PLAYGROUND_ROOT`.
 ## Projects on disk
 
 Each directory under the workspace that directly holds `.circ` files is one
-project, listed under **Mine** in the workspace switcher by its path. Its tabs
+project, listed under **Mine** in the Library panel by its path. Its tabs
 are that directory's `.circ` files. A project opens on the file no sibling
 imports; among several, `root.circ`, `main.circ`, or the file named after the
 directory wins. The playground compiles whichever tab is open as the entry

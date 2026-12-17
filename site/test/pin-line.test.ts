@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { pinLine, pinLineParts, rootPins, type PinRecord } from '../src/scripts/pin-line.ts';
+import { pinChips, pinLine, pinLineParts, rootPins, type PinRecord } from '../src/scripts/pin-line.ts';
 
 const bit = (name: string, kind: PinRecord['kind'], value: bigint, defined = 1n): PinRecord => ({
   name,
@@ -52,6 +52,15 @@ describe('pinLine', () => {
     expect(pinLine([bit('a', 'in', 0n), bit('b', 'in', 0n)])).toBe('a = 0 · b = 0');
     expect(pinLine([bit('sum', 'out', 0n)])).toBe('sum = 0');
     expect(pinLine([])).toBe('');
+  });
+
+  test('pinChips gives one labelled value per pin, in the line\'s order', () => {
+    const wide: PinRecord = { name: 'word', kind: 'out', value: { value: 0xa5n, defined: 0xffn, width: 8 } };
+    expect(pinChips([bit('a', 'in', 1n), bit('b', 'in', 0n, 0n), wide])).toEqual([
+      { name: 'a', kind: 'in', text: '1' },
+      { name: 'b', kind: 'in', text: '?' },
+      { name: 'word', kind: 'out', text: '0xA5' },
+    ]);
   });
 
   test('pinLineParts marks every name', () => {

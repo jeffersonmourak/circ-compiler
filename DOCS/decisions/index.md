@@ -154,6 +154,17 @@ Each decision follows the format: **decision**, **rationale**, **alternatives**.
 - The active editor file is the playground entry point (sibling imports retained, matching canvas/pins/source links, immediate invalidation of previous-file replies)
 - ROM images belong to source declarations (project/file ownership, bounded persistence, imported-instance preloads and matching scratch Truth rows)
 
+### [playground-workbench.md](playground-workbench.md)
+- One frame: rail, push side panel, source, stage, Bench
+- The Bench: Pins, Clock, Memory, Faces, Engine as folding sections under scroll-following tabs
+- Bit cells up to eight bits with the value beside them; outputs show the value only
+- A resizable Bench, `layout.benchWidth`
+- Envelope version 3 by `migrateV2`
+- Console and Problems in one bottom panel
+- Library, Agent and Settings as rail panels; delete asks in place
+- One region at a time below 800px
+- Gallery cards that expand in place by dense grid placement; live thumbnails
+
 ### [home-page.md](home-page.md)
 - The home-page handoff is tracked without unused fonts and stale site code
 - `LiveCanvas` adds source, values and parent-fit surfaces only when requested

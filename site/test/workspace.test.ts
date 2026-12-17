@@ -79,13 +79,13 @@ const project = (id: string, updatedAt: number, source = 'input a\n'): ScratchPr
 });
 
 describe('catalogue', () => {
-  test('displayGroups yields Tour, Examples, Mine in tier and age order', () => {
+  test('displayGroups yields Mine, Tour, Examples in tier and age order', () => {
     const scratch = [project('old', 1), project('new', 2)];
     const groups = displayGroups([...catalogue].reverse(), scratch);
-    expect(groups.map((g) => [g.id, g.label])).toEqual([['tour', 'Tour'], ['examples', 'Examples'], ['yours', 'Mine']]);
-    expect(groups[0].projects.map((p) => p.id)).toEqual(catalogue.filter((p) => p.group === 'Tour').reverse().map((p) => p.id));
-    expect(groups[1].projects.map((p) => p.id)).toEqual(CATALOGUE_GROUPS.filter((g) => g !== 'Tour').flatMap((g) => catalogue.filter((p) => p.group === g).reverse().map((p) => p.id)));
-    expect(groups[2].projects.map((p) => p.id)).toEqual(['scratch:new', 'scratch:old']);
+    expect(groups.map((g) => [g.id, g.label])).toEqual([['yours', 'Mine'], ['tour', 'Tour'], ['examples', 'Examples']]);
+    expect(groups[1].projects.map((p) => p.id)).toEqual(catalogue.filter((p) => p.group === 'Tour').reverse().map((p) => p.id));
+    expect(groups[2].projects.map((p) => p.id)).toEqual(CATALOGUE_GROUPS.filter((g) => g !== 'Tour').flatMap((g) => catalogue.filter((p) => p.group === g).reverse().map((p) => p.id)));
+    expect(groups[0].projects.map((p) => p.id)).toEqual(['scratch:new', 'scratch:old']);
     expect(scratch.map((p) => p.id)).toEqual(['scratch:old', 'scratch:new']);
     for (const p of groups.flatMap((g) => g.projects).filter((p) => !p.editable)) {
       expect(p.fileCount).toBe(splitFiles(catalogue.find((c) => c.id === p.id)!.source).length);

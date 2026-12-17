@@ -79,6 +79,20 @@ export function pinLineParts(
     : [...inputs, ...outputs];
 }
 
+export interface PinChip {
+  name: string;
+  kind: 'in' | 'out';
+  text: string;
+}
+
+/** One labelled value per root pin, for a surface that draws them apart. */
+export function pinChips(
+  pins: readonly PinRecord[],
+  format: 'hex' | 'binary' | 'decimal' = 'hex',
+): PinChip[] {
+  return pins.map((pin) => ({ name: pin.name, kind: pin.kind, text: formatValue(pin.value, format) }));
+}
+
 export function pinLine(
   pins: readonly PinRecord[],
   format: 'hex' | 'binary' | 'decimal' = 'hex',

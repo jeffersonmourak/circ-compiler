@@ -187,6 +187,9 @@ describe('what the reader is told', () => {
       expect(banner.hidden).toBe(false);
       expect(banner.getAttribute('role')).toBe('alert');
       expect(banner.textContent).toContain('This share link is too large to open: it is 20,001 characters, and the limit is 16,384.');
+      // The headline is set apart from the detail, with the warning mark before it.
+      expect(banner.querySelector('strong')?.textContent).toBe('This share link is too large to open');
+      expect(banner.querySelector('.pg-banner-icon svg')).not.toBeNull();
       (banner.querySelector('button') as unknown as { click(): void }).click();
       expect(banner.hidden).toBe(true);
       expect(banner.textContent).toBe('');

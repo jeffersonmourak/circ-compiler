@@ -53,13 +53,13 @@ describe('pipeline status', () => {
     expect(statusFor({ ...base, errors: 2 }).kind).toBe('error');
   });
 
-  test('live carries the artifact size', () => {
+  test('live says the build compiled, and counts what is wrong with it', () => {
     const view = statusFor({ ...base, artifactBytes: 1434 });
     expect(view.kind).toBe('live');
     expect(view.label).toBe('Live');
-    expect(view.detail).toBe('1.4 KB');
-    expect(statusFor({ ...base, artifactBytes: 1434, warnings: 2 }).detail).toBe('1.4 KB · 2 warnings');
-    // No artifact yet is still Live, just without a size.
+    expect(view.detail).toBe('compiled · 0 problems');
+    expect(statusFor({ ...base, artifactBytes: 1434, warnings: 2 }).detail).toBe('compiled · 2 warnings');
+    // No artifact yet is still Live, with nothing to say about one.
     expect(statusFor(base).detail).toBe('');
   });
 

@@ -20,7 +20,7 @@ A face reads a port of either direction. An `output[8] q` can feed a number read
 
 ## Attaching a face
 
-Open the settings with the gear in the editor's footer and find **Chip faces**. The section lists every file of the project but the entry file, since a face goes on a module and the entry file is the circuit that holds the chips.
+Open the Bench, the column to the right of the canvas, and go to its **Faces** section. The section lists every file of the project but the entry file, since a face goes on a module and the entry file is the circuit that holds the chips.
 
 1. Pick a face for the file. Every chip made from that file draws it.
 2. If the module names its ports differently, fill in the port map (below).
@@ -38,7 +38,7 @@ A face asks for ports by its own names. A module that uses other names binds thr
 value reads  q
 ```
 
-The section offers the module's own ports as it lists each face port. A port left blank binds by the face's name.
+The section offers the module's own ports as it lists each face port. A port left unchosen binds by the face's name.
 
 When a face cannot bind, the chip keeps its plain box, ringed, with the reason on a plate beneath it. The plate is no wider than the box. The section says the same beside the file:
 

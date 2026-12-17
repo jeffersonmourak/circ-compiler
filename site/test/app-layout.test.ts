@@ -80,6 +80,12 @@ describe('app layout', () => {
       '.lc[data-circ-thumbnail] .lc-mount, .lc[data-circ-thumbnail] .lc-launch',
       '.lc[data-circ-thumbnail] .lc-mount canvas',
       '.lc[data-circ-thumbnail] .lc-mount[hidden], .lc[data-circ-thumbnail] .lc-launch[hidden]',
+      // The gallery's two placements: a card's drawing, scaled to its box, and
+      // the expanded card's live circuit.
+      '.gal-thumb .lc[data-circ-thumbnail] .lc-mount, .gal-thumb .lc[data-circ-thumbnail] .lc-launch',
+      '.gal-thumb .lc[data-circ-thumbnail] .lc-mount canvas',
+      '.gal-x-live .lc-mount',
+      '.gal-x-live .lc-mount canvas',
     ];
     const mentioning = selectorsOf(css).filter((s) => s.includes('.lc-mount'));
     expect([...new Set(mentioning)].sort()).toEqual([...new Set(frozen)].sort());
@@ -171,12 +177,12 @@ describe('app layout', () => {
   test('the frame is the bench rows', () => {
     const block = stripComments(css).slice(stripComments(css).indexOf("[data-layout='app'] .pg {"));
     const pg = block.slice(0, block.indexOf('}'));
-    expect(pg).toContain('grid-template-rows: 48px minmax(0, 1fr) var(--pg-term-h, 40px) 24px');
+    expect(pg).toContain('grid-template-rows: 48px minmax(0, 1fr) 24px');
     expect(pg).toContain('min-height: 0');
     const bodyAt = block.indexOf("[data-layout='app'] .pg-body {");
     const body = block.slice(bodyAt, block.indexOf('}', bodyAt));
     expect(body).toContain('min-height: 0');
-    expect(body).toContain('grid-template-columns: var(--pg-source-w, 480px) 1px minmax(0, 1fr)');
+    expect(body).toContain('grid-template-columns: 64px auto var(--pg-source-w, 480px) 1px minmax(0, 1fr) 1px var(--pg-bench-w, 288px)');
   });
 
   test('the viewport lock has a 100vh fallback before 100dvh', () => {

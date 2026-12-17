@@ -121,11 +121,11 @@ export function displayGroups(
     .filter((p) => p.group === group)
     .map((p) => ({ id: p.id, label: p.label, editable: false, fileCount: p.fileCount ?? splitFiles(p.source).length }));
   return [
-    { id: 'tour', label: 'Tour', projects: shipped('Tour') },
-    { id: 'examples', label: 'Examples', projects: CATALOGUE_GROUPS.filter((g) => g !== 'Tour').flatMap(shipped) },
     { id: 'yours', label: 'Mine', projects: [...scratch]
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((p) => ({ id: p.id, label: p.name, editable: true, fileCount: splitFiles(p.source).length, updatedAt: p.updatedAt })) },
+    { id: 'tour', label: 'Tour', projects: shipped('Tour') },
+    { id: 'examples', label: 'Examples', projects: CATALOGUE_GROUPS.filter((g) => g !== 'Tour').flatMap(shipped) },
   ];
 }
 
