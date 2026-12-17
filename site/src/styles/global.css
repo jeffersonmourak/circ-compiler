@@ -2332,6 +2332,12 @@ a.install-line:hover {
   cursor: pointer;
 }
 [data-layout='app'] .pg-rail-btn svg { width: 18px; height: 18px; }
+/* The workbench's icons (site/src/scripts/icons.ts): one stroke, the text's colour. */
+[data-layout='app'] .pg-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+[data-layout='app'] .pg-crumb-chevron, [data-layout='app'] .pg-switch-twisty, [data-layout='app'] .pg-switch-conflict, [data-layout='app'] .pg-drawer-close, [data-layout='app'] .pg-mem-btn { display: inline-flex; align-items: center; }
+[data-layout='app'] .pg-crumb-chevron .pg-icon, [data-layout='app'] .pg-switch-twisty .pg-icon { width: 12px; height: 12px; }
+[data-layout='app'] .pg-switch-action .pg-icon { width: 13px; height: 13px; }
+[data-layout='app'] .pg-more .pg-icon { width: 18px; height: 18px; }
 [data-layout='app'] .pg-rail-btn:hover { color: var(--fg); background: var(--pane-bg); }
 [data-layout='app'] .pg-rail-btn[aria-pressed='true'] { color: var(--accent); background: var(--pane-bg); box-shadow: inset 2px 0 0 var(--accent); }
 [data-layout='app'] .pg-rail-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -2946,6 +2952,8 @@ a.install-line:hover {
     font: 11.5px var(--font-mono);
     cursor: pointer;
   }
+  [data-layout='app'] .pg-mtab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+  [data-layout='app'] .pg-mtab .pg-icon { width: 18px; height: 18px; }
   [data-layout='app'] .pg-mtab[aria-pressed='true'] { color: var(--fg); border-top-color: var(--accent); background: var(--pane-bg); }
   [data-layout='app'] .pg-mtab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   /* More: the rail as a sheet over the bottom of the region. */

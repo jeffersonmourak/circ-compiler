@@ -854,7 +854,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(doc.querySelector('.pg-side')?.hasAttribute('hidden')).toBe(false);
     expect(doc.querySelector('.pg-rail-btn[data-side="library"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(doc.activeElement === doc.querySelector('.pg-switch-query')).toBe(true);
-    expect(doc.querySelector('.pg-crumb-chevron')?.textContent).toBe('▴');
+    expect(doc.querySelector('.pg-crumb-chevron')?.getAttribute('data-open')).toBe('true');
     // Opening the card moves nothing on the bench.
     expect(body.style.getPropertyValue('--pg-source-w')).toBe(before);
     expect(editor.offsetWidth).toBe(width);
