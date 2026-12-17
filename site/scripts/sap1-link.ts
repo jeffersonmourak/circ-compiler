@@ -6,12 +6,14 @@
 // file is the root), count.sim's program as ram.circ's kept image, and the
 // panels a visitor needs open: Data in decimal, and Clock on the clock pin at
 // 200 Hz. It asks for the compiled engine, which runs this computer ten times
-// faster and leaves the visitor's own engine setting alone. Run
+// faster and leaves the visitor's own engine setting alone. It draws the
+// output register as a number readout, a chip face that reads `q`. Run
 // it again whenever a circuit in that directory changes; test/sap1-link.test.ts
 // then checks that the link still opens and compiles.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { encodeShareFaces } from '../src/utils/module-faces.ts';
 import { SHARE_CAP, encodeShare, type DeflateCodec } from '../src/utils/share-link.ts';
 import { joinFiles } from '../src/utils/split-files.ts';
 
@@ -24,6 +26,8 @@ const ORDER = [
 /** What the link opens: the count shows in Data, and Clock waits for Start. */
 const PANELS = { view: 'live', data: true, base: 'decimal', clock: true, pin: 'clock', hz: 200, engine: 'compiled' } as const;
 const COUNT = 'e02f74603fe08064' + '00'.repeat(7) + '01';
+/** The display: the output register drawn as a decimal number. */
+const FACES = encodeShareFaces({ 'output_register.circ': { face: 'number', ports: { value: 'q' } } });
 
 const dir = process.argv[2];
 if (!dir) {
@@ -35,7 +39,7 @@ const codec: DeflateCodec = {
   inflateRaw: async (bytes) => new Uint8Array(inflateRawSync(bytes)),
 };
 const files = ORDER.map((name) => ({ name: `${name}.circ`, body: readFileSync(resolve(dir, `${name}.circ`), 'utf8') }));
-const result = await encodeShare(joinFiles(files), codec, SHARE_CAP, { 'ram.circ': { cells: COUNT } }, PANELS);
+const result = await encodeShare(joinFiles(files), codec, SHARE_CAP, { 'ram.circ': { cells: COUNT } }, PANELS, FACES);
 if (!result.ok) {
   console.error(`the SAP-1 needs ${result.chars} characters; a link holds ${result.cap}`);
   process.exit(1);
