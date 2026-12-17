@@ -89,7 +89,7 @@ Each token after the face name is one of three things:
 
 Files and tokens are sorted, and an option at its default is left out, so the same faces always make the same text. `&face=count.circ:number,value~q,base=hex;digit.circ:seven-segment` attaches a hexadecimal readout to `count.circ`, reading `q`, and a digit to `digit.circ`.
 
-The key counts toward the link's 8192-character cap with the rest. A project with no faces makes a link with no `face` key: the link is the one it made before faces existed. A link that names a face, a file or an option the playground does not know still opens; what is unknown is ignored.
+The key counts toward the link's 16,384-character cap with the rest. A project with no faces makes a link with no `face` key: the link is the one it made before faces existed. A link that names a face, a file or an option the playground does not know still opens; what is unknown is ignored.
 
 ## Agents
 

@@ -461,7 +461,8 @@ const groups = displayGroups(catalogue, []);
   } from '../utils/rom-image.ts';
    import { sourceImageKey, type ImportedImages } from '../utils/source-images.ts';
    import { copyFaces, decodeShareFaces, dropFaces, moveFace } from '../utils/module-faces.ts';
-   import { ChipFaces } from '../scripts/chip-faces.ts';
+   import { showShareRefusal } from '../scripts/share-refusal.ts';
+  import { ChipFaces } from '../scripts/chip-faces.ts';
    import { canonical, imageBytes, memoryShape, pinValue, parseHex, signal, validateDrive } from '../scripts/playground-simulation.ts';
     import { VerificationResults, executeVerification, validateVerification } from '../scripts/playground-verification.ts';
     import { SchematicResults, TruthResults, schematicDimensions } from '../scripts/playground-inspection.ts';
@@ -3517,8 +3518,8 @@ const groups = displayGroups(catalogue, []);
       const hash = (window as { __circShareHash?: string }).__circShareHash ?? location.hash;
       const intent = readHash(hash);
       const decoded = intent.src ? await decodeShare(hash, webStreamsCodec()) : null;
-      const sharedImages = intent.src && intent.img ? await decodeShareImages(hash, webStreamsCodec()) : null;
-      const { outcome, note } = resolveInitial({
+      const sharedImages = decoded?.ok && intent.img ? await decodeShareImages(hash, webStreamsCodec()) : null;
+      const { outcome, note, refused } = resolveInitial({
         intent,
         decoded,
         env: store.envelope,
@@ -3567,6 +3568,8 @@ const groups = displayGroups(catalogue, []);
       } else {
         loadProject(outcome.id, { restoreFile: store.envelope.activeFile });
         if (note) status.textContent = note;
+        // A link too large to open is said in the banner, not only the status line.
+        if (refused && note) showShareRefusal(banner, note);
       }
 
       showView(store.envelope.view, { persist: false });
@@ -6290,7 +6293,7 @@ const groups = displayGroups(catalogue, []);
       const blocked = exactTarget(input); if (blocked) return blocked;
       const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText());
       if (!result.ok) return agentError('SHARE_TOO_LARGE', `The encoded share payload has ${result.chars} characters; the cap is ${result.cap}.`, false, { chars: String(result.chars), cap: String(result.cap), key: result.key });
-      return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: 8192, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source', ...(result.uiChars > 0 ? ['open panels'] : []), ...(result.faceChars > 0 ? ['chip faces'] : [])], omissions: SOURCE_OMISSIONS } };
+      return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: SHARE_CAP, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source', ...(result.uiChars > 0 ? ['open panels'] : []), ...(result.faceChars > 0 ? ['chip faces'] : [])], omissions: SOURCE_OMISSIONS } };
     }
     function downloadArtifactForAgent(input: any) {
       if (!state.artifact || input.expectedArtifactId !== state.artifact.id) return agentError('ARTIFACT_CONFLICT', 'The artifact changed; reread status.');

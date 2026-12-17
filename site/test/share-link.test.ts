@@ -36,8 +36,10 @@ function incompressible(length: number): string {
   let seed = 20260909;
   let out = '';
   for (let i = 0; i < length; i += 1) {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    out += String.fromCharCode(33 + (seed % 90));
+    // `Math.imul` keeps the product exact; a float product drops its low
+    // bits, and the sequence it gives repeats and deflates to a fraction.
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    out += String.fromCharCode(33 + ((seed >>> 16) % 90));
   }
   return out;
 }
@@ -85,7 +87,7 @@ describe('encodeShare', () => {
   test('refuses past the cap on both paths, with an incompressible payload', async () => {
     // A compressible payload cannot prove the deflate path's refusal, so this
     // one is drawn from a seeded generator over the printable ASCII range.
-    const noisy = incompressible(12000);
+    const noisy = incompressible(24000);
     const deflated = await encodeShare(noisy, zlibCodec);
     expect(deflated.ok).toBe(false);
     if (deflated.ok) return;

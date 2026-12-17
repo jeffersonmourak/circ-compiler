@@ -112,6 +112,7 @@ Each decision follows the format: **decision**, **rationale**, **alternatives**.
 - Content declares faces by file; a reader's choice overrides them (the `none` marker, `cardFaces`)
 - The site's chip skin draws the face inside a plain shell
 - A face that cannot bind keeps the plain box, and its message stays under it (wrapped to the box, refit after a section change)
+- The share link cap is 16,384 characters, and it is checked on arrival too (decode-side cap, 32 KiB inflate bound, a banner for a refused link)
 
 ### [preview-layout.md](preview-layout.md)
 - The parity contract is a JSON projection, not either side's native type (`dump_json.zig`, camelCase common subset, one golden per fixture-mode)
