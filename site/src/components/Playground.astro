@@ -25,7 +25,8 @@ const groups = displayGroups(catalogue, []);
 ---
 <div
   class="pg"
-  style="--pg-term-h: 40px"
+  data-mtab="code"
+  style="--pg-term-h: 36px"
   data-libcirc-wasm={wasmHref}
   data-disk-workspace={diskWorkspace ? 'true' : undefined}
   data-supported-versions={supportedVersions.join(',')}
@@ -83,13 +84,17 @@ const groups = displayGroups(catalogue, []);
         <span class="pg-action-label">Share</span>
       </button>
       <ThemeToggle />
+      {/* Stacked only: the rail's panels and links, as a sheet. */}
+      <button type="button" class="pg-more" aria-expanded="false" aria-controls="pg-rail" aria-label="More">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" /></svg>
+      </button>
     </div>
   </header>
   <div class="pg-body">
     {/* The rail (64px) and the panel it opens beside the editor: the Library
         (the project tree), the Agent hand-off and the Settings form, one at a
         time. The panel pushes the editor; nothing floats. */}
-    <nav class="pg-rail" aria-label="Workbench">
+    <nav class="pg-rail" id="pg-rail" aria-label="Workbench">
       <button type="button" class="pg-rail-btn" data-side="library" aria-pressed="false" aria-controls="pg-side">
         <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
         <span>Library</span>
@@ -463,6 +468,14 @@ const groups = displayGroups(catalogue, []);
     </div>
   </div>
   <footer class="pg-statusline">
+    {/* Stacked (under 800px) the workbench shows one region at a time, and
+        this row is how the reader moves between them. The status line's own
+        cells give the row up to it there. */}
+    <nav class="pg-mtabs" aria-label="Workbench regions">
+      {([['code', 'Code'], ['circuit', 'Circuit'], ['bench', 'Bench'], ['console', 'Console'], ['library', 'Library']] as const).map(([id, label]) => (
+        <button type="button" class="pg-mtab" data-mtab={id} aria-pressed={id === 'code' ? 'true' : 'false'}>{label}</button>
+      ))}
+    </nav>
     {/* Rendered from the committed manifest so the line is never blank before
         the version handshake resolves; the island overwrites it after. */}
     <span class="pg-status-identity">circ {manifest.version} · {manifest.revision} · CIRF v{manifest.full_version}</span>
@@ -723,6 +736,8 @@ const groups = displayGroups(catalogue, []);
     const drawerPanels = Array.from(el.querySelectorAll<HTMLElement>('[data-drawer-panel]'));
     const problemsPanel = el.querySelector<HTMLElement>('.pg-problems')!;
     const problemsCount = el.querySelector<HTMLElement>('.pg-problems-count')!;
+    /** Under the breakpoint the frame shows one region at a time. */
+    const narrow = window.matchMedia('(max-width: 800px)');
     const sideEl = el.querySelector<HTMLElement>('.pg-side')!;
     const sidePanels = Array.from(el.querySelectorAll<HTMLElement>('[data-side-panel]'));
     const railButtons = Array.from(el.querySelectorAll<HTMLButtonElement>('.pg-rail-btn[data-side]'));
@@ -966,6 +981,8 @@ const groups = displayGroups(catalogue, []);
       restoreShareUi: null as null | ((value: string) => void),
       onEngineChange: null as null | (() => void),
       shareUi: null as null | (() => ShareUi),
+      /** Stacked: another region is up. */
+      onRegion: null as null | ((region: string) => void),
       /** The rail's panel opened or closed: the dividers re-clamp. */
       onSideChange: null as null | (() => void),
       /** The Bench's Clock section; set once the clock is declared. */
@@ -1269,6 +1286,7 @@ const groups = displayGroups(catalogue, []);
       if (opts.persist !== false) store.update((draft) => { draft.panel = tab; });
     }
     function openProblems() {
+      if (narrow.matches) showRegion('console');
       showPanelTab('problems');
       setDrawerOpen(true);
       problemsPanel.focus();
@@ -1326,6 +1344,7 @@ const groups = displayGroups(catalogue, []);
     }
     drawerClose.addEventListener('click', () => setDrawerOpen(false));
     const openConsole = () => {
+      if (narrow.matches) showRegion('console');
       showPanelTab('console');
       setDrawerOpen(true);
       (consoleIn.disabled ? drawerClose : consoleIn).focus();
@@ -1350,6 +1369,7 @@ const groups = displayGroups(catalogue, []);
       b.addEventListener('click', () => {
         if (b.dataset.term === 'memory') {
           if (benchSections.memory.hidden) return;
+          if (narrow.matches) showRegion('bench');
           showBenchSection('memory', { focus: true });
         } else if (drawer.dataset.open === 'true' && panelTab === 'console') setDrawerOpen(false);
         else openConsole();
@@ -2464,6 +2484,10 @@ const groups = displayGroups(catalogue, []);
       if (was === 'library') { query = ''; switchQuery.value = ''; }
       if (was === 'library' || next === 'library') renderTree();
       hooks.onSideChange?.();
+      // Stacked, the panel is a region of its own: it shows when it opens,
+      // and the code comes back when it closes.
+      if (narrow.matches && next !== null && el.dataset.mtab !== 'library') showRegion('library');
+      if (narrow.matches && next === null && el.dataset.mtab === 'library') showRegion('code');
       if (opts.focus === false) return;
       if (next === null) (was === 'library' ? crumb : railButtons.find((b) => b.dataset.side === was))?.focus();
       else if (next === 'library') { switchQuery.focus(); switchQuery.select(); }
@@ -2476,8 +2500,41 @@ const groups = displayGroups(catalogue, []);
     }
     function closeSwitcher(opts: { focus?: boolean } = {}) { if (side === 'library') setSide(null, opts); }
     for (const b of railButtons) {
-      b.addEventListener('click', () => setSide(side === b.dataset.side ? null : (b.dataset.side as SidePanel)));
+      b.addEventListener('click', () => {
+        // Stacked, the rail is the More sheet: a row opens its panel and the
+        // sheet goes, and there is no second press to close with.
+        if (narrow.matches) { setMore(false); setSide(b.dataset.side as SidePanel); showRegion('library'); return; }
+        setSide(side === b.dataset.side ? null : (b.dataset.side as SidePanel));
+      });
     }
+
+    // ---- stacked: one region at a time ----
+    // Under the breakpoint the frame is a header, one region and a row of
+    // five tabs. The regions are the same elements; `data-mtab` on the frame
+    // picks which the stylesheet shows. Library is the rail's panel, so its
+    // tab opens it, and closing the panel lands back on the code.
+    type Region = 'code' | 'circuit' | 'bench' | 'console' | 'library';
+    const regionTabs = Array.from(el.querySelectorAll<HTMLButtonElement>('.pg-mtab'));
+    const moreBtn = el.querySelector<HTMLButtonElement>('.pg-more')!;
+    function showRegion(region: Region) {
+      el.dataset.mtab = region;
+      for (const b of regionTabs) b.setAttribute('aria-pressed', String(b.dataset.mtab === region));
+      if (region === 'library' && side === null) setSide('library', { persist: false, focus: false });
+      if (region !== 'library' && side !== null && narrow.matches) setSide(null, { persist: false, focus: false });
+      hooks.onRegion?.(region);
+    }
+    function setMore(open: boolean) {
+      el.dataset.more = String(open);
+      moreBtn.setAttribute('aria-expanded', String(open));
+    }
+    for (const b of regionTabs) b.addEventListener('click', () => { setMore(false); showRegion(b.dataset.mtab as Region); });
+    moreBtn.addEventListener('click', () => setMore(el.dataset.more !== 'true'));
+    document.addEventListener('pointerdown', (e) => {
+      if (el.dataset.more !== 'true') return;
+      const t = e.target as Node | null;
+      if (t && (moreBtn.contains(t) || el.querySelector('.pg-rail')!.contains(t))) return;
+      setMore(false);
+    }, true);
     sideEl.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       // A rename input owns its own Escape; the panel closes on the next one.
@@ -3714,7 +3771,6 @@ const groups = displayGroups(catalogue, []);
       onCommit: (px) => store.update((draft) => { draft.layout.benchWidth = px; }),
     });
 
-    const narrow = window.matchMedia('(max-width: 800px)');
     const applyBreakpoint = () => {
       separator.hidden = benchSeparator.hidden = narrow.matches;
       splitter.refresh();

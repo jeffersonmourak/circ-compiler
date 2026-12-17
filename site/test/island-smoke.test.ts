@@ -991,6 +991,37 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect((doc as unknown as { activeElement: unknown }).activeElement).toBe(rail('settings'));
   }));
 
+  test('stacked, the tab row shows one region and the More sheet opens the rail\'s panels', () => drive((doc) => {
+    const frame = doc.querySelector('.pg') as unknown as { dataset: Record<string, string> };
+    const tab = (name: string) => doc.querySelector(`.pg-mtab[data-mtab="${name}"]`) as unknown as HTMLElement;
+    const more = doc.querySelector('.pg-more') as unknown as HTMLElement;
+    // The row lives in the status line, so the frame keeps its four tracks.
+    expect(Array.from(doc.querySelectorAll('.pg-statusline .pg-mtab'), (b) => b.getAttribute('data-mtab'))).toEqual(['code', 'circuit', 'bench', 'console', 'library']);
+    expect(frame.dataset.mtab).toBe('code');
+    try {
+      for (const region of ['circuit', 'bench', 'console']) {
+        tab(region).click();
+        expect(frame.dataset.mtab).toBe(region);
+        expect(tab(region).getAttribute('aria-pressed')).toBe('true');
+        expect(tab('code').getAttribute('aria-pressed')).toBe('false');
+      }
+      // Library is the rail's panel: the tab opens it, and leaving closes nothing above the breakpoint.
+      tab('library').click();
+      expect(doc.querySelector('.pg-side')?.hasAttribute('hidden')).toBe(false);
+      expect(doc.querySelector('[data-side-panel="library"]')?.hasAttribute('hidden')).toBe(false);
+      // More is a toggle on the rail, and a region tab closes it.
+      more.click();
+      expect(frame.dataset.more).toBe('true');
+      expect(more.getAttribute('aria-expanded')).toBe('true');
+      tab('code').click();
+      expect(frame.dataset.more).toBe('false');
+      expect(more.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      tab('code').click();
+      if (!doc.querySelector('.pg-side')!.hasAttribute('hidden')) (doc.querySelector('.pg-rail-btn[data-side="library"]') as unknown as HTMLElement).click();
+    }
+  }));
+
   test('diagnostics render as grid rows', () => drive((doc) => {
     type Island = { state: { mapped: unknown[] }; renderDiagnostics(): void };
     const island = (doc.querySelector('.pg') as unknown as { __playground: Island }).__playground;

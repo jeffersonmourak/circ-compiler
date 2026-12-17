@@ -2773,30 +2773,132 @@ a.install-line:hover {
 [data-layout='app'] .pg-editor .pg-cm .cm-editor { height: 100%; background: var(--pane-bg); }
 [data-layout='app'] .pg-editor .pg-cm .cm-scroller { overflow: auto; }
 
+/* The stacked frame's two controls are not on the page above the breakpoint. */
+[data-layout='app'] .pg-mtabs,
+[data-layout='app'] .pg-more { display: none; }
+
 @media (max-width: 800px) {
-  /* Below the breakpoint the workbench stops being viewport-locked: two panes
-     crushed into one 1fr row under min-height: 0 would be unusable, so the
-     page scrolls vertically instead. */
-  [data-layout='app'] {
-    height: auto;
-    overflow: visible;
-    grid-template-rows: auto;
+  /* Below the breakpoint the frame is a header, ONE region and a row of five
+     tabs, still locked to the viewport: the editor, the canvas, the Bench,
+     the console and the Library each need the whole screen, and a page that
+     stacked them all would be a scroll of five screens. `data-mtab` on the
+     frame says which region is up. */
+  [data-layout='app'] .pg { grid-template-rows: 48px minmax(0, 1fr) 0 56px; }
+  [data-layout='app'] .pg[data-mtab='console'] { grid-template-rows: 48px 0 minmax(0, 1fr) 56px; }
+  [data-layout='app'] .pg-body { display: block; overflow: hidden; }
+  [data-layout='app'] .pg-body > * { display: none; }
+  [data-layout='app'] .pg[data-mtab='code'] .pg-editor,
+  [data-layout='app'] .pg[data-mtab='circuit'] .pg-output,
+  [data-layout='app'] .pg[data-mtab='bench'] .pg-bench,
+  [data-layout='app'] .pg[data-mtab='library'] .pg-side:not([hidden]) { display: flex; height: 100%; width: auto; min-height: 0; border: 0; }
+  /* The console region is the bottom panel, always open and with no line. */
+  [data-layout='app'] .pg-term { display: none; border-top: 0; }
+  [data-layout='app'] .pg[data-mtab='console'] .pg-term { display: flex; }
+  [data-layout='app'] .pg-term .pg-term-line,
+  [data-layout='app'] .pg-term .pg-drawer-splitter,
+  [data-layout='app'] .pg-term .pg-drawer-close { display: none; }
+  [data-layout='app'] .pg-term[data-open] .pg-drawer { display: flex; }
+  [data-layout='app'] .pg-console-head { flex-basis: 44px; overflow-x: auto; scrollbar-width: none; }
+  [data-layout='app'] .pg-console-title { display: none; }
+  [data-layout='app'] .pg-console-actions { gap: 16px; }
+  [data-layout='app'] .pg-drawer-tab,
+  [data-layout='app'] .pg-console-btn { min-height: 44px; }
+  [data-layout='app'] .pg-console-form { min-height: 44px; }
+  /* The header: the wordmark, the project, and icons for the rest. */
+  [data-layout='app'] .pg-nav { padding: 0 8px 0 12px; gap: 8px; }
+  [data-layout='app'] .pg-nav-left { gap: 10px; flex: 1; }
+  [data-layout='app'] .pg-status-cluster { flex: none; overflow: visible; }
+  [data-layout='app'] .pg-nav-right { gap: 4px; }
+  [data-layout='app'] .pg-crumb { min-width: 0; max-width: none; flex: 0 1 auto; min-height: 36px; }
+  [data-layout='app'] .pg-crumb-group,
+  [data-layout='app'] .pg-status-label,
+  [data-layout='app'] .pg-status-detail,
+  [data-layout='app'] .pg-nav .pg-action-label,
+  [data-layout='app'] .pg-nav .pg-action-meta { display: none; }
+  [data-layout='app'] .pg-nav .pg-action { padding: 0; width: 40px; height: 40px; justify-content: center; }
+  [data-layout='app'] .pg-nav .pg-action-icon { width: 1rem; height: 1rem; }
+  [data-layout='app'] .pg-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg);
+    cursor: pointer;
   }
-  [data-layout='app'] main { overflow: visible; }
-  [data-layout='app'] .pg-editor,
-  [data-layout='app'] .pg-output {
-    min-height: 60vh;
+  [data-layout='app'] .pg-more svg { width: 18px; height: 18px; }
+  [data-layout='app'] .pg-more[aria-expanded='true'] { border-color: var(--accent); color: var(--accent); }
+  /* The tab row takes the status line's track; its cells give it up. */
+  [data-layout='app'] .pg-statusline { display: block; height: 56px; padding: 0; opacity: 1; }
+  [data-layout='app'] .pg-statusline > :not(.pg-mtabs) { display: none; }
+  [data-layout='app'] .pg-mtabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); height: 100%; background: var(--pane-label-bg); }
+  [data-layout='app'] .pg-mtab {
+    min-height: 44px;
+    padding: 0 2px;
+    border: 0;
+    border-top: 2px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font: 11.5px var(--font-mono);
+    cursor: pointer;
   }
-  /* Stacked: the regions become bands, and the card spans the width. */
-  [data-layout='app'] .pg-body { grid-template-columns: 1fr; }
-  [data-layout='app'] .pg { flex: none; min-height: 100dvh; grid-template-rows: auto auto var(--pg-term-h, 36px) auto; }
-  [data-layout='app'] .pg-editor { height: 60vh; }
-  [data-layout='app'] .pg-output { padding: 60px 16px 40px; }
-  [data-layout='app'] .pg-output .pg-view-panel { position: relative; inset: auto; order: 2; flex: 1 0 50vh; min-height: 50vh; }
-  [data-layout='app'] .pg-bench-scroll { overflow: visible; }
-  [data-layout='app'] .pg-bench-tabs { position: sticky; top: 0; z-index: 3; background: var(--pane-bg); }
-  [data-layout='app'] .pg-nav { height: auto; min-height: 48px; flex-wrap: wrap; padding: 8px 12px; }
-  [data-layout='app'] .pg-nav-left { gap: 12px; max-width: 100%; flex-wrap: wrap; }
+  [data-layout='app'] .pg-mtab[aria-pressed='true'] { color: var(--fg); border-top-color: var(--accent); background: var(--pane-bg); }
+  [data-layout='app'] .pg-mtab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* More: the rail as a sheet over the bottom of the region. */
+  [data-layout='app'] .pg[data-more='true'] .pg-rail {
+    display: flex;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 56px;
+    z-index: 40;
+    padding: 8px 12px 12px;
+    border-top: 1px solid var(--border);
+    border-right: 0;
+    border-radius: 12px 12px 0 0;
+    background: var(--pane-bg);
+    box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.28);
+  }
+  [data-layout='app'] .pg-rail-spacer { flex: none; height: 1px; margin: 4px 0; background: var(--border); }
+  [data-layout='app'] .pg-rail-btn { flex-direction: row; gap: 12px; min-height: 44px; padding: 0 8px; font-size: 13px; color: var(--fg); }
+  /* Touch: every control a finger has to hit is 44px on its short side. */
+  [data-layout='app'] .pg-files { min-height: 44px; }
+  [data-layout='app'] .pg-file,
+  [data-layout='app'] .pg-file-add,
+  [data-layout='app'] .pg-view-tab,
+  [data-layout='app'] .pg-bench-tab,
+  [data-layout='app'] .pg-bench-fold { min-height: 44px; }
+  [data-layout='app'] .pg-bench-tabs { height: 44px; }
+  [data-layout='app'] .pg-bench-tab { padding: 0 10px; font-size: 13px; }
+  [data-layout='app'] .pg-bench-head { min-height: 44px; }
+  [data-layout='app'] .pg-data-row,
+  [data-layout='app'] .pg-data-columns { padding-left: 16px; padding-right: 16px; }
+  [data-layout='app'] .pg-data-row { min-height: 52px; font-size: 14px; }
+  [data-layout='app'] .pg-data-toggle,
+  [data-layout='app'] .pg-data-bit { width: 44px; height: 44px; font-size: 15px; border-radius: 6px; }
+  [data-layout='app'] .pg-data-bits { gap: 6px; }
+  [data-layout='app'] .pg-data-bit:nth-last-child(4n + 1):not(:last-child) { margin-right: 0; }
+  /* Eight cells do not fit one row of 44px targets: two rows of four. */
+  [data-layout='app'] .pg-data-row[data-wide='true'] .pg-data-bits { display: grid; grid-template-columns: repeat(4, 44px); }
+  [data-layout='app'] .pg-data-row[data-wide='true'] .pg-data-value { align-items: flex-end; gap: 10px; padding-top: 4px; padding-bottom: 6px; }
+  [data-layout='app'] .pg-data-in { min-height: 44px; font-size: 14px; }
+  [data-layout='app'] .pg-data-base span { padding: 8px 10px; font-size: 12px; }
+  [data-layout='app'] .pg-bench-filter-in { min-height: 44px; font-size: 14px; }
+  [data-layout='app'] .pg-data-reset,
+  [data-layout='app'] .pg-clock-run,
+  [data-layout='app'] .pg-clock-step { min-height: 44px; }
+  [data-layout='app'] .pg-data-reset { padding: 0 8px; }
+  [data-layout='app'] .pg-switch-row { min-height: 44px; font-size: 13px; }
+  [data-layout='app'] .pg-switch-footer button { min-height: 44px; }
+  [data-layout='app'] .pg-switch-actions,
+  [data-layout='app'] .pg-switch-row > .pg-switch-action { display: flex; }
+  [data-layout='app'] .pg-switch-action { min-width: 36px; min-height: 44px; }
+  [data-layout='app'] .pg-output { padding: 0; }
+  [data-layout='app'] .pg-hint { display: none; }
 }
 
 /* "Open in playground" — a plain link, no script, on the gallery
