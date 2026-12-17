@@ -103,7 +103,7 @@ describe('playground store', () => {
     expect(env.drawerHeight).toBe(320);
     expect(env.panel).toBe('console');
     expect(env.side).toBeNull();
-    expect(env.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288 });
+    expect(env.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288, sourceHidden: false });
     // The reader's own projects open; every catalogue group starts shut, and
     // whichever one holds the open project is revealed at load.
     expect(env.ws).toEqual({ expanded: ['tour', 'examples', 'yours'] });
@@ -198,7 +198,7 @@ describe('playground store', () => {
     expect(envelope.side).toBe('settings');
     expect(envelope.panel).toBe('console');
     // The main splitter's share is gone; the drawer's rides through.
-    expect(envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288 });
+    expect(envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288, sourceHidden: false });
     expect(envelope.drawerHeight).toBe(320);
     expect('tab' in envelope).toBe(false);
     expect('dock' in envelope).toBe(false);
@@ -304,7 +304,12 @@ describe('playground store', () => {
     expect(width(Number.NaN)).toBe(480);
     const noLayout = { ...defaultEnvelope() } as Record<string, unknown>;
     delete noLayout.layout;
-    expect(normalize(noLayout).envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288 });
+    expect(normalize(noLayout).envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288, sourceHidden: false });
+    // The source column is away only on an explicit true.
+    const hiddenSource = (v: unknown) => normalize({ ...defaultEnvelope(), layout: { ...defaultEnvelope().layout, sourceHidden: v } }).envelope.layout.sourceHidden;
+    expect(hiddenSource(true)).toBe(true);
+    expect(hiddenSource('yes')).toBe(false);
+    expect(hiddenSource(undefined)).toBe(false);
 
     // The explorer's expansion set: ids only, deduped, and defaulted when the
     // envelope predates it. An id naming nothing is harmless — it is never read.

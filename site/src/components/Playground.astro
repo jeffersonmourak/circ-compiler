@@ -106,6 +106,11 @@ const groups = displayGroups(catalogue, []);
         <span>Download .wasm</span>
         <span class="pg-rail-meta pg-more-size"></span>
       </button>
+      {/* Wide only, and only while the source column is away: the way back. */}
+      <button type="button" class="pg-rail-btn pg-code-show" aria-label="Show the code" title="Show the code (Ctrl+\ or ⌘\)" aria-controls="pg-pane-editor" aria-expanded="false" hidden>
+        <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.code} />
+        <span>Code</span>
+      </button>
       <button type="button" class="pg-rail-btn" data-side="library" aria-pressed="false" aria-controls="pg-side">
         <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.library} />
         <span>Library</span>
@@ -256,6 +261,7 @@ const groups = displayGroups(catalogue, []);
           and the island fills the tabs from the same state the tree reads. */}
       <div class="pg-files" role="tablist" aria-label="Files">
         <button type="button" class="pg-file-add" aria-label="New file" title="New file"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.plus} /></button>
+        <button type="button" class="pg-code-hide" aria-label="Hide the code" title="Hide the code (Ctrl+\ or ⌘\)" aria-controls="pg-pane-editor" aria-expanded="true"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.panelLeft} /></button>
       </div>
       <div class="pg-editor-wrap" id="pg-editor-panel" role="tabpanel">
         <div id="pg-editor" class="pg-cm" hidden></div>
@@ -1410,6 +1416,28 @@ const groups = displayGroups(catalogue, []);
       if (opts.focus !== false) (hidden ? benchShow : benchHide).focus();
     }
     benchHide.addEventListener('click', () => setBenchHidden(true));
+    const codeHide = el.querySelector<HTMLButtonElement>('.pg-code-hide')!;
+    const codeShow = el.querySelector<HTMLButtonElement>('.pg-code-show')!;
+    /** Put the source column away, or bring it back; the stage takes the
+     *  room. Wide layout only: a phone reaches the code by its own tab, so
+     *  the stylesheet ignores this there. */
+    function setCodeHidden(hidden: boolean, opts: { persist?: boolean; focus?: boolean } = {}) {
+      el.dataset.code = hidden ? 'hidden' : 'shown';
+      codeHide.setAttribute('aria-expanded', String(!hidden));
+      codeShow.setAttribute('aria-expanded', String(!hidden));
+      codeShow.hidden = !hidden;
+      if (opts.persist !== false) store.update((draft) => { draft.layout.sourceHidden = hidden; });
+      if (opts.focus !== false) (hidden ? codeShow : codeHide).focus();
+    }
+    codeHide.addEventListener('click', () => setCodeHidden(true));
+    codeShow.addEventListener('click', () => setCodeHidden(false));
+    // Ctrl+\ or ⌘\ from anywhere on the page, the editor included.
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== '\\' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (window.matchMedia('(max-width: 800px)').matches) return;
+      e.preventDefault();
+      setCodeHidden(el.dataset.code !== 'hidden');
+    });
     benchShow.addEventListener('click', () => setBenchHidden(false));
     const benchFlags = {
       faces: el.querySelector<HTMLElement>('.pg-bench-tab[data-bench-tab="faces"] .pg-bench-flag')!,
@@ -4142,6 +4170,7 @@ const groups = displayGroups(catalogue, []);
       setDataOpen(store.envelope.dataOpen, { persist: false, focus: false });
       for (const id of store.envelope.bench.collapsed) setBenchFolded(id, true, { persist: false });
       if (store.envelope.bench.hidden) setBenchHidden(true, { persist: false, focus: false });
+      if (store.envelope.layout.sourceHidden) setCodeHidden(true, { persist: false, focus: false });
       // After the rest of this script has run: the Clock panel is declared
       // below, and a link with no source reaches here without an await.
       if (restorePanels && intent.ui !== undefined) { const panels = intent.ui; queueMicrotask(() => hooks.restoreShareUi?.(panels)); }
@@ -5274,6 +5303,8 @@ const groups = displayGroups(catalogue, []);
       const problems = summary.errors + summary.warnings;
       problemsCount.textContent = String(problems);
       problemsCount.dataset.severity = footerCounts.dataset.severity!;
+      // The hidden editor still says when its source has an error.
+      codeShow.dataset.severity = footerCounts.dataset.severity!;
       termBadge.textContent = String(problems);
       sheetCount.textContent = String(problems);
       if (problems === 0) delete el.dataset.msheet;
