@@ -1,13 +1,13 @@
 {
-  "version": "0.0.4",
-  "revision": "637c4e6",
+  "version": "0.0.5",
+  "revision": "7587c3e",
   "topology_version": 3,
   "full_version": 3,
   "parser": "langlang go/v0.0.12 abi=1",
   "parser_runtime_sha256": "007bc7864beb8c39960a00e87f52b19f4f3e7c334516168cc78285b3b094ec06",
   "grammar_sha256": "b1d8877308d27f03ac4045ea80eba6396e65cb305880e01929946d56bb837782",
   "bytes": 544531,
-  "gzip_bytes": 208844,
+  "gzip_bytes": 208847,
   "budget": {
     "bytes": 614400,
     "gzip_bytes": 215000
