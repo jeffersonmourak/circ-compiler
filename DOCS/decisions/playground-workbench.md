@@ -1,6 +1,6 @@
 # playground-workbench
 
-The entries below record the decisions of the playground-workbench initiative: `/playground` rearranged into one fixed frame with a rail, a Bench column and a tabbed bottom panel, and `/gallery` rebuilt as a grid of cards that expand in place. The design reference was a set of boards on a design canvas outside the repository; nothing from it is tracked.
+The entries below record the decisions of the playground-workbench initiative: `/playground` rearranged into one fixed frame with a rail, a Bench column and a tabbed bottom panel, and `/gallery` rebuilt as a grid of cards that expand in place. The design reference was a set of boards on a design canvas outside the repository; nothing from it is tracked. The plan is summarized in [the archive](../archive/plan-playground-workbench.md); the full prompt is preserved at `64e814bfb6e21b1c6020b12cc28ad4e642866c93` (`git show 64e814bfb6e21b1c6020b12cc28ad4e642866c93:DOCS/PLANS_PROMPT.md`).
 
 ### One frame: rail, side panel, source, stage, Bench
 
