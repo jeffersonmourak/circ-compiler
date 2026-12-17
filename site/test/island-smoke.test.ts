@@ -256,12 +256,10 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     const agentTail = agentShare.data.url.match(/&ui=(live,data,(?:hex|bin|dec))$/)![1];
     expect(agentShare.data.contents).toEqual(['combined marker source', 'open panels']);
     expect(agentShare.data.payloadChars).toBe(readHash(new URL(agentShare.data.url).hash).src!.payload.length + agentTail.length);
-    (doc.querySelector('.pg-data-close') as unknown as HTMLElement).click();
+    (doc.querySelector('.pg-data-btn') as unknown as HTMLElement).click();
     const bareShare = await agentApi!.callTool('circ_create_share_link', shareInput) as typeof agentShare;
     expect(bareShare.data.url).toBe(agentShare.data.url.slice(0, -`&ui=${agentTail}`.length));
     expect(bareShare.data.contents).toEqual(['combined marker source']);
-    (doc.querySelector('.pg-data-btn') as unknown as HTMLElement).click();
-    (doc.querySelector('.pg-data-close') as unknown as HTMLElement).click();
     expect(doc.querySelector('.pg-view-tab[data-view="live"]')?.getAttribute('aria-selected')).toBe('true');
     expect(doc.querySelector('[data-view-panel="live"]')?.hasAttribute('hidden')).toBe(false);
     // Select Schematic explicitly for the rest of this walk.
@@ -354,8 +352,9 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     // The memory tab exists in the markup but is hidden: the default pick
     // declares no rom or ram, and a permanently empty tab is a worse answer
     // than no tab. Its panel ships hidden with it.
-    expect(drawer.hasAttribute('data-mem')).toBe(false);
-    expect(doc.querySelector('.pg-drawer-mem')?.hasAttribute('hidden')).toBe(true);
+    expect(doc.querySelector('.pg-bench-section[data-bench="memory"]')?.hasAttribute('hidden')).toBe(true);
+    expect(doc.querySelector('.pg-bench-tab[data-bench-tab="memory"]')?.hasAttribute('hidden')).toBe(true);
+    expect(doc.querySelector('.pg-bench .pg-drawer-mem')).not.toBeNull();
     expect(doc.querySelector('.pg-mem')?.textContent).toBe('');
     expect(doc.querySelector('.pg-footer .pg-mem')).toBeNull();
     // The console: a scrollback and a prompt, shut until a session exists,
@@ -413,8 +412,11 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(doc.querySelector('.pg-size')?.textContent).toBe('0 × 0 chars');
     expect(doc.querySelector('.pg-view-tools[data-for="schematic"] [data-copy="preview"]')).not.toBeNull();
     expect(doc.querySelector('.pg-data-btn')?.getAttribute('aria-expanded')).toBe('false');
-    expect(doc.querySelector('.pg-data-card')?.getAttribute('role')).toBe('dialog');
-    expect(doc.querySelector('.pg-data-card')?.getAttribute('aria-label')).toBe('Data');
+    // The Pins section of the Bench: a group in a column, not a dialog.
+    expect(doc.querySelector('.pg-bench .pg-data-card')?.getAttribute('role')).toBe('group');
+    expect(doc.querySelector('.pg-data-card')?.getAttribute('aria-label')).toBe('Pins');
+    expect(Array.from(doc.querySelectorAll('.pg-bench-tab'), (b) => b.getAttribute('data-bench-tab'))).toEqual(['pins', 'clock', 'memory', 'faces', 'engine']);
+    expect(Array.from(doc.querySelectorAll('.pg-bench-section'), (b) => b.getAttribute('data-bench'))).toEqual(['pins', 'clock', 'memory', 'faces', 'engine']);
     expect(doc.querySelector('.pg-data-card')?.hasAttribute('hidden')).toBe(true);
     expect(doc.querySelector('.pg-data-card .pg-data')).not.toBeNull();
     expect(doc.querySelector('.pg-data-card .pg-data-reset')).not.toBeNull();
@@ -459,7 +461,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       doc.querySelector('.pg-body')?.children ?? [],
       (c) => (c as { className: string }).className,
     );
-    expect(regions).toEqual(['pg-editor', 'pg-splitter', 'pg-output']);
+    expect(regions).toEqual(['pg-editor', 'pg-splitter', 'pg-output', 'pg-bench-splitter', 'pg-bench']);
     expect(doc.querySelector('.pg-switch')?.hasAttribute('hidden')).toBe(true);
     expect(doc.querySelector('.pg-ws')).toBeNull();
     // The source column is the splitter, in pixels, at the design's default.
@@ -599,8 +601,11 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
   }));
 
   test('settings retain Compile, Simulation and Editor while each view owns its controls', () => drive((doc) => {
-    expect(Array.from(doc.querySelectorAll('.pg-settings legend'), (e) => e.textContent)).toEqual(['Compile', 'Simulation', 'Chip faces', 'Editor']);
-    expect(Array.from(doc.querySelectorAll('.pg-settings [data-setting]'), (e) => e.getAttribute('data-setting'))).toEqual(['warningsAsErrors', 'engine', 'engine']);
+    expect(Array.from(doc.querySelectorAll('.pg-settings legend'), (e) => e.textContent)).toEqual(['Compile', 'Editor']);
+    expect(Array.from(doc.querySelectorAll('.pg-settings [data-setting]'), (e) => e.getAttribute('data-setting'))).toEqual(['warningsAsErrors']);
+    // The engine and the chip faces are the session's, so the Bench has them.
+    expect(Array.from(doc.querySelectorAll('.pg-bench legend'), (e) => e.textContent)).toEqual(['Chip faces', 'Simulation']);
+    expect(Array.from(doc.querySelectorAll('.pg-bench-section[data-bench="engine"] [data-setting]'), (e) => e.getAttribute('data-setting'))).toEqual(['engine', 'engine']);
     // The event engine is the default.
     expect((doc.querySelector('#pg-engine-event') as unknown as HTMLInputElement).checked).toBe(true);
     expect((doc.querySelector('#pg-engine-compiled') as unknown as HTMLInputElement).checked).toBe(false);
@@ -680,9 +685,12 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       press(field(), 'Escape');
       expect(field().value).toBe('3');
       expect(card.hidden).toBe(false);
+      // The section is a column, not a dialog: Escape reverts a field and
+      // nothing more, and the head folds it.
       press(field(), 'Escape');
+      expect(card.hidden).toBe(false);
+      click('.pg-data-btn');
       expect(card.hidden).toBe(true);
-      expect(doc.activeElement === doc.querySelector('.pg-data-btn')).toBe(true);
       // Same shape, new artifact: controls must drive the new session.
       island.hooks.onArtifact(new Uint8Array(bytes), 'compiled');
       const next = await island.getSession();
@@ -706,80 +714,89 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       expect(knob.getAttribute('aria-pressed')).toBe('true');
       expect(doc.querySelector('.pg-console-log')?.textContent).toContain('set a 0x1');
     } finally {
-      if (!card.hidden) click('.pg-data-close');
+      if (!card.hidden) click('.pg-data-btn');
       island.hooks.onArtifact(null, 'files-changed');
       const radio = doc.querySelector(`.pg-data-base input[value="${originalBase}"]`) as unknown as HTMLInputElement;
       radio.checked = true; radio.dispatchEvent(new Event('change', { bubbles: true }));
     }
   }));
 
-  test('the Data grip commits only deliberate moves and restores each project position', async () => driveAsync(async (doc) => {
+  test('the Bench tabs unfold and scroll, sections fold and remember, and pins filter and flip bit by bit', async () => driveAsync(async (doc) => {
     const island = (doc.querySelector('.pg') as unknown as { __playground: {
-      placeDataPanel(): void; dataPanelState(): { open: boolean; positions: Record<string, { x: number; y: number }> };
+      hooks: { onArtifact(bytes: Uint8Array | null, reason: string): void };
+      getSession(): Promise<SimSession | null>; showData(): Promise<void>;
     } }).__playground;
-    const card = doc.querySelector('.pg-data-card') as unknown as HTMLElement;
-    const region = doc.querySelector('.pg-output') as unknown as HTMLElement;
-    const grip = doc.querySelector('.pg-data-grip') as unknown as HTMLButtonElement;
-    const originalCardRect = card.getBoundingClientRect;
-    const originalRegionRect = region.getBoundingClientRect;
-    let size = { width: 900, height: 600 };
-    region.getBoundingClientRect = () => ({ ...size, x: 0, y: 0 }) as DOMRect;
-    card.getBoundingClientRect = () => ({ width: 312, height: 260, x: 0, y: 0 }) as DOMRect;
-    const Pointer = lastWindow!.PointerEvent;
-    const pointer = (type: string, x: number, y: number, pointerId = 1) => grip.dispatchEvent(new Pointer(type, { clientX: x, clientY: y, pointerId, button: 0, isPrimary: true, bubbles: true }) as unknown as Event);
     const click = (selector: string) => (doc.querySelector(selector) as unknown as HTMLElement).click();
-    const position = () => ({ x: Number.parseFloat(card.style.left), y: Number.parseFloat(card.style.top) });
-    const id = doc.querySelector('.pg-switch-project[aria-current="true"]')!.getAttribute('data-pick')!;
-    const saved = () => island.dataPanelState().positions[id];
-    const drag = (x: number, y: number) => { pointer('pointerdown', 0, 0); pointer('pointermove', x, y); };
+    const tab = (id: string) => doc.querySelector(`.pg-bench-tab[data-bench-tab="${id}"]`)!;
+    const fold = (id: string) => doc.querySelector(`.pg-bench-section[data-bench="${id}"] .pg-bench-fold`)!;
+    const body = (id: string) => doc.getElementById(fold(id).getAttribute('aria-controls')!) as unknown as HTMLElement;
+    const stored = () => JSON.parse(lastWindow!.localStorage.getItem(STORE_KEY)!) as { dataOpen: boolean; bench: { collapsed: string[] } };
+    const flush = () => { lastWindow!.dispatchEvent(new lastWindow!.Event('pagehide')); };
+    const card = doc.querySelector('.pg-data-card') as unknown as HTMLElement;
     try {
-      click('.pg-data-btn');
-      expect(position()).toEqual({ x: 572, y: 52 });
-      drag(3, 3);
-      pointer('pointerup', 3, 3);
-      expect(saved()).toBeUndefined();
-      expect(position()).toEqual({ x: 572, y: 52 });
-      pointer('pointerdown', 0, 0);
-      pointer('pointermove', -100, 80, 2);
-      expect(position()).toEqual({ x: 572, y: 52 });
-      pointer('pointermove', -100, 80);
-      pointer('pointerup', -100, 80);
-      expect(saved()).toEqual({ x: 472, y: 132 });
-      drag(-50, 50);
-      grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      // A tab unfolds its section, lights itself and takes the focus there.
+      expect(card.hidden).toBe(true);
+      click('.pg-bench-tab[data-bench-tab="pins"]');
       expect(card.hidden).toBe(false);
-      expect(position()).toEqual(saved());
-      for (const event of ['pointercancel', 'lostpointercapture']) {
-        drag(-50, 50); pointer(event, -50, 50);
-        expect(position()).toEqual(saved());
-      }
-      drag(5000, 5000); pointer('pointerup', 5000, 5000);
-      expect(saved()).toEqual({ x: 588, y: 340 });
-      size = { width: 400, height: 300 }; island.placeDataPanel();
-      expect(position()).toEqual({ x: 88, y: 40 });
-      expect(saved()).toEqual({ x: 588, y: 340 });
-      size = { width: 900, height: 600 }; island.placeDataPanel();
-      expect(position()).toEqual(saved());
-      grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-      grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', shiftKey: true, bubbles: true }));
-      expect(saved()).toEqual({ x: 580, y: 308 });
-      drag(-100, -100);
-      click('.pg-crumb'); click('.pg-switch-project[data-pick="example:half-adder"]');
-      expect(card.hidden).toBe(true);
-      expect(island.dataPanelState().open).toBe(false);
-      expect(saved()).toEqual({ x: 580, y: 308 });
-      click('.pg-data-btn');
-      expect(position()).toEqual({ x: 572, y: 52 });
-      click('.pg-crumb'); click(`.pg-switch-project[data-pick="${id}"]`);
-      expect(card.hidden).toBe(true);
-      click('.pg-data-btn');
-      expect(position()).toEqual(saved());
-      await new Promise((r) => setTimeout(r, 550));
-      expect(JSON.parse(lastWindow!.localStorage.getItem(STORE_KEY)!).dataPanel[id]).toEqual(saved());
+      expect(tab('pins').getAttribute('aria-current')).toBe('true');
+      expect(doc.activeElement === (card as unknown)).toBe(true);
+      click('.pg-bench-tab[data-bench-tab="engine"]');
+      expect(tab('engine').getAttribute('aria-current')).toBe('true');
+      expect(tab('pins').hasAttribute('aria-current')).toBe(false);
+      // A hidden section's tab does nothing.
+      click('.pg-bench-tab[data-bench-tab="memory"]');
+      expect(tab('engine').getAttribute('aria-current')).toBe('true');
+
+      // A head folds its section, and the envelope remembers which.
+      (fold('engine') as unknown as HTMLElement).click();
+      expect(fold('engine').getAttribute('aria-expanded')).toBe('false');
+      expect(body('engine').hidden).toBe(true);
+      (fold('faces') as unknown as HTMLElement).click();
+      flush();
+      expect(stored().bench.collapsed).toEqual(['engine', 'faces']);
+      expect(stored().dataOpen).toBe(true);
+      (fold('faces') as unknown as HTMLElement).click();
+      click('.pg-bench-tab[data-bench-tab="engine"]');
+      expect(body('engine').hidden).toBe(false);
+      flush();
+      expect(stored().bench.collapsed).toEqual([]);
+
+      // Four-bit inputs: a cell a bit beside the field, and a filter over the rows.
+      island.hooks.onArtifact(new Uint8Array(readFileSync(resolve(SITE, 'public/wasm/four-bit-adder.wasm'))), 'compiled');
+      const session = await island.getSession();
+      await island.showData();
+      const row = (name: string) => doc.querySelector(`.pg-data-row[data-name="${name}"]`)!;
+      const bits = (name: string) => Array.from(row(name).querySelectorAll('.pg-data-bit'), (b) => b.textContent).join('');
+      expect(row('a').querySelectorAll('.pg-data-bit')).toHaveLength(4);
+      expect(row('a').querySelector('.pg-data-in')).not.toBeNull();
+      session!.set('a', 0n, 15n);
+      expect(bits('a')).toBe('0000');
+      (row('a').querySelector('.pg-data-bit[data-bit="1"]') as unknown as HTMLElement).click();
+      expect(session!.get('a')).toMatchObject({ ok: true, value: { value: 2n, defined: 15n } });
+      expect(bits('a')).toBe('0010');
+      (row('a').querySelector('.pg-data-bit[data-bit="3"]') as unknown as HTMLElement).click();
+      expect(bits('a')).toBe('1010');
+      expect(row('a').querySelector('.pg-data-bit[data-bit="3"]')!.getAttribute('aria-pressed')).toBe('true');
+      expect((row('a').querySelector('.pg-data-in') as unknown as HTMLInputElement).value).toMatch(/^(0xA|0b1010|10)$/);
+      // Outputs are read as a value, never as cells.
+      expect(doc.querySelectorAll('.pg-data-row[data-kind="out"] .pg-data-bit')).toHaveLength(0);
+
+      const filter = doc.querySelector('.pg-bench-filter-in') as unknown as HTMLInputElement;
+      const type = (text: string) => { filter.value = text; filter.dispatchEvent(new Event('input', { bubbles: true })); };
+      const shown = () => Array.from(doc.querySelectorAll('.pg-data-row:not([data-filtered])'), (r) => r.getAttribute('data-name'));
+      const all = shown();
+      type('b');
+      expect(shown()).toEqual(all.filter((n) => n!.includes('b')));
+      expect(doc.querySelector('.pg-bench-filter-count')!.textContent).toBe(`${shown().length} of ${all.length} pins`);
+      type('zz');
+      expect(shown()).toEqual([]);
+      expect(doc.querySelector('.pg-bench-filter-count')!.textContent).toBe('No pin matches “zz”.');
+      filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(filter.value).toBe('');
+      expect(shown()).toEqual(all);
     } finally {
-      if (!card.hidden) click('.pg-data-close');
-      card.getBoundingClientRect = originalCardRect;
-      region.getBoundingClientRect = originalRegionRect;
+      if (!card.hidden) click('.pg-data-btn');
+      island.hooks.onArtifact(null, 'files-changed');
     }
   }));
 
@@ -1417,7 +1434,8 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     const errorLine = () => doc.querySelector('.pg-mem-error')?.textContent ?? '';
 
     // The tab is no longer hidden, and the grid is the memory's exact size.
-    expect(doc.querySelector('.pg-drawer')?.hasAttribute('data-mem')).toBe(true);
+    expect(doc.querySelector('.pg-bench-section[data-bench="memory"]')?.hasAttribute('hidden')).toBe(false);
+    expect(doc.querySelector('.pg-bench-tab[data-bench-tab="memory"]')?.hasAttribute('hidden')).toBe(false);
     expect(doc.querySelector('.pg-drawer-mem')?.hasAttribute('hidden')).toBe(false);
     expect(cells()).toHaveLength(16);
     expect(Array.from(doc.querySelectorAll('.pg-mem-table thead th'), (h) => h.textContent)).toEqual(['addr', '+0', '+1', '+2', '+3', '+4', '+5', '+6', '+7']);
@@ -1493,7 +1511,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     (doc.querySelector('.pg-data-base input[value="binary"]') as unknown as HTMLInputElement).click();
     expect(cells()[0].textContent).toBe('11111111');
     expect((doc.querySelector('.pg-mem-base input[value="binary"]') as unknown as HTMLInputElement).checked).toBe(true);
-    (doc.querySelector('.pg-data-close') as unknown as HTMLButtonElement).click();
+    (doc.querySelector('.pg-data-btn') as unknown as HTMLButtonElement).click();
     (doc.querySelector('.pg-drawer-close') as unknown as HTMLElement).click();
     (doc.querySelector('.pg-view-tab[data-view="schematic"]') as unknown as HTMLElement).click();
   }));
@@ -1696,7 +1714,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       expect(island.clockState()).toEqual({ open: true, pin: 'a', hz: 1, running: false });
 
       // A pin and a frequency are settings: the panel shows them and waits.
-      click('.pg-clock-close');
+      click('.pg-clock-btn');
       island.restoreShareUi('clock,pin:cin,hz:200');
       await settle();
       expect(island.clockState()).toEqual({ open: true, pin: 'cin', hz: 200, running: false });
@@ -1725,7 +1743,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       expect(island.shareUi()).toEqual({ view: 'live', data: true, base: originalBase, clock: true, pin: 'cin', hz: 200, drawer: true });
       expect(island.clockState().running).toBe(false);
     } finally {
-      if (expanded('.pg-clock-btn')) click('.pg-clock-close');
+      if (expanded('.pg-clock-btn')) click('.pg-clock-btn');
       if (expanded('.pg-data-btn')) click('.pg-data-btn');
       if (drawer.dataset.open === 'true') click('.pg-drawer-close');
       click('.pg-view-tab[data-view="live"]');

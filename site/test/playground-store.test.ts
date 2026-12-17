@@ -14,6 +14,7 @@ import {
   defaultEnvelope,
   describeNote,
   evictOldest,
+  migrateV2,
   normalize,
   readEnvelope,
   writeEnvelope,
@@ -89,19 +90,19 @@ describe('playground store', () => {
   test('defaults and round-trip', () => {
     const env = defaultEnvelope();
     expect(Object.keys(env).sort()).toEqual(
-      ['activeFile', 'activeId', 'dataOpen', 'dataPanel', 'drawerHeight', 'editor', 'footer', 'layout', 'moduleFaces', 'scratch', 'settings', 'sourceImages', 'version', 'view', 'ws'].sort(),
+      ['activeFile', 'activeId', 'bench', 'dataOpen', 'drawerHeight', 'editor', 'footer', 'layout', 'moduleFaces', 'scratch', 'settings', 'sourceImages', 'version', 'view', 'ws'].sort(),
     );
-    expect(env.version).toBe(2);
+    expect(env.version).toBe(3);
     expect(env.settings.truthTableCap).toBe(12);
     expect(env.settings.format).toBe('json');
     expect(env.view).toBe('live');
     expect(normalize({ ...defaultEnvelope(), view: 'schematic' }).envelope.view).toBe('schematic');
     expect(normalize({ ...defaultEnvelope(), view: 'truth' }).envelope.view).toBe('truth');
-    expect(env.dataOpen).toBe(false);
-    expect(env.dataPanel).toEqual({});
+    expect(env.dataOpen).toBe(true);
+    expect(env.bench).toEqual({ collapsed: [] });
     expect(env.drawerHeight).toBe(320);
     expect(env.footer).toEqual({ open: false, tab: 'diagnostics' });
-    expect(env.layout).toEqual({ sourceWidth: 480, ratios: {} });
+    expect(env.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288 });
     // The reader's own projects open; every catalogue group starts shut, and
     // whichever one holds the open project is revealed at load.
     expect(env.ws).toEqual({ expanded: ['tour', 'examples', 'yours'] });
@@ -111,25 +112,34 @@ describe('playground store', () => {
     expect(round.envelope).toEqual(env);
   });
 
-  test('panel positions round-trip, default under v2, and drop invalid entries', () => {
-    const raw = {
-      ...defaultEnvelope(), dataOpen: true,
+  test('a version-2 envelope becomes version 3 with the Pins section open', () => {
+    const v2 = {
+      ...defaultEnvelope(), version: 2, dataOpen: false,
       scratch: [{ id: 'scratch:abc', name: 'mine', source: 'input a\n', updatedAt: 1 }],
-      dataPanel: { 'scratch:abc': { x: 10, y: 20 }, 'example:half-adder': { x: 800, y: -10 } },
-    };
-    expect(normalize(JSON.parse(JSON.stringify(raw))).envelope).toEqual(raw);
-    const missing = { ...raw } as Record<string, unknown>;
-    delete missing.dataPanel;
-    expect(normalize(missing).envelope.dataPanel).toEqual({});
-    expect(normalize(missing).note).toBeNull();
-    const invalid = normalize({ ...raw, dataPanel: {
-      ...raw.dataPanel, nope: { x: 1, y: 2 }, 'scratch:gone': { x: 1, y: 2 },
-      'example:bad': { x: NaN, y: 2 }, 'tour:bad': { x: 0, y: Infinity },
-      'example:': { x: 1, y: 2 }, 'tour:2': { x: '1', y: 2 },
-    } });
-    expect(invalid.envelope.dataPanel).toEqual(raw.dataPanel);
-    expect(invalid.envelope.scratch).toEqual(raw.scratch);
-    expect(invalid.note).toBeNull();
+      dataPanel: { 'scratch:abc': { x: 10, y: 20 } },
+    } as Record<string, unknown>;
+    delete v2.bench;
+    const { envelope, note } = normalize(JSON.parse(JSON.stringify(v2)));
+    expect(note).toBeNull();
+    expect(envelope.version).toBe(3);
+    // The card's position has nothing left to place, and a column is open.
+    expect('dataPanel' in envelope).toBe(false);
+    expect(envelope.dataOpen).toBe(true);
+    expect(envelope.bench).toEqual({ collapsed: [] });
+    expect(envelope.scratch).toHaveLength(1);
+    expect(migrateV2({ version: 2, dataPanel: {}, view: 'truth' })).toEqual({ version: 3, dataOpen: true, view: 'truth' });
+  });
+
+  test('the Bench keeps a width in range and only the sections that fold here', () => {
+    const base = defaultEnvelope();
+    const at = (benchWidth: unknown) => normalize({ ...base, layout: { ...base.layout, benchWidth } }).envelope.layout.benchWidth;
+    expect(at(360)).toBe(360);
+    expect(at(359.6)).toBe(360);
+    for (const bad of [100, 9000, NaN, '300', null]) expect(at(bad)).toBe(288);
+    const folded = (collapsed: unknown) => normalize({ ...base, bench: { collapsed } }).envelope.bench.collapsed;
+    expect(folded(['engine', 'memory', 'nope', 'pins', 'clock', 'faces'])).toEqual(['memory', 'faces', 'engine']);
+    expect(folded('engine')).toEqual([]);
+    expect(normalize({ ...base, dataOpen: false }).envelope.dataOpen).toBe(false);
   });
 
   test('drawer height keeps intent and replaces the old share', () => {
@@ -170,7 +180,7 @@ describe('playground store', () => {
     const raw = JSON.parse(readFileSync(resolve(import.meta.dir, 'fixtures', 'store', 'envelope-v1.json'), 'utf8'));
     const { envelope, note } = normalize(raw);
     expect(note).toBeNull();
-    expect(envelope.version).toBe(2);
+    expect(envelope.version).toBe(3);
     expect(envelope.scratch.map((p) => p.name)).toEqual(['my adder', 'scratch two']);
     expect(envelope.activeId).toBe('scratch:1757500000000-abc123');
     expect(envelope.activeFile).toBe('main.circ');
@@ -179,13 +189,13 @@ describe('playground store', () => {
     expect(envelope.settings.romImages).toEqual({ code: '0a0b' });
     expect(envelope.ws).toEqual({ expanded: ['yours', 'examples'] });
     // The Data tab was a face of the live session, so it lands on the live
-    // view, with the panel open over it.
+    // view; the Pins section is open whatever the old tab was.
     expect(envelope.view).toBe('live');
     expect(envelope.dataOpen).toBe(true);
-    expect(normalize({ ...raw, tab: 'simulate' }).envelope.dataOpen).toBe(false);
+    expect(normalize({ ...raw, tab: 'simulate' }).envelope.dataOpen).toBe(true);
     expect(envelope.footer).toEqual({ open: true, tab: 'settings' });
     // The main splitter's share is gone; the drawer's rides through.
-    expect(envelope.layout).toEqual({ sourceWidth: 480, ratios: {} });
+    expect(envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288 });
     expect(envelope.drawerHeight).toBe(320);
     expect('tab' in envelope).toBe(false);
     expect('dock' in envelope).toBe(false);
@@ -200,7 +210,7 @@ describe('playground store', () => {
   });
 
   test('version mismatch and corruption reset', () => {
-    expect(normalize({ ...defaultEnvelope(), version: 3 })).toEqual({
+    expect(normalize({ ...defaultEnvelope(), version: 4 })).toEqual({
       envelope: defaultEnvelope(),
       note: { kind: 'reset', reason: 'version' },
     });
@@ -264,8 +274,9 @@ describe('playground store', () => {
     expect(normalize({ ...defaultEnvelope(), view: 'nope' }).envelope.view).toBe('live');
     expect(normalize({ ...defaultEnvelope(), view: 'data' }).envelope.view).toBe('live');
     expect(normalize({ ...defaultEnvelope(), view: 'truth' }).envelope.view).toBe('truth');
-    // The panel's flag is a boolean or nothing.
-    expect(normalize({ ...defaultEnvelope(), dataOpen: 'yes' }).envelope.dataOpen).toBe(false);
+    // The Pins section is open unless the reader folded it.
+    expect(normalize({ ...defaultEnvelope(), dataOpen: 'yes' }).envelope.dataOpen).toBe(true);
+    expect(normalize({ ...defaultEnvelope(), dataOpen: false }).envelope.dataOpen).toBe(false);
     expect(normalize({ ...defaultEnvelope(), dataOpen: true }).envelope.dataOpen).toBe(true);
 
     // The footer defaults field by field.
@@ -297,7 +308,7 @@ describe('playground store', () => {
     expect(width(Number.NaN)).toBe(480);
     const noLayout = { ...defaultEnvelope() } as Record<string, unknown>;
     delete noLayout.layout;
-    expect(normalize(noLayout).envelope.layout).toEqual({ sourceWidth: 480, ratios: {} });
+    expect(normalize(noLayout).envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288 });
 
     // The explorer's expansion set: ids only, deduped, and defaulted when the
     // envelope predates it. An id naming nothing is harmless — it is never read.

@@ -184,18 +184,6 @@ const groups = displayGroups(catalogue, []);
             <label for="pg-compiler-warn-as-error">Treat warnings as errors</label>
           </fieldset>
           <fieldset class="pg-settings-group">
-            <legend>Simulation</legend>
-            <div><input id="pg-engine-event" type="radio" name="pg-engine" value="event" data-setting="engine" /></div>
-            <label for="pg-engine-event">Event engine</label>
-            <div><input id="pg-engine-compiled" type="radio" name="pg-engine" value="compiled" data-setting="engine" /></div>
-            <label for="pg-engine-compiled">Compiled engine</label>
-            <span class="pg-settings-hint">The event engine models every gate delay. The compiled engine is faster and gives settled values only.</span>
-            <span class="pg-settings-hint pg-engine-link-note" hidden>A shared link chose the engine for this project. Your own setting is unchanged; choose one here to override the link.</span>
-          </fieldset>
-          <fieldset class="pg-settings-group" data-chip-faces>
-            <legend>Chip faces</legend>
-          </fieldset>
-          <fieldset class="pg-settings-group">
             <legend>Editor</legend>
             <div><input id="pg-editor-wrap-lines" type="checkbox" data-editor-setting="wrapLines" /></div>
             <label for="pg-editor-wrap-lines">Wrap lines</label>
@@ -240,11 +228,9 @@ const groups = displayGroups(catalogue, []);
           <input id="pg-set-cap" type="number" min="1" max="24" step="1" data-setting="truthTableCap" aria-describedby="pg-cap-hint" />
           <span class="visually-hidden" id="pg-cap-hint">2^cap rows; once the enumeration starts, it runs to the end.</span>
         </div>
-        <button type="button" class="pg-clock-btn" aria-expanded="false" aria-controls="pg-clock-card">Clock <span class="pg-clock-rate"></span></button>
-        <button type="button" class="pg-data-btn" aria-expanded="false" aria-controls="pg-data-card">Data <span class="pg-data-count"></span></button>
       </div>
       {/* What the compiled engine could not compute, and where. It sits over
-          whichever view is up, because the Data panel does too. */}
+          whichever view is up, because the Bench drives all of them. */}
       <div class="pg-engine-warning" role="status" hidden></div>
       <div class="pg-view-panel" id="pg-view-schematic" data-view-panel="schematic" role="tabpanel" hidden><pre class="pg-preview"></pre></div>
       {/* The truth table in a card on the dot grid (design file 3f): the row
@@ -253,55 +239,6 @@ const groups = displayGroups(catalogue, []);
       <div class="pg-view-panel pg-live" id="pg-view-live" data-view-panel="live" role="tabpanel">
         <div class="pg-sim-note"></div>
         <div class="pg-sim-mount" hidden></div>
-      </div>
-      {/* Every face drives the same session; the panel is a non-modal dialog. */}
-      <div class="pg-data-card" id="pg-data-card" role="dialog" aria-label="Data" tabindex="-1" hidden>
-        <div class="pg-data-head">
-          <button type="button" class="pg-data-grip" aria-label="Move the panel" title="Drag, or use the arrow keys. Shift moves farther.">⋮⋮</button>
-          <strong>Data</strong><span class="pg-data-summary"></span>
-          <div class="pg-data-base" role="radiogroup" aria-label="Value base">
-            {([['hex', 'hex'], ['binary', 'bin'], ['decimal', 'dec']] as const).map(([value, label]) => (
-              <label><input type="radio" name="pg-data-base" data-setting="valueFormat" value={value} aria-label={value} /><span>{label}</span></label>
-            ))}
-          </div>
-          <button type="button" class="pg-data-close" aria-label="Close Data">✕</button>
-        </div>
-        <div class="pg-data-note"></div>
-        <div class="pg-data" hidden></div>
-        <div class="pg-data-footer" hidden>
-          <span class="pg-data-hint">edits settle the circuit and echo in the console</span>
-          <button type="button" class="pg-data-reset" title="Every pin unknown, ROM images re-applied">Reset</button>
-        </div>
-      </div>
-      {/* A free-running clock on one input of the same session: a pin, a
-          frequency, start and stop. Non-modal, like the Data card. */}
-      <div class="pg-clock-card" id="pg-clock-card" role="dialog" aria-label="Clock" tabindex="-1" hidden>
-        <div class="pg-clock-head">
-          <strong>Clock</strong><span class="pg-clock-state"></span>
-          <button type="button" class="pg-clock-close" aria-label="Close Clock">✕</button>
-        </div>
-        <div class="pg-clock-note"></div>
-        <div class="pg-clock-body" hidden>
-          <label class="pg-clock-row" for="pg-clock-pin">
-            <span>Pin</span>
-            <select class="pg-clock-pin" id="pg-clock-pin"></select>
-          </label>
-          <label class="pg-clock-row" for="pg-clock-hz">
-            <span>Frequency</span>
-            <span class="pg-clock-freq">
-              <input class="pg-clock-hz" id="pg-clock-hz" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" aria-describedby="pg-clock-hint" />
-              <span aria-hidden="true">Hz</span>
-            </span>
-          </label>
-          <input class="pg-clock-slider" type="range" min="0" max="1000" step="1" aria-label="Frequency, on a logarithmic scale" />
-          <div class="pg-clock-actions">
-            <button type="button" class="pg-clock-run">Start</button>
-            <button type="button" class="pg-clock-step" title="Drive one edge">Step</button>
-          </div>
-        </div>
-        <div class="pg-clock-footer">
-          <span class="pg-clock-hint" id="pg-clock-hint">0.1 Hz to 10 kHz · one cycle is two edges</span>
-        </div>
       </div>
       <div class="pg-hint"></div>
       {/* The bottom-right line is the view's: the schematic's size, the truth
@@ -320,6 +257,119 @@ const groups = displayGroups(catalogue, []);
         <button type="button" class="pg-zoom-fit" aria-label="Fit the circuit" aria-disabled="true">fit</button>
       </div>
     </section>
+    {/* The Bench (right column): every way to drive and read the one session,
+        as sections of one scroller. The tabs are a table of contents: a click
+        scrolls to a section and the scroll position lights its tab. Each head
+        folds its section; the Pins and Clock heads are the buttons the two
+        floating cards used to answer to, so a link's `ui=` still opens them. */}
+    <div
+      class="pg-bench-splitter"
+      role="separator"
+      tabindex="0"
+      aria-orientation="vertical"
+      aria-label="Resize the canvas and the Bench"
+      aria-controls="pg-pane-output pg-bench"
+    ></div>
+    <aside class="pg-bench" id="pg-bench" aria-label="Bench">
+      <nav class="pg-bench-tabs" aria-label="Bench sections">
+        <button type="button" class="pg-bench-tab" data-bench-tab="pins" aria-current="true">Pins <span class="pg-data-count"></span></button>
+        <button type="button" class="pg-bench-tab" data-bench-tab="clock">Clock</button>
+        <button type="button" class="pg-bench-tab" data-bench-tab="memory" hidden>Memory</button>
+        <button type="button" class="pg-bench-tab" data-bench-tab="faces">Faces</button>
+        <button type="button" class="pg-bench-tab" data-bench-tab="engine">Engine</button>
+      </nav>
+      <div class="pg-bench-scroll" tabindex="-1">
+        <section class="pg-bench-section" data-bench="pins">
+          <h2 class="pg-bench-head">
+            <button type="button" class="pg-bench-fold pg-data-btn" aria-expanded="true" aria-controls="pg-data-card"><span class="pg-bench-caret" aria-hidden="true"></span>Pins</button>
+            <span class="pg-data-summary"></span>
+            <div class="pg-data-base" role="radiogroup" aria-label="Value base">
+              {([['hex', 'hex'], ['binary', 'bin'], ['decimal', 'dec']] as const).map(([value, label]) => (
+                <label><input type="radio" name="pg-data-base" data-setting="valueFormat" value={value} aria-label={value} /><span>{label}</span></label>
+              ))}
+            </div>
+          </h2>
+          <div class="pg-bench-body pg-data-card" id="pg-data-card" role="group" aria-label="Pins" tabindex="-1">
+            <label class="pg-bench-filter">
+              <span class="visually-hidden">Filter pins</span>
+              <input type="search" class="pg-bench-filter-in" placeholder="Filter pins…" autocomplete="off" spellcheck="false" />
+              <span class="pg-bench-filter-count" aria-live="polite"></span>
+            </label>
+            <div class="pg-data-note"></div>
+            <div class="pg-data" hidden></div>
+            <div class="pg-data-footer" hidden>
+              <span class="pg-data-hint">edits settle the circuit and echo in the console</span>
+              <button type="button" class="pg-data-reset" title="Every pin unknown, ROM images re-applied">Reset</button>
+            </div>
+          </div>
+        </section>
+        {/* A free-running clock on one input of the same session: a pin, a
+            frequency, start and stop. */}
+        <section class="pg-bench-section" data-bench="clock">
+          <h2 class="pg-bench-head">
+            <button type="button" class="pg-bench-fold pg-clock-btn" aria-expanded="false" aria-controls="pg-clock-card"><span class="pg-bench-caret" aria-hidden="true"></span>Clock <span class="pg-clock-rate"></span></button>
+            <span class="pg-clock-state"></span>
+          </h2>
+          <div class="pg-bench-body pg-clock-card" id="pg-clock-card" role="group" aria-label="Clock" tabindex="-1" hidden>
+            <div class="pg-clock-note"></div>
+            <div class="pg-clock-body" hidden>
+              <label class="pg-clock-row" for="pg-clock-pin">
+                <span>Pin</span>
+                <select class="pg-clock-pin" id="pg-clock-pin"></select>
+              </label>
+              <label class="pg-clock-row" for="pg-clock-hz">
+                <span>Frequency</span>
+                <span class="pg-clock-freq">
+                  <input class="pg-clock-hz" id="pg-clock-hz" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" aria-describedby="pg-clock-hint" />
+                  <span aria-hidden="true">Hz</span>
+                </span>
+              </label>
+              <input class="pg-clock-slider" type="range" min="0" max="1000" step="1" aria-label="Frequency, on a logarithmic scale" />
+              <div class="pg-clock-actions">
+                <button type="button" class="pg-clock-run">Start</button>
+                <button type="button" class="pg-clock-step" title="Drive one edge">Step</button>
+              </div>
+            </div>
+            <div class="pg-clock-footer">
+              <span class="pg-clock-hint" id="pg-clock-hint">0.1 Hz to 10 kHz · one cycle is two edges</span>
+            </div>
+          </div>
+        </section>
+        {/* Shown only while the circuit declares a rom or a ram. */}
+        <section class="pg-bench-section" data-bench="memory" hidden>
+          <h2 class="pg-bench-head">
+            <button type="button" class="pg-bench-fold" data-bench-fold="memory" aria-expanded="true" aria-controls="pg-bench-memory"><span class="pg-bench-caret" aria-hidden="true"></span>Memory</button>
+          </h2>
+          <div class="pg-bench-body pg-drawer-mem" id="pg-bench-memory" role="group" aria-label="Memory" tabindex="-1"><div class="pg-mem"></div></div>
+        </section>
+        <section class="pg-bench-section" data-bench="faces">
+          <h2 class="pg-bench-head">
+            <button type="button" class="pg-bench-fold" data-bench-fold="faces" aria-expanded="true" aria-controls="pg-bench-faces"><span class="pg-bench-caret" aria-hidden="true"></span>Faces</button>
+          </h2>
+          <div class="pg-bench-body" id="pg-bench-faces">
+          <fieldset class="pg-settings-group" data-chip-faces>
+            <legend>Chip faces</legend>
+          </fieldset>
+          </div>
+        </section>
+        <section class="pg-bench-section" data-bench="engine">
+          <h2 class="pg-bench-head">
+            <button type="button" class="pg-bench-fold" data-bench-fold="engine" aria-expanded="true" aria-controls="pg-bench-engine"><span class="pg-bench-caret" aria-hidden="true"></span>Engine</button>
+          </h2>
+          <div class="pg-bench-body" id="pg-bench-engine">
+          <fieldset class="pg-settings-group">
+            <legend>Simulation</legend>
+            <div><input id="pg-engine-event" type="radio" name="pg-engine" value="event" data-setting="engine" /></div>
+            <label for="pg-engine-event">Event engine</label>
+            <div><input id="pg-engine-compiled" type="radio" name="pg-engine" value="compiled" data-setting="engine" /></div>
+            <label for="pg-engine-compiled">Compiled engine</label>
+            <span class="pg-settings-hint">The event engine models every gate delay. The compiled engine is faster and gives settled values only.</span>
+            <span class="pg-settings-hint pg-engine-link-note" hidden>A shared link chose the engine for this project. Your own setting is unchanged; choose one here to override the link.</span>
+          </fieldset>
+          </div>
+        </section>
+      </div>
+    </aside>
   </div>
   {/* Row 3 of the frame: the session's drawer, folded to one line until asked
       for. The line reads the console's transcript — the command title, the
@@ -335,7 +385,7 @@ const groups = displayGroups(catalogue, []);
       <span class="pg-term-reply">Compile a circuit first.</span>
       <span class="pg-term-spacer"></span>
       <button type="button" class="pg-term-open" data-term="console" aria-controls="pg-drawer">Console <span aria-hidden="true">▴</span></button>
-      <button type="button" class="pg-term-open pg-term-mem" data-term="memory" aria-controls="pg-drawer" aria-disabled="true">Memory</button>
+      <button type="button" class="pg-term-open pg-term-mem" data-term="memory" aria-controls="pg-bench-memory" aria-disabled="true">Memory</button>
     </div>
     <div
       class="pg-drawer-splitter"
@@ -382,8 +432,6 @@ const groups = displayGroups(catalogue, []);
               />
             </form>
           </div>
-      <div class="pg-drawer-rule" hidden></div>
-      <div class="pg-drawer-mem" aria-label="Memory" tabindex="-1" hidden><div class="pg-mem"></div></div>
     </div>
   </div>
   <footer class="pg-statusline">
@@ -435,8 +483,8 @@ const groups = displayGroups(catalogue, []);
   import type { TruthRows } from '../scripts/truth-view.ts';
    import { joinConflicts, joinFiles, requestFor, rootOf, splitFiles, PLAYGROUND_DIR } from '../utils/split-files.ts';
   import { createSplitter } from '../scripts/splitter.ts';
-  import { clampPanel, defaultPos, positionFromDrag, crossedThreshold } from '../scripts/data-panel.ts';
-  import type { PanelPos } from '../utils/playground-store.ts';
+  import { BENCH_SECTIONS, activeSection, filterSummary, matchesFilter, type BenchSection } from '../scripts/bench.ts';
+  import { MIN_BENCH_WIDTH } from '../utils/playground-store.ts';
   import { normalizeEditorPreferences, type EditorPreferences } from '../utils/editor-preferences.ts';
   import { fnv1a } from '../utils/artifact-hash.ts';
    import { artifactFileName } from '../utils/artifact-name.ts';
@@ -603,8 +651,6 @@ const groups = displayGroups(catalogue, []);
     const dataNote = el.querySelector<HTMLElement>('.pg-data-note')!;
     const dataFooter = el.querySelector<HTMLElement>('.pg-data-footer')!;
     const dataSummary = el.querySelector<HTMLElement>('.pg-data-summary')!;
-    const dataClose = el.querySelector<HTMLButtonElement>('.pg-data-close')!;
-    const dataGrip = el.querySelector<HTMLButtonElement>('.pg-data-grip')!;
     const dataEl = el.querySelector<HTMLElement>('.pg-data')!;
     const dataReset = el.querySelector<HTMLButtonElement>('.pg-data-reset')!;
     // Narrowed to the view switch: an unscoped [role=tab] would also collect
@@ -659,7 +705,6 @@ const groups = displayGroups(catalogue, []);
     const termMem = el.querySelector<HTMLButtonElement>('.pg-term-mem')!;
     const drawerSeparator = el.querySelector<HTMLElement>('.pg-drawer-splitter')!;
     const memColumn = el.querySelector<HTMLElement>('.pg-drawer-mem')!;
-    const drawerRule = el.querySelector<HTMLElement>('.pg-drawer-rule')!;
     const consoleEl = el.querySelector<HTMLElement>('.pg-console')!;
     const consoleTitle = el.querySelector<HTMLElement>('.pg-console-title')!;
     const consoleButtons = Array.from(el.querySelectorAll<HTMLButtonElement>('.pg-console-btn'));
@@ -889,6 +934,9 @@ const groups = displayGroups(catalogue, []);
       restoreShareUi: null as null | ((value: string) => void),
       onEngineChange: null as null | (() => void),
       shareUi: null as null | (() => ShareUi),
+      /** The Bench's Clock section; set once the clock is declared. */
+      clockOpen: null as null | (() => boolean),
+      setClockOpen: null as null | ((open: boolean) => void),
     };
     // `renderMemory` is a deliberate test seam alongside the two above: the
     // memory panel only exists once an analysis reports a rom or a ram, and no
@@ -919,8 +967,7 @@ const groups = displayGroups(catalogue, []);
       // The Data walk uses a real artifact without mounting a canvas.
       getSession: () => ensureSession(),
       showData: () => showData(),
-      placeDataPanel: () => placeDataPanel(),
-      dataPanelState: () => ({ open: store.envelope.dataOpen, positions: store.envelope.dataPanel }),
+      dataPanelState: () => ({ open: store.envelope.dataOpen }),
       truth,
       // A link's panels are read once, at boot, and a module boots once per
       // process; the smoke test hands the same reader a `ui` value.
@@ -1053,31 +1100,19 @@ const groups = displayGroups(catalogue, []);
       viewTabs[next].focus();
     });
 
-    /** The Data card: open over whichever view, its rows the session's. */
+    /** The Bench's Pins section, unfolded or not; its rows are the session's. */
     function setDataOpen(open: boolean, opts: { persist?: boolean; focus?: boolean } = {}) {
       const changed = state.dataOpen !== open;
-      if (!open) cancelDataDrag();
       state.dataOpen = open;
       if (opts.persist !== false) store.update((draft) => { draft.dataOpen = open; });
       dataCard.hidden = !open;
       dataBtn.setAttribute('aria-expanded', String(open));
       outputPane.dataset.dataOpen = String(open);
-      if (open) {
-        placeDataPanel();
-        hooks.onDataOpen?.();
-      }
+      if (open) hooks.onDataOpen?.();
       if (opts.focus !== false) (open ? dataCard : dataBtn).focus();
       if (changed) { presentationRevision = revisionIds.next('presentation'); observe(); }
     }
     dataBtn.addEventListener('click', () => setDataOpen(!state.dataOpen));
-    dataClose.addEventListener('click', () => setDataOpen(false));
-    dataCard.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (dataDrag) { cancelDataDrag(); return; }
-      setDataOpen(false);
-    });
 
     /** `N → M` on the Data button: the root's pins, from the last analysis. */
     function renderDataCount() {
@@ -1086,6 +1121,98 @@ const groups = displayGroups(catalogue, []);
         ? pinCountLabel(a.symbols, rootFileId(a.files, rootPathFor(activeFile(state.tabs).name)))
         : '';
     }
+
+    // ---- the Bench ----
+    // One scroller of sections. The tabs are its table of contents: a click
+    // unfolds a section and scrolls to it, and the scroll position lights the
+    // tab of the section at the top. Pins and Clock fold through the two
+    // functions their floating cards answered to; the rest fold here.
+    const benchScroll = el.querySelector<HTMLElement>('.pg-bench-scroll')!;
+    const benchSections = {} as Record<BenchSection, HTMLElement>;
+    const benchTabs = {} as Record<BenchSection, HTMLButtonElement>;
+    for (const id of BENCH_SECTIONS) {
+      benchSections[id] = el.querySelector<HTMLElement>(`.pg-bench-section[data-bench="${id}"]`)!;
+      benchTabs[id] = el.querySelector<HTMLButtonElement>(`.pg-bench-tab[data-bench-tab="${id}"]`)!;
+    }
+    const benchFilter = el.querySelector<HTMLInputElement>('.pg-bench-filter-in')!;
+    const benchFilterCount = el.querySelector<HTMLElement>('.pg-bench-filter-count')!;
+
+    function lightBenchTab(id: BenchSection | null) {
+      for (const key of BENCH_SECTIONS) {
+        if (key === id) benchTabs[key].setAttribute('aria-current', 'true');
+        else benchTabs[key].removeAttribute('aria-current');
+      }
+    }
+    /** Where a tab click left the scroller. A section near the end cannot
+     *  reach the top, so the position alone would light a later tab: the
+     *  clicked one stays lit until the reader scrolls away from there. */
+    let benchPinnedAt: number | null = null;
+    /** Follow the scroller: the section whose head has reached the top. */
+    function syncBenchTab() {
+      if (benchPinnedAt !== null && Math.abs(benchScroll.scrollTop - benchPinnedAt) < 2) return;
+      benchPinnedAt = null;
+      const tops = BENCH_SECTIONS.filter((id) => !benchSections[id].hidden)
+        .map((id) => ({ id, top: benchSections[id].offsetTop }));
+      const atEnd = benchScroll.scrollTop + benchScroll.clientHeight >= benchScroll.scrollHeight - 1;
+      lightBenchTab(activeSection(tops, benchScroll.scrollTop, { atEnd }));
+    }
+    benchScroll.addEventListener('scroll', syncBenchTab, { passive: true });
+
+    /** A folded section as the fold button and the body it controls. */
+    function benchFold(id: BenchSection): { button: HTMLButtonElement; body: HTMLElement } {
+      const button = benchSections[id].querySelector<HTMLButtonElement>('.pg-bench-fold')!;
+      return { button, body: document.getElementById(button.getAttribute('aria-controls')!)! };
+    }
+    function setBenchFolded(id: BenchSection, folded: boolean, opts: { persist?: boolean } = {}) {
+      if (id === 'pins') { if (state.dataOpen === folded) setDataOpen(!folded, { focus: false, persist: opts.persist }); return; }
+      if (id === 'clock') { if (hooks.clockOpen?.() === folded) hooks.setClockOpen?.(!folded); return; }
+      const { button, body } = benchFold(id);
+      body.hidden = folded;
+      button.setAttribute('aria-expanded', String(!folded));
+      if (opts.persist !== false) {
+        store.update((draft) => {
+          draft.bench.collapsed = draft.bench.collapsed.filter((s) => s !== id);
+          if (folded) draft.bench.collapsed.push(id);
+        });
+      }
+      if (id === 'memory' && !folded) renderMemory();
+    }
+    /** Unfold a section and bring its head to the top of the Bench. */
+    function showBenchSection(id: BenchSection, opts: { focus?: boolean } = {}) {
+      const section = benchSections[id];
+      if (section.hidden) return;
+      setBenchFolded(id, false);
+      benchScroll.scrollTop = section.offsetTop;
+      benchPinnedAt = benchScroll.scrollTop;
+      lightBenchTab(id);
+      if (opts.focus) benchFold(id).body.focus();
+    }
+    for (const id of BENCH_SECTIONS) {
+      benchTabs[id].addEventListener('click', () => showBenchSection(id, { focus: true }));
+      if (id === 'pins' || id === 'clock') continue;
+      const { button } = benchFold(id);
+      button.addEventListener('click', () => setBenchFolded(id, button.getAttribute('aria-expanded') === 'true'));
+    }
+
+    /** Hide the pin rows the filter rejects, and say how many are left. */
+    function applyPinFilter() {
+      const query = benchFilter.value;
+      const rows = Array.from(dataEl.querySelectorAll<HTMLElement>('.pg-data-row'));
+      let shown = 0;
+      for (const row of rows) {
+        const keep = matchesFilter(row.dataset.name ?? '', query);
+        if (keep) { shown += 1; delete row.dataset.filtered; }
+        else row.dataset.filtered = 'true';
+      }
+      benchFilterCount.textContent = filterSummary(shown, rows.length, query);
+    }
+    benchFilter.addEventListener('input', applyPinFilter);
+    benchFilter.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || benchFilter.value === '') return;
+      e.preventDefault();
+      benchFilter.value = '';
+      applyPinFilter();
+    });
 
     // ---- the diagnostics footer ----
     // The bar under the editor says how many errors and warnings there are and
@@ -1162,7 +1289,6 @@ const groups = displayGroups(catalogue, []);
       drawer.dataset.open = String(open);
       for (const b of termOpeners) b.setAttribute('aria-expanded', String(open));
       syncDrawerVisibility();
-      if (open && memVisible()) renderMemory();
       if (!open && (drawer.contains(document.activeElement) || document.activeElement === drawerSeparator)) termOpeners[0]?.focus();
     }
     drawerClose.addEventListener('click', () => setDrawerOpen(false));
@@ -1185,16 +1311,14 @@ const groups = displayGroups(catalogue, []);
       const live = consoleNote.hidden;
       termReply.textContent = reply ?? (command ? '' : live ? (consoleState.transcript.last ?? '') : 'Compile a circuit first.');
       termReply.dataset.kind = reply ? consoleKind(reply) : 'note';
-      const hasMem = drawer.hasAttribute('data-mem');
-      termMem.setAttribute('aria-disabled', String(!hasMem));
+      termMem.setAttribute('aria-disabled', String(benchSections.memory.hidden));
     }
     for (const b of termOpeners) {
       b.addEventListener('click', () => {
         if (term.hidden) return;
         if (b.dataset.term === 'memory') {
-          if (!drawer.hasAttribute('data-mem')) return;
-          setDrawerOpen(true);
-          memColumn.focus();
+          if (benchSections.memory.hidden) return;
+          showBenchSection('memory', { focus: true });
         } else if (drawer.dataset.open === 'true') setDrawerOpen(false);
         else openConsole();
       });
@@ -1564,87 +1688,6 @@ const groups = displayGroups(catalogue, []);
     }
     store.onNote((note) => { status.textContent = describeNote(note); });
 
-    // One rendered position over per-project intent. Resizing only borrows
-    // space; a pointer release or an arrow key is what commits a position.
-    const dataNarrow = matchMedia('(max-width: 800px)');
-    let dataPosition: PanelPos = { x: 0, y: 0 };
-    let dataDrag: { pointerId: number; projectId: string; from: PanelPos; start: PanelPos; moved: boolean } | null = null;
-
-    function placeDataPanel(pos?: PanelPos) {
-      if (!state.dataOpen) return;
-      dataGrip.disabled = dataNarrow.matches;
-      if (dataNarrow.matches) {
-        dataCard.style.removeProperty('left');
-        dataCard.style.removeProperty('top');
-        dataCard.style.removeProperty('right');
-        return;
-      }
-      const region = outputPane.getBoundingClientRect();
-      const card = dataCard.getBoundingClientRect();
-      const id = store.envelope.activeId;
-      const intent = pos ?? (dataDrag?.moved ? dataPosition : (id ? store.envelope.dataPanel[id] : undefined) ?? defaultPos(region));
-      dataPosition = clampPanel(intent, card, region);
-      dataCard.style.left = `${dataPosition.x}px`;
-      dataCard.style.top = `${dataPosition.y}px`;
-      dataCard.style.right = 'auto';
-    }
-    function cancelDataDrag() {
-      if (!dataDrag) return;
-      const id = dataDrag.pointerId;
-      dataDrag = null;
-      delete dataCard.dataset.dragging;
-      try { dataGrip.releasePointerCapture(id); } catch { /* The pointer may already be gone. */ }
-      placeDataPanel();
-    }
-    dataGrip.addEventListener('pointerdown', (e) => {
-      const id = store.envelope.activeId;
-      if (!id || !state.dataOpen || dataNarrow.matches || dataDrag || e.button !== 0 || e.isPrimary === false) return;
-      placeDataPanel();
-      dataDrag = { pointerId: e.pointerId, projectId: id, from: { x: e.clientX, y: e.clientY }, start: { ...dataPosition }, moved: false };
-      e.preventDefault();
-      e.stopPropagation();
-      dataGrip.focus();
-      try { dataGrip.setPointerCapture(e.pointerId); } catch { /* Synthetic pointers have no capture. */ }
-    });
-    dataGrip.addEventListener('pointermove', (e) => {
-      const drag = dataDrag;
-      if (!drag || e.pointerId !== drag.pointerId) return;
-      if (dataNarrow.matches) { cancelDataDrag(); return; }
-      const point = { x: e.clientX, y: e.clientY };
-      if (!drag.moved && !crossedThreshold(drag.from, point)) return;
-      drag.moved = true;
-      dataCard.dataset.dragging = 'true';
-      placeDataPanel(positionFromDrag(drag.start, drag.from, point));
-    });
-    dataGrip.addEventListener('pointerup', (e) => {
-      const drag = dataDrag;
-      if (!drag || e.pointerId !== drag.pointerId) return;
-      if (drag.moved && drag.projectId === store.envelope.activeId) {
-        const pos = { ...dataPosition };
-        store.update((draft) => { draft.dataPanel[drag.projectId] = pos; });
-      }
-      cancelDataDrag();
-    });
-    for (const event of ['pointercancel', 'lostpointercapture']) dataGrip.addEventListener(event, (e) => {
-      if ((e as PointerEvent).pointerId === dataDrag?.pointerId) cancelDataDrag();
-    });
-    dataGrip.addEventListener('keydown', (e) => {
-      if (dataDrag || dataNarrow.matches || e.altKey || e.ctrlKey || e.metaKey) return;
-      const delta = e.key === 'ArrowLeft' ? [-1, 0] : e.key === 'ArrowRight' ? [1, 0]
-        : e.key === 'ArrowUp' ? [0, -1] : e.key === 'ArrowDown' ? [0, 1] : null;
-      const id = store.envelope.activeId;
-      if (!delta || !id) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const step = e.shiftKey ? 32 : 8;
-      placeDataPanel({ x: dataPosition.x + delta[0] * step, y: dataPosition.y + delta[1] * step });
-      const pos = { ...dataPosition };
-      store.update((draft) => { draft.dataPanel[id] = pos; });
-    });
-    const dataResize = new ResizeObserver(() => placeDataPanel());
-    dataResize.observe(outputPane);
-    dataResize.observe(dataCard);
-    dataNarrow.addEventListener('change', () => { cancelDataDrag(); placeDataPanel(); });
 
     // ---- the workspace ----
     /** Load a project by id. A switch replaces the whole document registry, so
@@ -1659,7 +1702,6 @@ const groups = displayGroups(catalogue, []);
       source.value = toSource(state.tabs);
       editor?.setDocuments(state.tabs.files.map((f) => f.body), state.tabs.active);
       if (store.envelope.activeId !== id) {
-        setDataOpen(false, { focus: false });
         state.circuitFile = null;
       }
       store.update((draft) => {
@@ -2719,8 +2761,7 @@ const groups = displayGroups(catalogue, []);
     /** The tab appears and disappears with the declared set. */
     function updateMemColumn() {
       const mems = currentRoms();
-      drawer.toggleAttribute('data-mem', mems.length > 0);
-      memColumn.hidden = drawerRule.hidden = mems.length === 0;
+      benchSections.memory.hidden = benchTabs.memory.hidden = mems.length === 0;
       memColumn.setAttribute('aria-label', `Memory, ${mems.length} declared`);
       termMem.setAttribute('aria-disabled', String(mems.length === 0));
     }
@@ -2728,7 +2769,7 @@ const groups = displayGroups(catalogue, []);
     /** True only when the memory dump is actually on screen. Every visible
      *  word is a call across the wasm boundary, so nothing reads one otherwise. */
     function memVisible(): boolean {
-      return !term.hidden && term.dataset.open === 'true' && drawer.hasAttribute('data-mem');
+      return !benchSections.memory.hidden && !memColumn.hidden;
     }
 
     /** Rebuild the whole panel. Cheap: the number of declared memories is
@@ -3574,6 +3615,7 @@ const groups = displayGroups(catalogue, []);
 
       showView(store.envelope.view, { persist: false });
       setDataOpen(store.envelope.dataOpen, { persist: false, focus: false });
+      for (const id of store.envelope.bench.collapsed) setBenchFolded(id, true, { persist: false });
       // After the rest of this script has run: the Clock panel is declared
       // below, and a link with no source reaches here without an await.
       if (restorePanels && intent.ui !== undefined) { const panels = intent.ui; queueMicrotask(() => hooks.restoreShareUi?.(panels)); }
@@ -3616,10 +3658,34 @@ const groups = displayGroups(catalogue, []);
     // Below the breakpoint the panes stack, so the divider means nothing: it
     // leaves the page and the tab order together. The persisted desktop ratio
     // is untouched.
+    // The Bench's width, the envelope's `layout.benchWidth`. Its divider
+    // measures the canvas and the Bench alone, so the source column's width
+    // is never what gives.
+    const benchSeparator = el.querySelector<HTMLElement>('.pg-bench-splitter')!;
+    const benchSplitter = createSplitter({
+      container: body,
+      separator: benchSeparator,
+      unit: 'px',
+      pane: 'second',
+      property: '--pg-bench-w',
+      initial: store.envelope.layout.benchWidth,
+      minPx: MIN_BENCH_WIDTH,
+      maxReservePx: 320,
+      stepPx: 16,
+      coarseStepPx: 64,
+      labels: ['canvas', 'Bench'],
+      measure: () => {
+        const from = outputPane.getBoundingClientRect().left;
+        return { start: from, size: Math.max(0, body.getBoundingClientRect().right - from) };
+      },
+      onCommit: (px) => store.update((draft) => { draft.layout.benchWidth = px; }),
+    });
+
     const narrow = window.matchMedia('(max-width: 800px)');
     const applyBreakpoint = () => {
-      separator.hidden = narrow.matches;
+      separator.hidden = benchSeparator.hidden = narrow.matches;
       splitter.refresh();
+      benchSplitter.refresh();
     };
     narrow.addEventListener('change', applyBreakpoint);
     applyBreakpoint();
@@ -5403,9 +5469,32 @@ const groups = displayGroups(catalogue, []);
             });
             cell.appendChild(btn);
           } else {
+            if (row.bits) {
+              // Two to eight bits: a cell a bit, each a click, beside the
+              // field. Past four the cells take a line of their own.
+              if (row.width > 4) tr.dataset.wide = 'true';
+              const cells = document.createElement('span');
+              cells.className = 'pg-data-bits';
+              cells.setAttribute('role', 'group');
+              cells.setAttribute('aria-label', `${row.name}, bit by bit`);
+              for (let i = row.width - 1; i >= 0; i--) {
+                const bitBtn = document.createElement('button');
+                bitBtn.type = 'button';
+                bitBtn.className = 'pg-data-bit';
+                bitBtn.dataset.bit = String(i);
+                bitBtn.addEventListener('click', () => {
+                  const r = mod.toggleBit(session, row.name, i);
+                  if (!r.ok) status.textContent = r.message;
+                });
+                cells.appendChild(bitBtn);
+              }
+              cell.appendChild(cells);
+            }
             const input = document.createElement('input');
             input.type = 'text';
             input.className = 'pg-data-in';
+            // Room for the widest spelling, binary: a prefix and a digit a bit.
+            if (row.bits) input.style.width = `${row.width + 4}ch`;
             input.spellcheck = false;
             input.autocomplete = 'off';
             input.setAttribute('aria-label', `${row.name}, ${row.width} bits`);
@@ -5436,6 +5525,14 @@ const groups = displayGroups(catalogue, []);
         if (!tr) continue;
         const out = tr.querySelector<HTMLElement>('.pg-data-out');
         if (out) out.textContent = row.text;
+        for (const bitBtn of tr.querySelectorAll<HTMLButtonElement>('.pg-data-bit')) {
+          const bit = Number(bitBtn.dataset.bit);
+          const signal = row.bits ? row.bits[row.width - 1 - bit] : 2;
+          bitBtn.textContent = signal === 2 ? '?' : String(signal);
+          bitBtn.setAttribute('aria-label', `${row.name} bit ${bit}, ${signal === 2 ? 'unknown' : signal}`);
+          bitBtn.dataset.signal = String(signal);
+          bitBtn.setAttribute('aria-pressed', String(signal === 1));
+        }
         const btn = tr.querySelector<HTMLButtonElement>('.pg-data-toggle');
         if (btn) {
           btn.textContent = row.signal === 2 ? '?' : String(row.signal);
@@ -5451,6 +5548,7 @@ const groups = displayGroups(catalogue, []);
           input.removeAttribute('aria-invalid');
         }
       }
+      applyPinFilter();
     }
 
     /** What the circuit holds for a pin, spelled for the field. */
@@ -5494,7 +5592,6 @@ const groups = displayGroups(catalogue, []);
     const clockBtn = el.querySelector<HTMLButtonElement>('.pg-clock-btn')!;
     const clockRate = el.querySelector<HTMLElement>('.pg-clock-rate')!;
     const clockCard = el.querySelector<HTMLElement>('.pg-clock-card')!;
-    const clockClose = el.querySelector<HTMLButtonElement>('.pg-clock-close')!;
     const clockState = el.querySelector<HTMLElement>('.pg-clock-state')!;
     const clockNote = el.querySelector<HTMLElement>('.pg-clock-note')!;
     const clockBody = el.querySelector<HTMLElement>('.pg-clock-body')!;
@@ -5687,13 +5784,6 @@ const groups = displayGroups(catalogue, []);
     }
 
     clockBtn.addEventListener('click', () => setClockOpen(!clock.open));
-    clockClose.addEventListener('click', () => setClockOpen(false));
-    clockCard.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setClockOpen(false);
-    });
     clockPin.addEventListener('change', () => { clock.pin = clockPin.value || null; clock.want = null; });
 
     /** What Share records: the tab and the panels open at this moment. The
@@ -5735,6 +5825,8 @@ const groups = displayGroups(catalogue, []);
       if (ui.drawer) setDrawerOpen(true);
     }
     hooks.restoreShareUi = restoreShareUi;
+    hooks.clockOpen = () => clock.open;
+    hooks.setClockOpen = (open: boolean) => setClockOpen(open, { focus: false });
     // The range is the engine's: a setting above the event engine's maximum
     // comes down when the session returns to it, panel open or not.
     hooks.onEngineChange = () => { clock.hz = clampHz(clock.hz, clockMax()); if (clock.open) renderClock(); };

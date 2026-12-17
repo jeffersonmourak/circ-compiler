@@ -176,7 +176,7 @@ describe('app layout', () => {
     const bodyAt = block.indexOf("[data-layout='app'] .pg-body {");
     const body = block.slice(bodyAt, block.indexOf('}', bodyAt));
     expect(body).toContain('min-height: 0');
-    expect(body).toContain('grid-template-columns: var(--pg-source-w, 480px) 1px minmax(0, 1fr)');
+    expect(body).toContain('grid-template-columns: var(--pg-source-w, 480px) 1px minmax(0, 1fr) 1px var(--pg-bench-w, 288px)');
   });
 
   test('the viewport lock has a 100vh fallback before 100dvh', () => {

@@ -36,7 +36,7 @@ Not in this initiative: publishing circuits from the gallery (the "Community" bo
 - **No compiler or renderer change.** If a board needs something the renderer cannot do, record it and stop; do not patch `node_modules`.
 - **Bit cells, not switches.** A 1-bit pin is a `1`/`0` cell. Pins up to 8 bits show cells; wider pins show a value field and a "Bits" button, collapsed by default. Multi-bit outputs show the value only. On touch, an 8-bit pin wraps into two rows of four and every control is at least 44px.
 - **Chip faces live in the Bench**, not in Settings, with the same data and messages as `site/src/scripts/chip-faces.ts`.
-- Repository rules in `CLAUDE.md` apply: Conventional Commit titles with no phase prefixes, stage by path, propose every commit, no attribution trailers.
+- Repository rules in `CLAUDE.md` apply: Conventional Commit titles with no phase prefixes, stage by path, no attribution trailers. Commits and pushes are pre-approved for this initiative (see Decisions Taken).
 
 ## Phase Index
 
@@ -73,12 +73,12 @@ The execution agent follows this loop every session without exception:
 2. Run the project's test command for the affected modules (`bun test`, `bun run typecheck`, `bun run build`, `bun run bundle` in `site/`). Do not ship a slice that breaks the suite.
 3. Append a STATUS entry (template below).
 4. Stage the slice's files (`git add <files>`).
-5. Display the proposed commit message and **stop**. Wait for explicit human approval before running `git commit`. Do not begin the next slice until the commit is confirmed and made.
+5. Commit the slice and push it. The maintainer approved committing and pushing for this initiative (see Decisions Taken); nothing else that writes to the remote is covered.
 
 ### Git Rules
 
 - Read-only git commands (`status`, `log`, `diff`) are encouraged for situational awareness.
-- **Committing:** At the end of a slice — and only at the end of a slice — the agent stages the slice's files (`git add <files>`), then displays the full proposed commit message to the human and waits for explicit approval before running `git commit`. Staging first lets the human inspect the diff in any git client before approving. Do not commit without that confirmation.
+- **Committing:** At the end of a slice — and only at the end of a slice — the agent stages the slice's files by path (`git add <files>`), commits and pushes. The maintainer approved that for this initiative; opening the PR waits for the last phase.
 - Do **not** push, force-push, amend, rebase, reset, delete branches, or run any other write `git` or `gh` command under any circumstances.
 
 ## STATUS Entry Template
@@ -101,7 +101,7 @@ Append to `DOCS/STATUS.md` at the end of every slice. Never overwrite or edit pr
 - **The boards are pictures of states, not markup to paste.** They use inline styles and fixed sizes. Take structure, spacing and wording from them; take class names, behaviour and accessibility from the existing code.
 - **Board wording that is not in the code.** The pin list on the "many pins" boards, the community authors, and the sentence "Your last project is open instead" on the share-refusal alert are placeholders. Use the strings the code already produces (`site/src/utils/share-link.ts:271-272`, `site/src/scripts/settings-drawer.ts:83-88`).
 - **Two things differ from today on purpose.** Each file row in the Library has its own rename and delete buttons, and delete confirms with an inline Delete/Keep box rather than "press Delete again". Both need new tests in `site/test/workspace.test.ts` and `site/test/ws-tree.test.ts`.
-- **Five Bench tabs are tight at 288px.** Only Pins carries a count when Faces is present.
+- **Five Bench tabs are tight at the default 288px.** Only Pins carries a count when Faces is present.
 - **Narrow is 800px in two places.** `Playground.astro:1569` and `:3619` both query `(max-width: 800px)`, and seven rules in `global.css` do too. Phase 7 replaces the narrow layout; change them together.
 - **The Data card reserves 344px of the stage.** Removing the card removes that reserve; the Live canvas fit (`refitIfIdle`) must be re-measured once the Bench is a real column.
 - **Schematic hides the terminal row today.** Decide in Phase 3 whether the bottom panel stays in Schematic; the boards keep it.
@@ -109,10 +109,10 @@ Append to `DOCS/STATUS.md` at the end of every slice. Never overwrite or edit pr
 - **The gallery mounts a `LiveCanvas` per card today** (`site/src/pages/gallery.astro:57`). The v1 grid shows a thumbnail per card and one live simulation in the expanded card; decide in Phase 8 whether thumbnails are live canvases or build-time pictures, and keep `/gallery` near its current bundle baseline.
 - **`/playground` is at 137 KB raw against a 360 KB ceiling** as of the last archive. Removing `data-panel.ts` drag code and the popover should offset the new panels; check `bun run bundle` every slice.
 
-## Open Decisions for the Human
+## Decisions Taken
 
-Answer these before Phase 0 is planned in depth:
+The three questions this plan opened with, as the maintainer answered them:
 
-1. **Where the design reference lives.** The earlier bench initiative tracked its handoff under `DOCS/design/` and deleted it at archive. The v1 boards are in a private design canvas. Export the board files into `DOCS/design/` for the length of the initiative, or keep them only in the canvas and work from screenshots?
-2. **Branching.** One long-lived `playground-workbench` branch with stacked PRs per phase, as earlier initiatives did, or one PR per phase straight to `main`? The gallery (Phase 8) is independent and could ship first.
-3. **Desktop Bench width.** The boards use 288px, fixed. Should it be resizable like the source column (`site/src/scripts/splitter.ts`)?
+1. **Where the design reference lives.** In the design canvas only. Nothing is exported into `DOCS/design/`; the work is done from the boards.
+2. **Branching.** One branch, `feat/playground-workbench`, and one PR for every phase. The agent commits a slice when its gates are green and pushes as it goes; the PR opens when the last phase is done.
+3. **Desktop Bench width.** Resizable: a divider between the canvas and the Bench, built on `site/src/scripts/splitter.ts` like the source column's, with the width in the envelope (`layout.benchWidth`, 288px by default).

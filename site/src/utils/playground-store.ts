@@ -18,7 +18,7 @@ import { normalizeModuleFaces, type FaceEntry, type ModuleFaces } from './module
 import type { ExampleLevel } from '../content/examples.ts';
 
 export const STORE_KEY = 'circ.playground.v1';
-export const STORE_VERSION = 2;
+export const STORE_VERSION = 3;
 export const MAX_SCRATCH = 16;
 export const MAX_SOURCE_BYTES = 32 * 1024;
 export const MAX_ENVELOPE_BYTES = 256 * 1024;
@@ -90,8 +90,22 @@ export interface LayoutState {
    *  the output panels' share above the drawer, until Phase 6 moves it to a
    *  height; `main` left with version 1. */
   ratios: Record<string, number>;
+  /** The Bench column, in CSS pixels. Intent, like the source column's:
+   *  clamped on render, never on commit. */
+  benchWidth: number;
 }
 export const DEFAULT_SOURCE_WIDTH = 480;
+export const DEFAULT_BENCH_WIDTH = 288;
+export const MIN_BENCH_WIDTH = 240;
+const MAX_BENCH_WIDTH = 720;
+/** The Bench's sections, in the order its tabs list them. */
+export const BENCH_SECTIONS = ['pins', 'clock', 'memory', 'faces', 'engine'] as const;
+export type BenchSection = (typeof BENCH_SECTIONS)[number];
+/** What the Bench remembers besides its width: the sections folded shut.
+ *  Pins is `dataOpen` and the Clock opens per visit, so neither is listed. */
+export interface BenchState {
+  collapsed: BenchSection[];
+}
 const MIN_SOURCE_WIDTH = 320;
 const MAX_SOURCE_WIDTH = 8192;
 
@@ -116,8 +130,6 @@ export interface PlaygroundSettings {
   romImages: Record<string, string>;
 }
 
-export interface PanelPos { x: number; y: number }
-
 export interface PlaygroundEnvelope {
   sourceImages: SourceImages;
   /** The chip face each module file wears, keyed as `sourceImages` is. */
@@ -131,10 +143,9 @@ export interface PlaygroundEnvelope {
   settings: PlaygroundSettings;
   editor: EditorPreferences;
   view: View;
-  /** The Data panel, open over whichever view; its rows are the session's. */
+  /** The Bench's Pins section, unfolded or not; its rows are the session's. */
   dataOpen: boolean;
-  /** Last committed position per project, in canvas-region CSS pixels. */
-  dataPanel: Record<PickId, PanelPos>;
+  bench: BenchState;
   /** Open drawer height in CSS pixels; clamped on render, not on read. */
   drawerHeight: number;
   footer: FooterState;
@@ -201,12 +212,12 @@ export function defaultEnvelope(): PlaygroundEnvelope {
     scratch: [],
     activeId: null,
     activeFile: null,
-    layout: { sourceWidth: DEFAULT_SOURCE_WIDTH, ratios: {} },
+    layout: { sourceWidth: DEFAULT_SOURCE_WIDTH, ratios: {}, benchWidth: DEFAULT_BENCH_WIDTH },
     settings: defaultSettings(),
     editor: normalizeEditorPreferences(undefined),
     view: 'live',
-    dataOpen: false,
-    dataPanel: {},
+    dataOpen: true,
+    bench: { collapsed: [] },
     drawerHeight: 320,
     footer: { ...DEFAULT_FOOTER },
     ws: { expanded: [...DEFAULT_WS.expanded] },
@@ -282,16 +293,32 @@ function normalizeWorkspace(raw: unknown): WorkspaceState {
   return { expanded: [...seen] };
 }
 
-function normalizeDataPanel(raw: unknown, scratchIds: ReadonlySet<string>): Record<PickId, PanelPos> {
-  const out: Record<PickId, PanelPos> = {};
-  if (!isObject(raw)) return out;
-  for (const [id, pos] of Object.entries(raw)) {
-    const kind = idKind(id);
-    if (!kind || !id.slice(id.indexOf(':') + 1) || (kind === 'scratch' && !scratchIds.has(id))) continue;
-    if (!isObject(pos) || typeof pos.x !== 'number' || typeof pos.y !== 'number') continue;
-    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) continue;
-    out[id] = { x: pos.x, y: pos.y };
+/** A whole number of pixels the Bench can be; anything else is the default. */
+function normalizeBenchWidth(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_BENCH_WIDTH;
+  const px = Math.round(raw);
+  return px < MIN_BENCH_WIDTH || px > MAX_BENCH_WIDTH ? DEFAULT_BENCH_WIDTH : px;
+}
+
+function normalizeBench(raw: unknown): BenchState {
+  const out: BenchState = { collapsed: [] };
+  if (!isObject(raw) || !Array.isArray(raw.collapsed)) return out;
+  for (const id of BENCH_SECTIONS) {
+    if (id !== 'pins' && id !== 'clock' && raw.collapsed.includes(id)) out.collapsed.push(id);
   }
+  return out;
+}
+
+/**
+ * A version-2 envelope reshaped for version 3. The floating Data card became
+ * the Bench's Pins section: its per-project positions have nothing left to
+ * place, and a reader who had the card closed still finds the section open,
+ * because the Bench is a column and not an overlay. Everything else rides
+ * through, and the Bench's own fields are absent, so `normalize` defaults them.
+ */
+export function migrateV2(raw: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw, version: 3, dataOpen: true };
+  delete out.dataPanel;
   return out;
 }
 
@@ -355,7 +382,8 @@ function normalizeRatios(raw: unknown): Record<string, number> {
  */
 export function normalize(raw: unknown): { envelope: PlaygroundEnvelope; note: StoreNote | null } {
   if (!isObject(raw)) return { envelope: defaultEnvelope(), note: { kind: 'reset', reason: 'corrupt' } };
-  const body = raw.version === 1 ? migrateV1(raw) : raw;
+  const v2 = raw.version === 1 ? migrateV1(raw) : raw;
+  const body = v2.version === 2 ? migrateV2(v2) : v2;
   if (body.version !== STORE_VERSION) {
     // No migration path from a version this code does not know: a mismatch
     // resets rather than guesses.
@@ -380,14 +408,15 @@ export function normalize(raw: unknown): { envelope: PlaygroundEnvelope; note: S
       layout: {
         sourceWidth: normalizeSourceWidth(isObject(body.layout) ? body.layout.sourceWidth : null),
         ratios: normalizeRatios(isObject(body.layout) ? body.layout.ratios : null),
+        benchWidth: normalizeBenchWidth(isObject(body.layout) ? body.layout.benchWidth : null),
       },
       settings: normalizeSettings(body.settings),
       editor: normalizeEditorPreferences(body.editor),
       // A view this code does not have falls back like any other unrecognised
       // value rather than resetting anything.
       view: VIEWS.includes(body.view as View) ? (body.view as View) : 'live',
-      dataOpen: body.dataOpen === true,
-      dataPanel: normalizeDataPanel(body.dataPanel, ids),
+      dataOpen: body.dataOpen !== false,
+      bench: normalizeBench(body.bench),
       drawerHeight: typeof body.drawerHeight === 'number' && Number.isFinite(body.drawerHeight) && body.drawerHeight > 0 ? body.drawerHeight : 320,
       footer: normalizeFooter(body.footer),
       ws: normalizeWorkspace(body.ws),

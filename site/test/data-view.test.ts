@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ComponentKind, type BitValue } from 'circ-renderer/topology';
 import { SimSession } from '../src/scripts/sim-session.ts';
-import { describeError, editRow, rowsFor, toggleRow } from '../src/scripts/data-view.ts';
+import { BIT_CELL_MAX, bitsOf, describeError, editRow, rowsFor, toggleBit, toggleRow } from '../src/scripts/data-view.ts';
 import { AND_GATE, evaluateAnd, stubRuntime, type StubRuntime } from './sim-stub.ts';
 
 const bytes = new Uint8Array([0]);
@@ -33,9 +33,9 @@ describe('rows', () => {
   test('rows follow the pins, inputs then outputs, unknown before any drive', async () => {
     const { session } = await and();
     expect(rowsFor(session, 'hex')).toEqual([
-      { name: 'a', kind: 'in', width: 1, text: '?', signal: 2 },
-      { name: 'b', kind: 'in', width: 1, text: '?', signal: 2 },
-      { name: 'out', kind: 'out', width: 1, text: '?', signal: 2 },
+      { name: 'a', kind: 'in', width: 1, text: '?', signal: 2, bits: [2] },
+      { name: 'b', kind: 'in', width: 1, text: '?', signal: 2, bits: [2] },
+      { name: 'out', kind: 'out', width: 1, text: '?', signal: 2, bits: [2] },
     ]);
   });
 
@@ -50,6 +50,21 @@ describe('rows', () => {
     // unknown bit, whatever the base, and without a prefix: there is no honest
     // hex digit for four bits of which two are unknown.
     expect(rowsFor(session, 'hex')[0].text).toBe('10xx');
+    // The same value a cell a bit, most significant first, 2 for unknown.
+    expect(rowsFor(session, 'hex')[0].bits).toEqual([1, 0, 2, 2]);
+  });
+
+  test('a pin wider than a byte has no bit cells', () => {
+    const wide = { value: 0n, defined: 0n, width: 9 };
+    const session = {
+      pins: [{ id: 0, name: 'w', kind: 'in' as const, width: 9 }, { id: 1, name: 'b', kind: 'in' as const, width: 8 }],
+      get: (name: string) => ({ ok: true as const, pin: { id: 0, name, kind: 'in' as const, width: 9 }, value: wide }),
+      set: () => ({ ok: true as const }),
+    };
+    const rows = rowsFor(session as never, 'hex');
+    expect(rows[0].bits).toBeNull();
+    expect(BIT_CELL_MAX).toBe(8);
+    expect(bitsOf({ value: 0b101n, defined: 0b111n, width: 3 })).toEqual([1, 0, 1]);
   });
 });
 
@@ -102,5 +117,30 @@ describe('edits', () => {
       expect(describeError(code, 'x').length).toBeGreaterThan(0);
       expect(describeError(code, 'x').endsWith('.')).toBe(true);
     }
+  });
+});
+
+describe('bit cells', () => {
+  test('a click flips one bit and leaves the rest', async () => {
+    const { session, rt } = await bus();
+    session.set('a', 0b1010n);
+    expect(toggleBit(session, 'a', 0)).toEqual({ ok: true });
+    expect(rt.values.get(0)).toEqual({ value: 0b1011n, defined: 0xfn, width: 4 });
+    expect(toggleBit(session, 'a', 3)).toEqual({ ok: true });
+    expect(rt.values.get(0)).toEqual({ value: 0b0011n, defined: 0xfn, width: 4 });
+  });
+
+  test('a flip on an unknown pin makes every bit known', async () => {
+    const { session, rt } = await bus();
+    expect(toggleBit(session, 'a', 2)).toEqual({ ok: true });
+    expect(rt.values.get(0)).toEqual({ value: 0b0100n, defined: 0xfn, width: 4 });
+  });
+
+  test('an output, a missing pin and a bit out of range are refused', async () => {
+    const { session } = await bus();
+    expect(toggleBit(session, 'nope', 0).ok).toBe(false);
+    expect(toggleBit(session, 'a', 4)).toEqual({ ok: false, message: 'a has no bit 4.' });
+    const out = session.pins.find((p) => p.kind === 'out')!;
+    expect(toggleBit(session, out.name, 0).ok).toBe(false);
   });
 });
