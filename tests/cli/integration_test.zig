@@ -352,6 +352,16 @@ test "cli syntax error in an imported file names that file" {
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "recovery_import_junk_line/child.circ:2:1: error: syntax: ") != null);
 }
 
+test "cli diagnostic in an imported file names that file" {
+    try buildCli();
+    var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/projects/W001_unused_input_in_import/top.circ", "--truth-table" });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(i32, 0), exitCode(result.term));
+    // The unused input is on line 2 of child.circ; line 2 of top.circ is a comment.
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "W001_unused_input_in_import/child.circ:2:7: warning: W001: input 'spare' is declared but never used\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "top.circ:") == null);
+}
+
 test "sim reports a syntax error in the handshake and exits 1" {
     try buildCli();
     var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/circuits/recovery_junk_line.circ", "--sim" });

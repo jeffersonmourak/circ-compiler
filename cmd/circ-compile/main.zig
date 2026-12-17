@@ -184,10 +184,19 @@ fn countDiagnostics(diagnostic_list: []const diagnostics.Diagnostic) struct { er
     return .{ .errors = errors, .warnings = warnings };
 }
 
+/// The path a diagnostic is reported under: the file its span names. The
+/// root keeps the path the user typed; an imported file has the path the
+/// project loaded it by, the one a syntax error in it is reported under.
+fn diagnosticPath(input_path: []const u8, file_paths: []const []const u8, file_id: u32) []const u8 {
+    if (file_id == 0 or file_id >= file_paths.len) return input_path;
+    return file_paths[file_id];
+}
+
 fn printDiagnosticSet(
     allocator: std.mem.Allocator,
     writer: anytype,
     input_path: []const u8,
+    file_paths: []const []const u8,
     diagnostic_list: []const diagnostics.Diagnostic,
 ) !struct { errors: usize, warnings: usize } {
     var errors: usize = 0;
@@ -198,14 +207,15 @@ fn printDiagnosticSet(
             .err => errors += 1,
             .warning => warnings += 1,
         }
-        const line = try diagnostics.formatDiagnosticLine(allocator, input_path, diagnostic);
+        const path = diagnosticPath(input_path, file_paths, diagnostic.span.file_id);
+        const line = try diagnostics.formatDiagnosticLine(allocator, path, diagnostic);
         try writer.writeAll(line);
         try writer.writeByte('\n');
 
         for (diagnostic.notes) |note| {
             try writer.print(
                 "  note: {s}:{d}:{d}: {s}\n",
-                .{ input_path, note.span.start_line, note.span.start_col, note.message },
+                .{ diagnosticPath(input_path, file_paths, note.span.file_id), note.span.start_line, note.span.start_col, note.message },
             );
         }
     }
@@ -302,7 +312,7 @@ pub fn run(
     // The import scan or the cycle check reported errors: they are printed
     // as they were found and nothing further runs.
     if (front.early_stop != null) {
-        _ = try printDiagnosticSet(allocator, stderr_writer, args.input_path, front.diagnostics.items);
+        _ = try printDiagnosticSet(allocator, stderr_writer, args.input_path, front.file_paths, front.diagnostics.items);
         return 1;
     }
 
@@ -320,7 +330,7 @@ pub fn run(
         for (syntax_errors) |e| {
             try stdout_writer.print("{s}:{d}:{d}: error: syntax: {s}\n", .{ e.path, e.line, e.col, e.message });
         }
-        _ = try printDiagnosticSet(allocator, stdout_writer, args.input_path, front.diagnostics.items);
+        _ = try printDiagnosticSet(allocator, stdout_writer, args.input_path, front.file_paths, front.diagnostics.items);
         if (front.diagnostics.items.len == 0 and syntax_errors.len == 0) try stdout_writer.writeByte('\n');
         const inspect_errors = counts.errors + syntax_errors.len;
         try stdout_writer.writeAll("\n=== Summary ===\n");
@@ -357,7 +367,7 @@ pub fn run(
         return 0;
     }
 
-    _ = try printDiagnosticSet(allocator, stderr_writer, args.input_path, front.diagnostics.items);
+    _ = try printDiagnosticSet(allocator, stderr_writer, args.input_path, front.file_paths, front.diagnostics.items);
 
     if (counts.errors > 0 or (args.warnings_as_errors and counts.warnings > 0)) {
         return 1;

@@ -1,0 +1,4 @@
+input a
+input spare
+not n(in=a)
+output q(in=n.out)
