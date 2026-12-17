@@ -70,6 +70,10 @@ diag error E004 in.circ:3:1 required input 'b' is unconnected
 `diag <error|warning> <CODE> <file>:<line>:<col> <message>`, reusing the stable
 validator codes (`E001`-`E018`, `W001`-`W003`).
 
+`<file>` is the file the diagnostic is in. For the root it is the path the
+process was started with; for an imported file it is the path the project
+loaded that file by, which is absolute.
+
 A line the parser cannot read is reported the same way, under the code
 `syntax`, for the root and for every file it imports. Nothing else is
 reported with it, since the other diagnostics would describe the circuit

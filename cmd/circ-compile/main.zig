@@ -184,14 +184,6 @@ fn countDiagnostics(diagnostic_list: []const diagnostics.Diagnostic) struct { er
     return .{ .errors = errors, .warnings = warnings };
 }
 
-/// The path a diagnostic is reported under: the file its span names. The
-/// root keeps the path the user typed; an imported file has the path the
-/// project loaded it by, the one a syntax error in it is reported under.
-fn diagnosticPath(input_path: []const u8, file_paths: []const []const u8, file_id: u32) []const u8 {
-    if (file_id == 0 or file_id >= file_paths.len) return input_path;
-    return file_paths[file_id];
-}
-
 fn printDiagnosticSet(
     allocator: std.mem.Allocator,
     writer: anytype,
@@ -207,7 +199,7 @@ fn printDiagnosticSet(
             .err => errors += 1,
             .warning => warnings += 1,
         }
-        const path = diagnosticPath(input_path, file_paths, diagnostic.span.file_id);
+        const path = diagnostics.pathOf(input_path, file_paths, diagnostic.span.file_id);
         const line = try diagnostics.formatDiagnosticLine(allocator, path, diagnostic);
         try writer.writeAll(line);
         try writer.writeByte('\n');
@@ -215,7 +207,7 @@ fn printDiagnosticSet(
         for (diagnostic.notes) |note| {
             try writer.print(
                 "  note: {s}:{d}:{d}: {s}\n",
-                .{ diagnosticPath(input_path, file_paths, note.span.file_id), note.span.start_line, note.span.start_col, note.message },
+                .{ diagnostics.pathOf(input_path, file_paths, note.span.file_id), note.span.start_line, note.span.start_col, note.message },
             );
         }
     }
@@ -343,7 +335,7 @@ pub fn run(
     // human-readable stderr dump below.
     if (args.mode == .sim) {
         if (counts.errors > 0) {
-            try sim_loop.serveError(stdout_writer, args.input_path, front.diagnostics.items);
+            try sim_loop.serveError(stdout_writer, args.input_path, front.file_paths, front.diagnostics.items);
             return 1;
         }
         var topology = libcirc.modes.buildTopology(allocator, &front, &failure) catch |err| {
@@ -359,7 +351,7 @@ pub fn run(
         const sim_options = sim_loop.Options{ .engine = switch (args.sim_engine) {
             .event => .event,
             .compiled => .compiled,
-        }, .strict = args.sim_engine_strict };
+        }, .strict = args.sim_engine_strict, .file_paths = front.file_paths };
         sim_loop.serveWith(allocator, topology, args.input_path, front.diagnostics.items, preloads, stdin_reader, stdout_writer, sim_options) catch |err| {
             try stderr_writer.print("sim: {s}\n", .{@errorName(err)});
             return 1;
