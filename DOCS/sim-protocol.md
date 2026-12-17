@@ -291,14 +291,14 @@ browser having no process, no working directory and no stdin.
   undefined, and the page shows a notice naming the place. `faults` lists
   them, and `reset` clears both the list and the notice.
 - **The handshake prints when the session is built**, which is the first
-  time the Live view, Data panel or a Truth-table action needs the compiled
+  time the Live view, Bench's Pins section or a Truth-table action needs the compiled
   circuit's runtime, and again
   after every `reset`, whichever face caused it. Its `<file>` is the root
   file's name, which is the selected editor file in a multi-file project.
   Its `warnings` count and `diag` lines come from the analysis
   the page ran on the same source.
 - **The log records every face.** A pin clicked on the canvas, a value typed
-  in the Data panel, a cell written or a memory cleared in the memory panel, and a
+  in the Bench's Pins section, a cell written or a memory cleared in the memory panel, and a
   Reset pressed anywhere are logged as the line that would have done the
   same — `> set a 0x1`, `> poke data 0x2 0x5a`, `> clear data`, `> reset` —
   followed by the reply the session gave, in the order they happened. A
@@ -374,7 +374,7 @@ only memories declared in the selected root file.
 
 ## Agent simulation controls
 
-The playground agent contract uses the same session as the canvas, Data panel,
+The playground agent contract uses the same session as the canvas, the Bench's Pins section,
 memory panel, and console. `circ_drive` has the ordering of `eval`: assignments
 settle one at a time. It accepts and returns canonical lowercase `0x` strings
 for values and defined masks so 64-bit states do not cross JSON as numbers.
