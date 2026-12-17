@@ -323,6 +323,12 @@ const groups = displayGroups(catalogue, []);
         <p class="pg-truth-banner-text"></p>
         <button type="button" class="pg-btn pg-btn-small pg-truth-raise"></button>
       </div>
+      {/* A compiled-engine fault, over the canvas it affects. */}
+      <div class="pg-fault-banner" data-for="live" role="alert" hidden>
+        <span class="pg-fault-icon"></span>
+        <p class="pg-fault-text"></p>
+        <button type="button" class="pg-btn pg-btn-small pg-fault-switch">Use the event engine</button>
+      </div>
       <div class="pg-view-panel" id="pg-view-schematic" data-view-panel="schematic" role="tabpanel" hidden><pre class="pg-preview"></pre></div>
       {/* The truth table in a card on the dot grid (design file 3f): the row
           matching the session's pins tinted, a click on a row driving them. */}
@@ -548,6 +554,11 @@ const groups = displayGroups(catalogue, []);
           </form>
         </div>
         <div class="pg-problems" id="pg-panel-problems" role="tabpanel" data-drawer-panel="problems" tabindex="-1" hidden>
+          {/* Stacked only: Problems as a sheet over the code. */}
+          <div class="pg-sheet-head">
+            <h2 class="pg-side-heading">Problems · <span class="pg-sheet-count">0</span></h2>
+            <button type="button" class="pg-side-close pg-sheet-close" aria-label="Close"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.close} /></button>
+          </div>
           <ul class="pg-diag"></ul>
         </div>
       </div>
@@ -797,7 +808,9 @@ const groups = displayGroups(catalogue, []);
     function renderViewSummary() {
       const pins = viewSummary.dataset.pins ?? '';
       const clock = viewSummary.dataset.clock ?? '';
-      viewSummary.textContent = pins === '' ? 'no circuit' : clock === '' ? pins : `${pins} · ${clock}`;
+      // Truth counts the bits its table would have to enumerate.
+      const bits = state.view === 'truth' ? viewSummary.dataset.bits ?? '' : '';
+      viewSummary.textContent = pins === '' || el.dataset.foreign === 'true' ? 'no circuit' : [pins, clock, bits].filter((s) => s !== '').join(' · ');
     }
     const dataCard = el.querySelector<HTMLElement>('.pg-data-card')!;
     const hintEl = el.querySelector<HTMLElement>('.pg-hint')!;
@@ -888,6 +901,7 @@ const groups = displayGroups(catalogue, []);
     const drawerTabs = Array.from(el.querySelectorAll<HTMLButtonElement>('.pg-drawer-tab'));
     const drawerPanels = Array.from(el.querySelectorAll<HTMLElement>('[data-drawer-panel]'));
     const problemsPanel = el.querySelector<HTMLElement>('.pg-problems')!;
+    const sheetCount = el.querySelector<HTMLElement>('.pg-sheet-count')!;
     const problemsCount = el.querySelector<HTMLElement>('.pg-problems-count')!;
     const termBadge = el.querySelector<HTMLElement>('.pg-term-badge')!;
     /** Under the breakpoint the frame shows one region at a time. */
@@ -1105,6 +1119,9 @@ const groups = displayGroups(catalogue, []);
       table: null as TruthRows | null,
       /** The over-cap path: rows enumerated on the site over the unknown pins. */
       filtered: false,
+      /** The pins a filtered table holds at their values, with the value as
+       *  the reader's base spells it. */
+      held: [] as { name: string; text: string }[],
       unknownBits: undefined as number | undefined,
       /** How long the last enumeration on the site took, for the record. */
       lastMs: null as number | null,
@@ -1223,6 +1240,9 @@ const groups = displayGroups(catalogue, []);
       truthTab.setAttribute('aria-disabled', String(reason !== null));
       // The chip beside the switch carries the counts and, when the reader is
       // blocked, why; the tab is described by it only while there is a reason.
+      const inputBits = rootInputBits();
+      viewSummary.dataset.bits = inputBits === null ? '' : `${inputBits} input bit${inputBits === 1 ? '' : 's'}`;
+      renderViewSummary();
       truthChip.textContent = chipText({
         bits: rootInputBits(),
         rows: truth.table?.rows.length ?? null,
@@ -1245,15 +1265,29 @@ const groups = displayGroups(catalogue, []);
       truthBanner.hidden = !filtered;
       if (filtered) {
         const cap = settings().truthTableCap;
+        const heldText = truth.held.length === 1
+          ? `${truth.held[0].name} is held at ${truth.held[0].text}.`
+          : truth.held.length > 1
+            ? `${truth.held.map((h) => h.name).join(', ')} are held at their values.`
+            : '';
         const strong = document.createElement('strong');
         strong.textContent = `${truth.table!.rows.length} of ${2 ** Math.min(bits, 52)} rows.`;
-        truthBannerText.replaceChildren(strong, ` ${bits} input bits are over the cap of ${cap}, so the table enumerates only the unset pins (${unknown} bit${unknown === 1 ? '' : 's'}); the rest are held at their values.`);
+        truthBannerText.replaceChildren(strong, ` ${bits} input bits are over the cap of ${cap}, so the table enumerates only the unset pins (${unknown} bit${unknown === 1 ? '' : 's'}). ${heldText}`);
         truthRaise.hidden = bits > CAP_MAX;
         truthRaise.dataset.to = String(bits);
         truthRaise.textContent = `Raise cap to ${bits}`;
       }
     }
 
+    /** The line under the open view: what a click does there. With modules
+     *  on the canvas, Live says how a chip's face is switched. */
+    function hintFor(view: StoredView): string {
+      if (view !== 'live') return HINTS[view];
+      if (narrow.matches) return 'Tap a pin to toggle';
+      return el.querySelector('[data-face-file]')
+        ? 'Click a pin to toggle · double-click a chip to switch its face'
+        : HINTS.live;
+    }
     /** The hint line under each view (design file, board 2a). */
     const HINTS: Record<StoredView, string> = {
       schematic: '',
@@ -1274,9 +1308,10 @@ const groups = displayGroups(catalogue, []);
       // The region wears the view: the Schematic's code surface without the
       // grid, and each view's tools and bottom-right line.
       outputPane.dataset.view = view;
+      renderViewSummary();
       syncDrawerVisibility();
       if (memVisible()) renderMemory();
-      hintEl.textContent = view === 'live' && narrow.matches ? 'Tap a pin to toggle' : HINTS[view];
+      hintEl.textContent = hintFor(view);
       // A view switch re-uses the build stage's current sequence rather than
       // claiming a new one, so a compile already in flight stays current and
       // its artifact still lands.
@@ -1398,6 +1433,14 @@ const groups = displayGroups(catalogue, []);
     }
     hooks.reflectFaces = reflectFaces;
     reflectFaces();
+    // A face's problem lands when the session binds it, after the section
+    // was drawn: watch the section rather than every path that redraws it.
+    if (typeof MutationObserver !== 'undefined') {
+      new MutationObserver(() => {
+        reflectFaces();
+        if (state.view === 'live') hintEl.textContent = hintFor('live');
+      }).observe(el.querySelector<HTMLElement>('[data-chip-faces]')!, { childList: true, subtree: true });
+    }
 
     function lightBenchTab(id: BenchSection | null) {
       for (const key of BENCH_SECTIONS) {
@@ -1504,8 +1547,20 @@ const groups = displayGroups(catalogue, []);
       reflectProblems();
       if (opts.persist !== false) store.update((draft) => { draft.panel = tab; });
     }
+    /** Stacked: Problems as a sheet over the region that is up, so a row's
+     *  jump lands in code the reader can still see. */
+    function setSheet(open: boolean) {
+      if (open) el.dataset.msheet = 'problems';
+      else delete el.dataset.msheet;
+    }
+    el.querySelector<HTMLButtonElement>('.pg-sheet-close')!.addEventListener('click', () => setSheet(false));
+    el.querySelector<HTMLElement>('.pg-status-cluster')!.addEventListener('click', () => {
+      if (!narrow.matches) return;
+      if (el.dataset.msheet === 'problems') setSheet(false);
+      else if (footerCounts.dataset.severity !== 'none') openProblems();
+    });
     function openProblems() {
-      if (narrow.matches) showRegion('console');
+      if (narrow.matches && el.dataset.mtab !== 'console') setSheet(true);
       showPanelTab('problems');
       setDrawerOpen(true);
       problemsPanel.focus();
@@ -1931,7 +1986,9 @@ const groups = displayGroups(catalogue, []);
         dot.dataset.state = simulationFailure ? 'error' : view.kind;
         lastKind = kind;
       }
-      statusDetail.textContent = simulationFailure ?? view.detail;
+      const faultCount = Number(el.dataset.faults ?? 0);
+      const faulted = faultCount > 0 && !simulationFailure && view.detail ? ` · ${faultCount} engine fault${faultCount === 1 ? '' : 's'}` : '';
+      statusDetail.textContent = (simulationFailure ?? view.detail) + faulted;
     }
 
     // ---- persistence ----
@@ -2003,7 +2060,9 @@ const groups = displayGroups(catalogue, []);
       box.setAttribute('role', 'group');
       box.setAttribute('aria-label', `Delete ${label}?`);
       const text = document.createElement('span');
-      text.textContent = `Delete ${label}?`;
+      const name = document.createElement('strong');
+      name.textContent = label;
+      text.append('Delete ', name, '?');
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'pg-switch-confirm-delete';
@@ -2714,6 +2773,20 @@ const groups = displayGroups(catalogue, []);
       hint.className = 'pg-switch-hint';
       hint.setAttribute('aria-hidden', 'true');
       hint.innerHTML = '<kbd>Enter</kbd><span>rename</span><kbd>Esc</kbd><span>cancel</span>';
+      // A phone has no Enter or Esc worth naming: the same two as buttons.
+      for (const [label, key, primary] of [['Rename', 'Enter', true], ['Cancel', 'Escape', false]] as const) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.tabIndex = -1;
+        button.className = primary ? 'pg-btn pg-btn-primary' : 'pg-btn';
+        button.textContent = label;
+        // Before the input blurs, so a blur's own commit never beats Cancel.
+        button.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          row.querySelector('.pg-switch-input')?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        });
+        hint.append(button);
+      }
       row.after(hint);
     }
 
@@ -2844,6 +2917,7 @@ const groups = displayGroups(catalogue, []);
     const regionTabs = Array.from(el.querySelectorAll<HTMLButtonElement>('.pg-mtab'));
     const moreBtn = el.querySelector<HTMLButtonElement>('.pg-more')!;
     function showRegion(region: Region) {
+      delete el.dataset.msheet;
       el.dataset.mtab = region;
       for (const b of regionTabs) b.setAttribute('aria-pressed', String(b.dataset.mtab === region));
       if (region === 'library' && side === null) setSide('library', { persist: false, focus: false });
@@ -3481,6 +3555,57 @@ const groups = displayGroups(catalogue, []);
         buttons.append(load, picker, keep);
       }
       buttons.append(save, clear);
+      // Jump…: a field for an address, under the buttons; Enter goes to the
+      // word and puts the focus on it.
+      if (total > 1) {
+        const jumpBtn = document.createElement('button');
+        jumpBtn.type = 'button';
+        jumpBtn.className = 'pg-btn pg-btn-small pg-mem-btn';
+        jumpBtn.dataset.mem = 'jump';
+        jumpBtn.textContent = 'Jump…';
+        jumpBtn.setAttribute('aria-expanded', 'false');
+        jumpBtn.addEventListener('click', () => {
+          const open = wrap.querySelector('.pg-mem-jumprow');
+          if (open) { open.remove(); jumpBtn.setAttribute('aria-expanded', 'false'); return; }
+          jumpBtn.setAttribute('aria-expanded', 'true');
+          const row = document.createElement('label');
+          row.className = 'pg-mem-jumprow';
+          const text = document.createElement('span');
+          text.textContent = 'Address';
+          const jump = document.createElement('input');
+          jump.type = 'text';
+          jump.className = 'pg-field pg-mem-jump';
+          jump.spellcheck = false;
+          jump.autocomplete = 'off';
+          jump.setAttribute('aria-label', `Go to an address in ${mem.name}`);
+          jump.placeholder = '0x__';
+          jump.addEventListener('keydown', (e) => {
+            e.stopPropagation();
+            if (e.key === 'Escape') { e.preventDefault(); row.remove(); jumpBtn.setAttribute('aria-expanded', 'false'); jumpBtn.focus(); return; }
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            const addr = parseAddress(jump.value, mem.addrWidth);
+            if (addr === null) {
+              status.textContent = `Not an address in ${mem.name}. Hex, or d for decimal.`;
+              jump.setAttribute('aria-invalid', 'true');
+              return;
+            }
+            memWindows.set(mem.name, pageContaining(addr, MEM_PAGE, total).start);
+            renderMemory({ force: true });
+            const cell = document.getElementById(memErrorId(mem))?.parentElement
+              ?.querySelector<HTMLElement>(`.pg-mem-cell[data-addr="${addr}"]`);
+            if (cell) {
+              cell.dataset.jumped = 'true';
+              if (cell.tabIndex >= 0) cell.focus();
+              cell.scrollIntoView?.({ block: 'nearest' });
+            }
+          });
+          row.append(text, jump);
+          buttons.after(row);
+          jump.focus();
+        });
+        buttons.appendChild(jumpBtn);
+      }
       if (lastButton) buttons.appendChild(lastButton);
       // One page holds a small memory whole: the pager and the jump field
       // are for the ones it does not.
@@ -3604,24 +3729,6 @@ const groups = displayGroups(catalogue, []);
       });
       nav.appendChild(fwd);
 
-      const jump = document.createElement('input');
-      jump.className = 'pg-mem-jump';
-      jump.setAttribute('aria-label', `Go to an address in ${mem.name}`);
-      jump.placeholder = '0x__';
-      jump.addEventListener('keydown', (e) => {
-        e.stopPropagation();
-        if (e.key !== 'Enter') return;
-        e.preventDefault();
-        const addr = parseAddress(jump.value, mem.addrWidth);
-        if (addr === null) {
-          status.textContent = `Not an address in ${mem.name}. Hex, or d for decimal.`;
-          return;
-        }
-        memWindows.set(mem.name, pageContaining(addr, MEM_PAGE, total).start);
-        renderMemory({ force: true });
-      });
-      const label = document.createElement('label');
-      label.textContent = 'jump '; label.appendChild(jump); nav.appendChild(label);
       return nav;
     }
 
@@ -4278,8 +4385,13 @@ const groups = displayGroups(catalogue, []);
       input.addEventListener('blur', () => finish(nameError(state.tabs, index, input.value) === null));
 
       nameEl.replaceWith(input);
+      tab.dataset.renaming = 'true';
+      renameHint(tab);
       input.focus();
-      input.select();
+      // The stem is what changes; the extension stays out of the selection.
+      const dot = input.value.lastIndexOf('.');
+      if (dot > 0) input.setSelectionRange(0, dot);
+      else input.select();
     }
 
     /** Reorder. Moving a tab past the end is how the root changes, so the move
@@ -4856,6 +4968,13 @@ const groups = displayGroups(catalogue, []);
       cols.forEach((col, i) => {
         const th = document.createElement('th');
         th.textContent = col.width > 1 ? `${col.name}[${col.width}]` : col.name;
+        // A filtered table holds its set pins; the column says which.
+        if (truth.filtered && i < table.inputs.length && truth.held.some((h) => h.name === col.name)) {
+          const pill = document.createElement('span');
+          pill.className = 'pg-chip pg-truth-held';
+          pill.textContent = 'held';
+          th.append(' ', pill);
+        }
         // The join key is the bare name.
         th.dataset.symbolName = col.name;
         if (i === table.inputs.length) th.classList.add('pg-truth-first-out');
@@ -5047,12 +5166,23 @@ const groups = displayGroups(catalogue, []);
         showTruthNote(
           outcome.reason === 'stateful'
             ? 'A truth table needs a circuit without ram.'
-            : `${outcome.unknownBits} unknown input bits are over the cap of ${cap}. Set more pins, on the canvas or in the Bench, or raise the cap.`,
+            : `${outcome.unknownBits} unknown input bits are over the cap of ${cap} (${2 ** cap} rows). Set more pins, on the canvas or in the Bench, or raise the cap.`,
         );
         operations.finish(scheduled.id, 'refused', { truthPath: 'scratch', refusal: { message: tableEl.querySelector('.pg-truth-reason')?.textContent ?? 'Truth table refused.', libraryStatus: null } });
         return;
       }
       truth.filtered = filtered;
+      truth.held = fixedInputs
+        .filter((pin) => (pin.value.defined & ((1n << BigInt(pin.width)) - 1n)) === ((1n << BigInt(pin.width)) - 1n))
+        .map((pin) => {
+          const v = pin.value.value & ((1n << BigInt(pin.width)) - 1n);
+          const format = settings().valueFormat;
+          const text = pin.width === 1 ? v.toString()
+            : format === 'hex' ? `0x${v.toString(16)}`
+            : format === 'decimal' ? v.toString()
+            : `0b${v.toString(2).padStart(pin.width, '0')}`;
+          return { name: pin.name, text };
+        });
       await renderTruth(outcome.table);
       if (!buildStage.isCurrent(seq) || !ownsOperation('truth_table', scheduled.id)) return;
       operations.finish(scheduled.id, 'succeeded', { truthScope: filtered ? 'filtered' : 'exhaustive', truthPath: 'scratch' });
@@ -5145,6 +5275,8 @@ const groups = displayGroups(catalogue, []);
       problemsCount.textContent = String(problems);
       problemsCount.dataset.severity = footerCounts.dataset.severity!;
       termBadge.textContent = String(problems);
+      sheetCount.textContent = String(problems);
+      if (problems === 0) delete el.dataset.msheet;
       const codeTab = regionTabs.find((b) => b.dataset.mtab === 'code');
       if (codeTab) codeTab.dataset.severity = footerCounts.dataset.severity!;
     }
@@ -5159,6 +5291,10 @@ const groups = displayGroups(catalogue, []);
         posthog?.capture('playground_logisim_detected', { files: names.length });
       }
       foreignNotice.hidden = !shown;
+      // Nothing to drive: the Bench and the zoom step back, the summary says so.
+      if (shown) el.dataset.foreign = 'true';
+      else delete el.dataset.foreign;
+      renderViewSummary();
     }
     foreignExample.addEventListener('click', () => {
       loadProject(el.dataset.defaultPick ?? catalogue[0].id);
@@ -5435,19 +5571,32 @@ const groups = displayGroups(catalogue, []);
     let faultsShown = 0;
     /** The session being watched; a frame that finds another one stops. */
     let faultWatch: SimSession | null = null;
+    const faultBanner = el.querySelector<HTMLElement>('.pg-fault-banner')!;
+    const faultText = el.querySelector<HTMLElement>('.pg-fault-text')!;
+    el.querySelector<HTMLElement>('.pg-fault-icon')!.innerHTML = iconMarkup('warning');
+    el.querySelector<HTMLButtonElement>('.pg-fault-switch')!.addEventListener('click', () => {
+      el.querySelector<HTMLInputElement>('#pg-engine-event')!.click();
+    });
     function renderEngineWarning(session: SimSession | null) {
       const faults = session ? session.faults() : [];
       faultsShown = faults.length;
       engineWarning.hidden = faults.length === 0;
       benchFlags.engine.hidden = faults.length === 0;
       engineWarning.replaceChildren();
+      faultBanner.hidden = faults.length === 0;
+      if (faults.length === 0) { delete el.dataset.faulted; delete el.dataset.faults; }
+      else { el.dataset.faulted = 'true'; el.dataset.faults = String(faults.length); }
+      renderStatus();
       if (faults.length === 0) return;
+      const lead = document.createElement('strong');
+      lead.textContent = 'The compiled engine could not compute part of this circuit.';
+      faultText.replaceChildren(lead, ` The values it affects read as undefined. ${faults[0].message.split(';')[0]}${faults.length > 1 ? `, and ${faults.length - 1} more` : ''}.`);
       // Under the control that chose the engine: how many, the first few
       // in the engine's words, and what the values it affects read as.
       const text = document.createElement('div');
       const title = document.createElement('strong');
       title.textContent = `${faults.length} fault${faults.length === 1 ? '' : 's'}: `;
-      text.append(title, 'the compiled engine could not compute part of this circuit. The values it affects read as undefined; the event engine models them.');
+      text.append(title, faults.length === 1 ? 'the event engine models it.' : 'the event engine models them.');
       const list = document.createElement('ul');
       for (const fault of faults.slice(0, 4)) {
         const item = document.createElement('li');
@@ -5986,7 +6135,11 @@ const groups = displayGroups(catalogue, []);
                 input.value = currentText(row.name); input.removeAttribute('aria-invalid');
               }
             });
-            input.addEventListener('blur', () => { if (input.value !== currentText(row.name)) commit(); });
+            input.addEventListener('blur', () => {
+              // An unset pin shows an empty field; leaving it empty is not an edit.
+              if (input.value === '' && currentText(row.name) === '?') return;
+              if (input.value !== currentText(row.name)) commit();
+            });
             const below = document.createElement('div');
             below.className = 'pg-data-below';
             tr.appendChild(below);
@@ -6072,7 +6225,10 @@ const groups = displayGroups(catalogue, []);
         // A field being typed into keeps the reader's text; every other one
         // shows the circuit's.
         if (input && input !== active) {
-          input.value = row.text;
+          const unset = row.text === '?';
+          input.value = unset ? '' : row.text;
+          input.placeholder = unset ? 'unset' : '';
+          input.dataset.unset = String(unset);
           input.removeAttribute('aria-invalid');
           // Room for the base in use: binary is a digit a bit.
           if (row.bits) input.style.width = `${row.text.length + 3}ch`;

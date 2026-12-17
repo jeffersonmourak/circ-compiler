@@ -119,7 +119,7 @@ describe('the section', () => {
   test('a face that cannot bind shows the reason, and mapping the port clears it', () => {
     const { pick, problem, field, change, stored, faces } = mount();
     pick('count.circ', 'number');
-    expect(problem('count.circ')).toBe('Cannot draw: number: needs value[1..64]');
+    expect(problem('count.circ')).toBe('Cannot draw: number: needs value[1..64]. Map value to a port.');
     // The same words reach the agent's read.
     expect(faces.status().modules).toEqual([{ file: 'count.circ', face: 'number', ports: {}, options: {}, shown: true, state: 'problem', problem: 'number: needs value[1..64]' }]);
 
@@ -135,7 +135,7 @@ describe('the section', () => {
     const again = field<HTMLSelectElement>('count.circ', '[data-face-port="value"]');
     again.value = '';
     change(again);
-    expect(problem('count.circ')).toBe('Cannot draw: number: needs value[1..64]');
+    expect(problem('count.circ')).toBe('Cannot draw: number: needs value[1..64]. Map value to a port.');
   });
 
   test('options are set from the section, and a new face starts with none', () => {
@@ -242,7 +242,7 @@ describe('the agent', () => {
     const set = faces.setForAgent({ ...input('count.circ', 'seven-segment'), expectedFacesRevision: faces.status().revision });
     expect(set.ok && set.value.module).toEqual({ file: 'count.circ', face: 'seven-segment', ports: {}, options: {}, shown: true, state: 'problem', problem: 'seven-segment: needs seg[7]' });
     expect(faces.status().modules[0].problem).toBe('seven-segment: needs seg[7]');
-    expect(problem('count.circ')).toBe('Cannot draw: seven-segment: needs seg[7]');
+    expect(problem('count.circ')).toBe('Cannot draw: seven-segment: needs seg[7]. Map seg to a port.');
   });
 
   test('a redrawn canvas follows an agent write', () => {

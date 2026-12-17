@@ -1565,7 +1565,13 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     const toggle = doc.querySelector('.pg-mem-load') as unknown as HTMLButtonElement;
     expect(toggle.textContent).toBe('Load…');
     expect(doc.querySelector('.pg-mem-shape')?.textContent).toBe('rom[8,4] · 16 words');
-    expect(Array.from(doc.querySelectorAll('.pg-mem-buttons [data-mem]'), (b) => b.getAttribute('data-mem'))).toEqual(['load', 'save', 'clear', 'refresh']);
+    expect(Array.from(doc.querySelectorAll('.pg-mem-buttons [data-mem]'), (b) => b.getAttribute('data-mem'))).toEqual(['load', 'save', 'clear', 'jump', 'refresh']);
+    // Jump… opens an address field under the buttons; nothing sits in the pager.
+    expect(doc.querySelector('.pg-mem-jumprow')).toBeNull();
+    (doc.querySelector('.pg-mem-buttons [data-mem="jump"]') as unknown as { click(): void }).click();
+    expect(doc.querySelector('.pg-mem-jumprow .pg-mem-jump')).not.toBeNull();
+    (doc.querySelector('.pg-mem-buttons [data-mem="jump"]') as unknown as { click(): void }).click();
+    expect(doc.querySelector('.pg-mem-jumprow')).toBeNull();
     // Focused and clicked, not just `checked = true`: a real click focuses the
     // box, and the focus is the whole bug. Setting the property from outside
     // leaves the document focused elsewhere and the defect cannot reproduce.
@@ -2208,7 +2214,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       click('.pg-term-mem');
       const load = doc.querySelector('.pg-mem-load') as unknown as HTMLButtonElement;
       expect(load.textContent).toBe('Load…');
-      expect(Array.from(doc.querySelectorAll('.pg-mem-buttons [data-mem]'), (b) => b.getAttribute('data-mem'))).toEqual(['load', 'keep', 'save', 'clear', 'refresh']);
+      expect(Array.from(doc.querySelectorAll('.pg-mem-buttons [data-mem]'), (b) => b.getAttribute('data-mem'))).toEqual(['load', 'keep', 'save', 'clear', 'jump', 'refresh']);
       expect(load.disabled).toBe(false);
       expect(doc.querySelector('.pg-mem-hex')).toBeNull();
       // A ram starts with no kept image, and the panel says what that means.

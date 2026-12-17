@@ -95,7 +95,16 @@ The entries below record the decisions of the playground-workbench initiative: `
 
 **Rationale.** The boards were the agreed design, and the first build had kept older controls wherever the script already bound to them.
 
-**Not matched.** A held column of a filtered truth table carries no "held" mark; a memory's Jump field shows only when it has more than one page; on a phone, Problems is a tab of the Console region, not a sheet over the code.
+**The states were matched one by one, desktop and phone.** A second pass put every state of the page beside its board and closed what differed:
+
+- A held column of a filtered truth table carries a "held" pill, the banner names the pins that are held and their values, and the view summary counts the input bits. A pin with no value reads "unset" in a dashed field, with no bit cells, until it is given one.
+- A memory's address field is behind a "Jump…" button beside Load, Save and Clear, not in the pager; the word jumped to is outlined.
+- A compiled-engine fault shows as a banner over the Live canvas with a "Use the event engine" button, as a count in the status pill, and as a flag on the Bench's Engine tab; the Engine section keeps the engine's own messages.
+- A face that cannot draw flags the Faces tab, counts in the section summary, and says which port to map.
+- Renaming a file selects the stem and shows which key does what; an armed delete replaces the row it would remove. The refused share link is a strip under the top bar with the headline set apart. The Logisim notice dims the Bench and reads "no circuit".
+- On a phone: Problems is a sheet over the region that is up, opened from the status pill; the truth cap has a row of its own with the raise button in it; the fault banner and the share banner stack their button under the text; rename offers Rename and Cancel buttons; the Bench, Agent and Settings read at 14 to 15 px.
+
+**Not matched.** A memory keeps a Refresh button the boards do not draw. On a phone, the More sheet does not dim the page behind it, and Agent and Settings close with a cross where the boards draw a back arrow. The site-wide theme toggle keeps its own glyph.
 
 ### Not built: publishing circuits
 

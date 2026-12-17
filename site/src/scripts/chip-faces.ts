@@ -365,7 +365,9 @@ export class ChipFaces {
       problem.setAttribute('role', 'status');
       problem.innerHTML = iconMarkup('warning');
       const text = document.createElement('span');
-      text.textContent = `Cannot draw: ${row.problem}`;
+      // "needs value[1..64]" names the face's port: say what to do about it.
+      const needs = /needs (\w+)\[/.exec(row.problem);
+      text.textContent = `Cannot draw: ${row.problem}${needs ? `. Map ${needs[1]} to a port.` : ''}`;
       problem.appendChild(text);
       el.appendChild(problem);
     }
