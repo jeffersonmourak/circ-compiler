@@ -44,6 +44,8 @@ For the acceptance fixture, use the frozen corpus records `ref:language:parametr
 
 `example:ram-write-read` supplies runtime RAM initialization, not a source preload. Load its corpus image with `circ_update_memory`, read `q=0xa5/defined=0xff` at `a=0x5`, then perform the ordered `we=1, clk=0, clk=1` write and read `q=0x3c/defined=0xff`. After `circ_reset`, drive the address again and expect an undefined `q`: live RAM is reset/replacement/reload state. `circ_set_memory_preload` accepts only ROM declarations and must return `PRELOAD_CONFLICT` for RAM.
 
+A module's chip can show a display, its face. `circ_get_status` lists the faces under `configuration.workbench.faces` with their own revision, and `circ_set_module_face` attaches, replaces or removes one against that revision; a stale one returns `FACE_CONFLICT`. A face that cannot bind is attached all the same, and its `problem` says why. See [chip-faces.md](chip-faces.md).
+
 ## Lifecycle And Bounds
 
 Page, project, source, target, artifact, image, session, operation, result, cursor, and presentation identities are page-scoped. Re-read after a conflict; stale calls are refused instead of applying to newer work. Reload creates a new page ID and registration. A genuine bfcache restoration retains the page ID, resumes the registry, and re-registers native tools. `pagehide` aborts native registrations before a non-cached page facade is discarded, without an `unload` listener that would disqualify Chrome bfcache.

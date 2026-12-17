@@ -17,7 +17,7 @@ import { ComponentKind, widthMask } from 'circ-renderer/topology';
 import type { BitValue } from 'circ-renderer/topology';
 import type { CircTheme, PlacedComponent, RoutedWire } from 'circ-renderer';
 import { colorsDark, colorsLight, type PaletteKey } from '../src/utils/circ-palette.mjs';
-import { gateGeometry, makeSkins, spriteArt } from '../src/utils/circ-skins.mjs';
+import { gateGeometry, makeSkins, spriteArt, wrapText } from '../src/utils/circ-skins.mjs';
 import { STUB_BOUNDS, recordingContext, stubAssets, type Op } from './canvas-record.ts';
 
 const GOLDENS = resolve(import.meta.dir, 'fixtures', 'skins');
@@ -1006,5 +1006,81 @@ describe('circ-skins', () => {
     theme.background!({ ctx, theme, cell: 14, width: 10, height: 4, view: { scale: 1, x: 0, y: 0 }, viewport: { width: 168, height: 84 } });
     expect(ops.map((op) => op[0])).toEqual(['clearRect']);
     expect(ops.some((op) => op[0] === 'fillRect')).toBe(false);
+  });
+});
+
+describe('a chip and its face', () => {
+  const draw = (face: Record<string, unknown>, scale?: number) => {
+    const theme = themeWith(true);
+    const c = component('subcircuit_user', 1);
+    const { ctx, ops } = recordingContext(10);
+    skinFor(theme, c)({
+      ctx, theme, cell: 10, scale, face, component: c, inputSignals: [0, 0], outputSignal: 0,
+      inputValues: [valueOf(0, 1), valueOf(0, 1)], outputValue: valueOf(0, 1), hovered: false,
+    });
+    return { c, ops };
+  };
+
+  test('a face that is shown takes the shell: no header band, no names', () => {
+    const rects: unknown[] = [];
+    const { c, ops } = draw({ name: 'number', problem: null, shown: true, draw: (rect: unknown) => rects.push(rect), drawProblem: () => {} });
+    expect(rects).toHaveLength(1);
+    const rect = rects[0] as { x: number; y: number; width: number; height: number };
+    // Inside the box, a margin in from the outline.
+    expect(rect.x).toBeGreaterThan(c.x * 10);
+    expect(rect.x + rect.width).toBeLessThan((c.x + c.width) * 10);
+    expect(rect.y).toBeGreaterThan(c.y * 10);
+    expect(rect.y + rect.height).toBeLessThan((c.y + c.height) * 10);
+    expect(ops.some((op) => op[0] === 'fillText')).toBe(false);
+    expect(ops.some((op) => op[0] === 'clip')).toBe(false);
+  });
+
+  test('a face that cannot bind leaves the plain box, and its message stays under the box', () => {
+    const plain = draw({ name: 'number', problem: null, shown: false, draw: () => {}, drawProblem: () => {} });
+    for (const scale of [undefined, 0.25, 1, 4]) {
+      let rings = 0;
+      const problem = 'seven-segment: some_long_port_name is 8 bits wide, needs 7';
+      const { c, ops } = draw({ name: 'seven-segment', problem, shown: false, draw: () => { throw new Error('drawn'); }, drawProblem: () => { rings += 1; } }, scale);
+      // The plain box, op for op: same shell, same size, same names, and the
+      // pin dots after. What is added sits between the body and the dots.
+      let k = 0;
+      while (k < plain.ops.length && JSON.stringify(ops[k]) === JSON.stringify(plain.ops[k])) k += 1;
+      const tail = plain.ops.length - k;
+      expect(tail).toBeGreaterThan(0);
+      expect(ops.slice(ops.length - tail)).toEqual(plain.ops.slice(k));
+      // The canvas is asked once, for the ring, clipped to the box.
+      expect(rings).toBe(1);
+      const rest = ops.slice(k, ops.length - tail);
+      const clip = rest.find((op) => op[0] === 'rect')!;
+      expect((clip[2] as number) + (clip[4] as number)).toBeLessThan((c.y + c.height) * 10 + 10 * 0.12);
+      // The plate: beneath the box, and no wider than it.
+      const left = c.x * 10, right = (c.x + c.width) * 10, bottom = (c.y + c.height) * 10;
+      const plate = rest.find((op) => op[0] === 'roundRect')!;
+      const [, px, py, pw, ph] = plate as [string, number, number, number, number];
+      expect(px).toBeGreaterThanOrEqual(left);
+      expect(px + pw).toBeLessThanOrEqual(right);
+      expect(py).toBeGreaterThan(bottom);
+      // Never taller than 56 pixels on the screen, whatever the zoom.
+      expect(ph * (scale ?? 1)).toBeLessThanOrEqual(56.001);
+      // Every word of the message is written, each line inside the plate.
+      const lines = rest.filter((op) => op[0] === 'fillText');
+      expect(lines.map((op) => op[1]).join(' ')).toBe(problem);
+      for (const [, , x, y, max] of lines as [string, string, number, number, number][]) {
+        expect(x).toBe(px + pw / 2);
+        expect(y).toBeGreaterThan(py);
+        expect(y).toBeLessThan(py + ph);
+        expect(max).toBeLessThanOrEqual(pw);
+      }
+    }
+  });
+
+  test('a short message is one line, and a long one wraps at spaces', () => {
+    const { ctx } = recordingContext(10);
+    // The recording measures six pixels a character.
+    expect(wrapText(ctx, 'number: needs value[1..64]', 200)).toEqual(['number: needs value[1..64]']);
+    expect(wrapText(ctx, 'number: needs value[1..64]', 90)).toEqual(['number: needs', 'value[1..64]']);
+    // A word wider than the line stands alone; nothing is dropped.
+    expect(wrapText(ctx, 'a_very_long_port_name is wide', 60)).toEqual(['a_very_long_port_name', 'is wide']);
+    expect(wrapText(ctx, '', 60)).toEqual([]);
   });
 });

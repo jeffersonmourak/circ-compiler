@@ -4,6 +4,7 @@ import CodePreview from '../components/CodePreview.astro';
 import OpenInPlayground from '../components/OpenInPlayground.astro';
 import LiveCanvas from '../components/LiveCanvas.astro';
 import { examples, type ExampleLevel } from '../content/examples.ts';
+import { cardFaces } from '../utils/module-faces.ts';
 import { GITHUB_REPO, GITHUB_PUBLIC } from '../utils/url.ts';
 
 // Three tiers, shallow end first. Each carries a one-line brief so a reader
@@ -53,7 +54,7 @@ const tiers = TIERS.map((t) => ({ ...t, items: examples.filter((e) => e.level ==
         <p class="lede">{ex.lede}</p>
         <CodePreview source={ex.source} preview={ex.preview} />
         <OpenInPlayground id={`example:${ex.slug}`} />
-        {ex.wasm && <LiveCanvas wasm={ex.wasm} memory={ex.memory} autoRun />}
+        {ex.wasm && <LiveCanvas wasm={ex.wasm} memory={ex.memory} faces={cardFaces(ex.source, ex.faces)} autoRun />}
       </article>
     ))}
     </div>

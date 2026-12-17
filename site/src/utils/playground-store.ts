@@ -8,9 +8,10 @@
 // defaults so later phases fill them without a second key and without a
 // version bump.
 
-import type { DecodeResult, HashIntent, ShareKey } from './share-link.ts';
+import { tooLargeMessage, type DecodeResult, type HashIntent, type ShareKey } from './share-link.ts';
 import { normalizeEditorPreferences, type EditorPreferences } from './editor-preferences.ts';
 import { normalizeSourceImages, type SourceImages } from './source-images.ts';
+import { normalizeModuleFaces, type FaceEntry, type ModuleFaces } from './module-faces.ts';
 /** The content owns the tier vocabulary; this module only maps it to a
  *  heading. A type import is erased, so the store still pulls no content
  *  into the playground bundle. */
@@ -119,6 +120,8 @@ export interface PanelPos { x: number; y: number }
 
 export interface PlaygroundEnvelope {
   sourceImages: SourceImages;
+  /** The chip face each module file wears, keyed as `sourceImages` is. */
+  moduleFaces: ModuleFaces;
   version: number;
   scratch: ScratchProject[];
   activeId: PickId | null;
@@ -193,6 +196,7 @@ export function normalizeTruthTableCap(value: unknown): number {
 export function defaultEnvelope(): PlaygroundEnvelope {
   return {
     sourceImages: {},
+    moduleFaces: {},
     version: STORE_VERSION,
     scratch: [],
     activeId: null,
@@ -368,6 +372,7 @@ export function normalize(raw: unknown): { envelope: PlaygroundEnvelope; note: S
   return {
     envelope: {
       sourceImages: normalizeSourceImages(body.sourceImages),
+      moduleFaces: normalizeModuleFaces(body.moduleFaces),
       version: STORE_VERSION,
       scratch,
       activeId,
@@ -668,11 +673,13 @@ export interface CatalogueItem {
   label: string;
   group: CatalogueGroup;
   source: string;
+  /** The chip faces the content gives its module files, by file name. */
+  faces?: Record<string, FaceEntry>;
 }
 
 export function buildCatalogue(
-  examples: readonly { slug: string; title: string; level: ExampleLevel; source: string }[],
-  tour: readonly { title: string; source: string }[],
+  examples: readonly { slug: string; title: string; level: ExampleLevel; source: string; faces?: Record<string, FaceEntry> }[],
+  tour: readonly { title: string; source: string; faces?: Record<string, FaceEntry> }[],
 ): CatalogueItem[] {
   // Grouped by level rather than taken in file order, so the catalogue stays
   // tiered even if the content array is ever reordered.
@@ -684,6 +691,7 @@ export function buildCatalogue(
         label: e.title,
         group: GROUP_OF_LEVEL[level],
         source: e.source,
+        ...(e.faces ? { faces: e.faces } : {}),
       }));
   return [
     ...tier('intro'),
@@ -694,6 +702,7 @@ export function buildCatalogue(
       label: `${i + 1}. ${t.title}`,
       group: 'Tour' as const,
       source: t.source,
+      ...(t.faces ? { faces: t.faces } : {}),
     })),
   ];
 }
@@ -844,14 +853,19 @@ export function resolveInitial(input: {
   env: PlaygroundEnvelope;
   catalogue: readonly CatalogueItem[];
   defaultId: PickId;
-}): { outcome: LoadOutcome; note: string | null } {
+}): { outcome: LoadOutcome; note: string | null; refused: boolean } {
   const { intent, decoded, env, catalogue, defaultId } = input;
+  // A link refused for its size says so, and says what is open in its place:
+  // the page shows that sentence where the reader cannot miss it.
+  const refused = Boolean(decoded && !decoded.ok && decoded.reason === 'too-large');
+  const unread = decoded && !decoded.ok && decoded.reason === 'too-large' ? tooLargeMessage(decoded) : null;
+  const lost = (opened: string) => (unread ? `${unread} ${opened[0].toUpperCase()}${opened.slice(1)} is open instead.` : `That share link could not be decoded; opened ${opened} instead.`);
   const hadIntent = Boolean(intent.src || intent.pick || (intent.unknown && intent.unknown.length > 0));
   let failed = false;
 
   if (intent.src) {
     if (decoded && decoded.ok) {
-      return { outcome: { kind: 'share', source: decoded.source, key: decoded.key }, note: null };
+      return { outcome: { kind: 'share', source: decoded.source, key: decoded.key }, note: null, refused: false };
     }
     failed = true;
   }
@@ -861,7 +875,8 @@ export function resolveInitial(input: {
     if (source !== null) {
       return {
         outcome: { kind: 'pick', id: intent.pick, source },
-        note: failed ? 'That share link could not be decoded; opened the linked example instead.' : null,
+        note: failed ? lost('the linked example') : null,
+        refused,
       };
     }
     failed = true;
@@ -874,9 +889,10 @@ export function resolveInitial(input: {
         outcome: { kind: 'active', id: env.activeId, source },
         note: failed || (intent.unknown && intent.unknown.length > 0)
           ? (intent.src
-              ? 'That share link could not be decoded; opened the last project instead.'
+              ? lost('the last project')
               : 'Unknown example id in the link; opened the last project instead.')
           : null,
+        refused,
       };
     }
     failed = true;
@@ -891,8 +907,9 @@ export function resolveInitial(input: {
     },
     note: hadIntent
       ? (intent.src && failed
-          ? 'That share link could not be decoded; opened the first example instead.'
+          ? lost('the first example')
           : 'Unknown example id in the link; opened the first example instead.')
       : null,
+    refused,
   };
 }

@@ -106,6 +106,13 @@ Each decision follows the format: **decision**, **rationale**, **alternatives**.
 - ROM images are session state, and the page refuses what the library would (same checks, same order; a ram gets no box)
 - A live editor ships inert and shares one worker (touch-activated, one client per page, the editor chunk stays lazy)
 - An expand link carries a reference when it can, and a source when it must (id while unedited; a told-about degrade over the cap)
+- A face is attached to a module file, beside the project (`moduleFaces`, by file, nothing in the source; nested modules not visible yet)
+- Face on and off is one switch per module (section control and double-click reconciled)
+- The face key of a share link is plain text (`&face=`, sorted, defaults omitted, unknown ignored, no-face links unchanged)
+- Content declares faces by file; a reader's choice overrides them (the `none` marker, `cardFaces`)
+- The site's chip skin draws the face inside a plain shell
+- A face that cannot bind keeps the plain box, and its message stays under it (wrapped to the box, refit after a section change)
+- The share link cap is 16,384 characters, and it is checked on arrival too (decode-side cap, 32 KiB inflate bound, a banner for a refused link)
 
 ### [preview-layout.md](preview-layout.md)
 - The parity contract is a JSON projection, not either side's native type (`dump_json.zig`, camelCase common subset, one golden per fixture-mode)

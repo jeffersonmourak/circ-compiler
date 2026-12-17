@@ -192,6 +192,9 @@ const groups = displayGroups(catalogue, []);
             <span class="pg-settings-hint">The event engine models every gate delay. The compiled engine is faster and gives settled values only.</span>
             <span class="pg-settings-hint pg-engine-link-note" hidden>A shared link chose the engine for this project. Your own setting is unchanged; choose one here to override the link.</span>
           </fieldset>
+          <fieldset class="pg-settings-group" data-chip-faces>
+            <legend>Chip faces</legend>
+          </fieldset>
           <fieldset class="pg-settings-group">
             <legend>Editor</legend>
             <div><input id="pg-editor-wrap-lines" type="checkbox" data-editor-setting="wrapLines" /></div>
@@ -457,6 +460,9 @@ const groups = displayGroups(catalogue, []);
      type MemorySymbol,
   } from '../utils/rom-image.ts';
    import { sourceImageKey, type ImportedImages } from '../utils/source-images.ts';
+   import { copyFaces, decodeShareFaces, dropFaces, moveFace } from '../utils/module-faces.ts';
+   import { showShareRefusal } from '../scripts/share-refusal.ts';
+  import { ChipFaces } from '../scripts/chip-faces.ts';
    import { canonical, imageBytes, memoryShape, pinValue, parseHex, signal, validateDrive } from '../scripts/playground-simulation.ts';
     import { VerificationResults, executeVerification, validateVerification } from '../scripts/playground-verification.ts';
     import { SchematicResults, TruthResults, schematicDimensions } from '../scripts/playground-inspection.ts';
@@ -727,8 +733,23 @@ const groups = displayGroups(catalogue, []);
         return [file.name, new Map(active ?? Object.entries(store.envelope.sourceImages[key] ?? {}))];
       }));
     }
+    /** Chip faces: the section, the canvas's options and the agent's read and write (`scripts/chip-faces.ts`). */
+    const chipFaces = new ChipFaces({
+      root: el.querySelector<HTMLElement>('[data-chip-faces]'),
+      projectId: () => store.envelope.activeId,
+      files: () => state.tabs.files.map((file) => file.name),
+      entryFile: () => activeFile(state.tabs).name,
+      analysis: () => state.analysis,
+      artifactFiles: () => state.artifact?.importedImages.files ?? null,
+      faces: () => store.envelope.moduleFaces,
+      update: (mutate) => store.update(mutate),
+      nextRevision: () => revisionIds.next('faces'),
+      defaults: (project) => catalogue.find((item) => item.id === project)?.faces,
+      target: () => revisions.currentTarget,
+    });
     /** Capture readable state at mutation boundaries. Tool reads only return this snapshot. */
     function refreshWorkspaceSnapshot() {
+      chipFaces.refresh();
       const activeId = store.envelope.activeId;
       const catalogueProjects = catalogue.map((project) => ({
         id: project.id, name: project.label, kind: idKind(project.id)!,
@@ -1710,6 +1731,7 @@ const groups = displayGroups(catalogue, []);
           const images = draft.sourceImages[sourceImageKey(id, file.name)];
           if (images) draft.sourceImages[sourceImageKey(r.created.id, file.name)] = { ...images };
         }
+        copyFaces(draft, id, r.created.id, state.tabs.files.map((file) => file.name), catalogue.find((item) => item.id === id)?.faces);
         created = r.created.id;
       });
       if (created) {
@@ -2261,6 +2283,7 @@ const groups = displayGroups(catalogue, []);
           const images = draft.sourceImages[sourceImageKey(id, file.name)];
           if (images) draft.sourceImages[sourceImageKey(r.created.id, file.name)] = { ...images };
         }
+        copyFaces(draft, id, r.created.id, splitFiles(r.created.source).map((file) => file.name));
         created = r.created.id;
       });
       if (created) loadProject(created);
@@ -2284,6 +2307,7 @@ const groups = displayGroups(catalogue, []);
           const key = sourceImageKey(id, file.name);
           delete draft.sourceImages[key]; imageContexts.delete(key);
         }
+        dropFaces(draft, id, splitFiles(source).map((file) => file.name));
         draft.scratch = deleteScratch(draft.scratch, id);
         if (wasActive) draft.activeId = null;
       });
@@ -2462,7 +2486,7 @@ const groups = displayGroups(catalogue, []);
       shareBtn.disabled = true;
       try {
         const source = toSource(state.tabs);
-        const result = await encodeShare(source, webStreamsCodec(), SHARE_CAP, shareImages(), shareUi());
+        const result = await encodeShare(source, webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText());
         if (!result.ok) {
           // Past the cap the link is useless, so offer the thing that is not.
           const copied = await copyText(source);
@@ -3494,8 +3518,8 @@ const groups = displayGroups(catalogue, []);
       const hash = (window as { __circShareHash?: string }).__circShareHash ?? location.hash;
       const intent = readHash(hash);
       const decoded = intent.src ? await decodeShare(hash, webStreamsCodec()) : null;
-      const sharedImages = intent.src && intent.img ? await decodeShareImages(hash, webStreamsCodec()) : null;
-      const { outcome, note } = resolveInitial({
+      const sharedImages = decoded?.ok && intent.img ? await decodeShareImages(hash, webStreamsCodec()) : null;
+      const { outcome, note, refused } = resolveInitial({
         intent,
         decoded,
         env: store.envelope,
@@ -3528,6 +3552,9 @@ const groups = displayGroups(catalogue, []);
               if (images) draft.sourceImages[sourceImageKey(r.created.id, file.name)] = { ...images };
             }
           }
+          // The link's chip faces, for the files the project has.
+          const sharedFaces = decodeShareFaces(intent.face);
+          for (const file of splitFiles(r.created.source)) if (sharedFaces[file.name]) draft.moduleFaces[sourceImageKey(r.created.id, file.name)] = sharedFaces[file.name];
         });
         if (created) {
           restorePanels = true;
@@ -3541,6 +3568,8 @@ const groups = displayGroups(catalogue, []);
       } else {
         loadProject(outcome.id, { restoreFile: store.envelope.activeFile });
         if (note) status.textContent = note;
+        // A link too large to open is said in the banner, not only the status line.
+        if (refused && note) showShareRefusal(banner, note);
       }
 
       showView(store.envelope.view, { persist: false });
@@ -3668,7 +3697,7 @@ const groups = displayGroups(catalogue, []);
       const wasRoot = index === rootIndex(state.tabs);
       const imageKey = sourceImageKey(store.envelope.activeId, name);
       imageContexts.delete(imageKey);
-      store.update((draft) => { delete draft.sourceImages[imageKey]; });
+      store.update((draft) => { delete draft.sourceImages[imageKey]; dropFaces(draft, draft.activeId, [name]); });
       confirmIndex = null;
       if (confirmTimer !== null) window.clearTimeout(confirmTimer);
       confirmTimer = null;
@@ -3724,6 +3753,7 @@ const groups = displayGroups(catalogue, []);
               const images = draft.sourceImages[oldKey];
               if (images) draft.sourceImages[newKey] = images;
               delete draft.sourceImages[oldKey];
+              moveFace(draft, draft.activeId, state.tabs.files[index].name, next.files[index].name);
             });
             state.tabs = next;
             status.textContent =
@@ -4050,6 +4080,7 @@ const groups = displayGroups(catalogue, []);
       pipe.failure = null;
       try {
         state.analysis = JSON.parse(an.text!) as Analysis;
+        chipFaces.refresh();
       } catch (error) {
         pipe.failure = 'analyze failed: invalid response';
         failOperation(scheduled.id, error, 'internal');
@@ -5220,6 +5251,7 @@ const groups = displayGroups(catalogue, []);
           theme: benchTheme(pickTheme()),
           // Two free rows between stacked boxes, for the same chip.
           layoutOptions: { rowGutter: 2 },
+          ...chipFaces.canvasOptions(),
           // The canvas is the inset's size and the renderer fits the circuit
           // into it on its first measurement; a change of inset is the
           // site's to refit (`refitIfIdle`). Zoom on the modifier wheel (a
@@ -5272,6 +5304,7 @@ const groups = displayGroups(catalogue, []);
         // The layout is the only place a collapsed macro box exists, so the
         // join is built from it rather than from the topology.
         link.table = linkLayout(link.decls, canvas.getLayout());
+        chipFaces.attach(canvas, (fromChip) => { link.table = linkLayout(link.decls, canvas.getLayout()); if (!fromChip) sim.navigated = false; refitIfIdle(); });
         simMount.appendChild(canvas.canvas);
         simMount.hidden = false;
         simNote.textContent = simNoteBase;
@@ -5871,9 +5904,12 @@ const groups = displayGroups(catalogue, []);
           if (!created.created) return;
           draft.scratch = created.list; activeId = created.created.id; forked = activeId; draft.activeId = activeId;
           for (const file of previousFiles) { const images = draft.sourceImages[sourceImageKey(oldId, file.name)]; if (images) draft.sourceImages[sourceImageKey(activeId, file.name)] = { ...images }; }
+          copyFaces(draft, oldId, activeId, previousFiles.map((file) => file.name), catalogue.find((item) => item.id === oldId)?.faces);
         }
         for (const rename of plan.value.renamed) { const oldKey = sourceImageKey(activeId, rename.oldName); const newKey = sourceImageKey(activeId, rename.newName); if (draft.sourceImages[oldKey]) draft.sourceImages[newKey] = draft.sourceImages[oldKey]; delete draft.sourceImages[oldKey]; }
         for (const name of plan.value.deleted) delete draft.sourceImages[sourceImageKey(activeId, name)];
+        for (const rename of plan.value.renamed) moveFace(draft, activeId, rename.oldName, rename.newName);
+        dropFaces(draft, activeId, plan.value.deleted);
         draft.activeFile = plan.value.files[plan.value.active]!.name;
       });
       state.tabs = { files: plan.value.files, active: plan.value.active };
@@ -6255,9 +6291,9 @@ const groups = displayGroups(catalogue, []);
     }
     async function createShareLinkForAgent(input: any) {
       const blocked = exactTarget(input); if (blocked) return blocked;
-      const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec(), SHARE_CAP, shareImages(), shareUi());
+      const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText());
       if (!result.ok) return agentError('SHARE_TOO_LARGE', `The encoded share payload has ${result.chars} characters; the cap is ${result.cap}.`, false, { chars: String(result.chars), cap: String(result.cap), key: result.key });
-      return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: 8192, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source', ...(result.uiChars > 0 ? ['open panels'] : [])], omissions: SOURCE_OMISSIONS } };
+      return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: SHARE_CAP, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source', ...(result.uiChars > 0 ? ['open panels'] : []), ...(result.faceChars > 0 ? ['chip faces'] : [])], omissions: SOURCE_OMISSIONS } };
     }
     function downloadArtifactForAgent(input: any) {
       if (!state.artifact || input.expectedArtifactId !== state.artifact.id) return agentError('ARTIFACT_CONFLICT', 'The artifact changed; reread status.');
@@ -6316,7 +6352,7 @@ const groups = displayGroups(catalogue, []);
       authoring: { createProject: createAgentProject, openProject: openAgentProject, updateProject: updateAgentProject, selectEntry: selectAgentEntry, setCompileSettings: setAgentCompileSettings, compile: compileAgentProject, getDiagnostics: diagnosticsForAgent },
       simulation: { getSimulation: getSimulationForAgent, prepareSimulation: prepareSimulationForAgent, drive: driveForAgent, reset: resetForAgent, readMemory: readMemoryForAgent, updateMemory: updateMemoryForAgent, setMemoryPreload: setMemoryPreloadForAgent, runVerification: runVerificationForAgent, getVerification: getVerificationForAgent },
       inspection: { requestSchematic: requestSchematicForAgent, getSchematic: getSchematicForAgent, getTopology: getTopologyForAgent, requestTruthTable: requestTruthForAgent, getTruthTable: getTruthForAgent },
-      workbench: { setWorkbenchSettings: setWorkbenchSettingsForAgent, setView: setViewForAgent, highlight: highlightForAgent },
+      workbench: { setWorkbenchSettings: setWorkbenchSettingsForAgent, setModuleFace: (input) => chipFaces.setForAgent(input), setView: setViewForAgent, highlight: highlightForAgent },
       handoff: { exportSource: exportSourceForAgent, createShareLink: createShareLinkForAgent, downloadArtifact: downloadArtifactForAgent, downloadMemory: downloadMemoryForAgent, getTranscript: getTranscriptForAgent },
       help: {
         manifestUrl: el.dataset.agentReferenceManifest ?? '/agent-reference/manifest.json',
@@ -6409,7 +6445,7 @@ const groups = displayGroups(catalogue, []);
               verification: operationSlots.verification ?? null,
             },
             compilerTransport: client.transportState(),
-            configuration: { compile: { revision: revisions.optionsRevision('compile', optionsFor('compile', settings())), warningsAsErrors: settings().warningsAsErrors }, workbench: { revision: workbenchSettingsRevision, previewOptionsRevision: revisions.optionsRevision('preview', optionsFor('preview', settings())), truthOptionsRevision: revisions.optionsRevision('truth_table', optionsFor('truth_table', settings())) }, presentationRevision },
+            configuration: { compile: { revision: revisions.optionsRevision('compile', optionsFor('compile', settings())), warningsAsErrors: settings().warningsAsErrors }, workbench: { revision: workbenchSettingsRevision, previewOptionsRevision: revisions.optionsRevision('preview', optionsFor('preview', settings())), truthOptionsRevision: revisions.optionsRevision('truth_table', optionsFor('truth_table', settings())), faces: chipFaces.status() }, presentationRevision },
           } : {}),
           persistence: { enabled: store.enabled },
           agentAccess: {

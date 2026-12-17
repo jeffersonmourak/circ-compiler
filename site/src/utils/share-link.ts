@@ -12,6 +12,11 @@
 // plain text: `&ui=live,data,dec,clock,pin:clock,hz:200`. It counts toward the cap
 // with the rest. A link without it opens as a link always has.
 //
+// A project whose modules wear chip faces adds a fourth key, also plain text:
+// `&face=digit.circ:seven-segment;count.circ:number,value~q`. The text is
+// written and read by `module-faces.ts`; here it is carried and counted. A
+// link with no faces has no such key and is the link it always was.
+//
 // The codec is injected rather than reached for, so a test can exercise both
 // paths: `CompressionStream` is undefined under bun, and a test supplies a
 // `node:zlib` codec instead. Nothing here throws — every failure is a value,
@@ -19,9 +24,19 @@
 //
 // No DOM, no `location`, no storage.
 
-/** Characters of payload, source and images together. Past this the Share
- *  button offers the raw source. */
-export const SHARE_CAP = 8192;
+/** Characters of payload: source, images, panels and faces together. Past
+ *  this the Share button offers the raw source, and a link that arrives
+ *  longer is refused. */
+export const SHARE_CAP = 16384;
+
+/** The most source a link may inflate to, in UTF-8 bytes: what the store
+ *  keeps for one project (`MAX_SOURCE_BYTES`; a test holds the two equal).
+ *  Inflation stops here, so a small link cannot unpack into a large one. */
+export const SHARE_SOURCE_BYTES = 32 * 1024;
+
+/** The same for a link's memory images, which are larger by nature: hex
+ *  text of every kept cell. */
+export const SHARE_IMAGE_BYTES = 4 * 1024 * 1024;
 
 export type ShareKey = 'src' | 'src0';
 export type ImageKey = 'img' | 'img0';
@@ -138,17 +153,37 @@ function tidyImages(images: ShareImages | undefined): ShareImages | null {
 
 export interface DeflateCodec {
   deflateRaw(bytes: Uint8Array<ArrayBufferLike>): Promise<Uint8Array>;
-  inflateRaw(bytes: Uint8Array<ArrayBufferLike>): Promise<Uint8Array>;
+  /** With `limit`, a codec may stop once it has produced more than `limit`
+   *  bytes and answer with what it has: the caller refuses anything longer
+   *  than the limit, so the rest is never needed. A codec that ignores the
+   *  limit is still correct; it only does more work. */
+  inflateRaw(bytes: Uint8Array<ArrayBufferLike>, limit?: number): Promise<Uint8Array>;
 }
 
 async function throughStream(
   bytes: Uint8Array<ArrayBufferLike>,
   stream: ReadableWritablePair<Uint8Array, Uint8Array>,
+  limit = Infinity,
 ): Promise<Uint8Array> {
   const source = new Blob([bytes as BlobPart]).stream() as unknown as ReadableStream<Uint8Array>;
-  const piped = source.pipeThrough(stream);
-  const buffer = await new Response(piped as unknown as BodyInit).arrayBuffer();
-  return new Uint8Array(buffer);
+  const reader = source.pipeThrough(stream).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.length;
+    if (total > limit) {
+      // Enough to know it is too much; the rest is not inflated.
+      await reader.cancel().catch(() => {});
+      break;
+    }
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) { out.set(chunk, at); at += chunk.length; }
+  return out;
 }
 
 /** A codec over `CompressionStream('deflate-raw')`, or null where the global is
@@ -167,7 +202,7 @@ export function webStreamsCodec(): DeflateCodec | null {
   }
   return {
     deflateRaw: (bytes) => throughStream(bytes, new CS('deflate-raw')),
-    inflateRaw: (bytes) => throughStream(bytes, new DS('deflate-raw')),
+    inflateRaw: (bytes, limit) => throughStream(bytes, new DS('deflate-raw'), limit),
   };
 }
 
@@ -200,18 +235,42 @@ export function fromBase64Url(s: string): Uint8Array | null {
 }
 
 export type EncodeResult =
-  | { ok: true; key: ShareKey; payload: string; fragment: string; chars: number; imageChars: number; uiChars: number }
+  | { ok: true; key: ShareKey; payload: string; fragment: string; chars: number; imageChars: number; uiChars: number; faceChars: number }
   | { ok: false; reason: 'too-large'; key: ShareKey; chars: number; cap: number };
 
 export type ImageDecodeResult =
   | { ok: true; images: ShareImages }
-  | { ok: false; reason: Exclude<DecodeReason, 'unknown-key'> | 'bad-json' };
+  | { ok: false; reason: Exclude<DecodeReason, 'unknown-key'> | 'bad-json' | 'too-large' };
 
 export type DecodeReason = 'no-key' | 'unknown-key' | 'bad-base64' | 'bad-deflate' | 'bad-utf8' | 'no-codec';
 
+/** A link refused for its size: `link` when the fragment's payload is longer
+ *  than the cap (`size` in characters), `source` when what it unpacks to is
+ *  more than a project may hold (`limit` in bytes; inflation stopped there,
+ *  so the full size is not known). */
+export type TooLarge =
+  | { ok: false; reason: 'too-large'; what: 'link'; size: number; limit: number }
+  | { ok: false; reason: 'too-large'; what: 'source'; limit: number };
+
 export type DecodeResult =
   | { ok: true; key: ShareKey; source: string }
-  | { ok: false; reason: DecodeReason };
+  | { ok: false; reason: DecodeReason }
+  | TooLarge;
+
+export interface DecodeLimits {
+  /** Characters of payload the link may carry. Default `SHARE_CAP`. */
+  cap?: number;
+  /** UTF-8 bytes the source may unpack to. Default `SHARE_SOURCE_BYTES`. */
+  sourceBytes?: number;
+}
+
+/** The sentence a reader is shown for a link refused for its size. */
+export function tooLargeMessage(refusal: TooLarge): string {
+  const n = (v: number) => v.toLocaleString('en-US');
+  return refusal.what === 'link'
+    ? `This share link is too large to open: it is ${n(refusal.size)} characters, and the limit is ${n(refusal.limit)}.`
+    : `This share link is too large to open: its circuit is more than ${n(refusal.limit / 1024)} KiB of source.`;
+}
 
 /** Text to a payload: deflated when a codec is there and works, plain otherwise. */
 async function pack(text: string, codec?: DeflateCodec | null): Promise<{ deflated: boolean; payload: string }> {
@@ -234,8 +293,9 @@ async function pack(text: string, codec?: DeflateCodec | null): Promise<{ deflat
 
 /**
  * `images` are the project's kept memory images, by file name. They ride in a
- * second key, and `ui` is the sharer's open panels, in a third. `chars` counts
- * all three, because the cap is on the link.
+ * second key, and `ui` is the sharer's open panels, in a third. `faces` is the
+ * project's chip faces, already as text (`encodeShareFaces`), in a fourth.
+ * `chars` counts all four, because the cap is on the link.
  */
 export async function encodeShare(
   source: string,
@@ -243,6 +303,7 @@ export async function encodeShare(
   cap: number = SHARE_CAP,
   images?: ShareImages,
   ui?: ShareUi,
+  faces: string = '',
 ): Promise<EncodeResult> {
   const src = await pack(source, codec);
   const key: ShareKey = src.deflated ? 'src' : 'src0';
@@ -250,10 +311,10 @@ export async function encodeShare(
   const img = tidy ? await pack(JSON.stringify(tidy), codec) : null;
   const imageChars = img ? img.payload.length : 0;
   const panels = encodeShareUi(ui);
-  const chars = src.payload.length + imageChars + panels.length;
+  const chars = src.payload.length + imageChars + panels.length + faces.length;
   if (chars > cap) return { ok: false, reason: 'too-large', key, chars, cap };
-  const tail = (img ? `&${img.deflated ? 'img' : 'img0'}=${img.payload}` : '') + (panels ? `&ui=${panels}` : '');
-  return { ok: true, key, payload: src.payload, fragment: `#${key}=${src.payload}${tail}`, chars, imageChars, uiChars: panels.length };
+  const tail = (img ? `&${img.deflated ? 'img' : 'img0'}=${img.payload}` : '') + (panels ? `&ui=${panels}` : '') + (faces ? `&face=${faces}` : '');
+  return { ok: true, key, payload: src.payload, fragment: `#${key}=${src.payload}${tail}`, chars, imageChars, uiChars: panels.length, faceChars: faces.length };
 }
 
 /**
@@ -272,6 +333,8 @@ export interface HashIntent {
   pick?: string;
   /** The sharer's open panels, as written; `decodeShareUi` reads it. */
   ui?: string;
+  /** The project's chip faces, as written; `decodeShareFaces` reads it. */
+  face?: string;
   /** Present but unrecognised; still owed a fall-through note. */
   unknown?: readonly string[];
 }
@@ -295,6 +358,7 @@ export function readHash(hash: string): HashIntent {
     else if (name === 'img0') img0 = value;
     else if (name === 'pick') intent.pick = decodeURIComponent(value);
     else if (name === 'ui') intent.ui = value;
+    else if (name === 'face') intent.face = value;
     else unknown.push(name);
   }
   // `#src=` wins; `#src0=` only fills in when it is absent.
@@ -304,23 +368,35 @@ export function readHash(hash: string): HashIntent {
   return intent;
 }
 
-export async function decodeShare(hash: string, codec?: DeflateCodec | null): Promise<DecodeResult> {
+/** What a fragment counts toward the cap: the sum `encodeShare` checks. */
+export function shareChars(intent: HashIntent): number {
+  return (intent.src?.payload.length ?? 0) + (intent.img?.payload.length ?? 0) + (intent.ui?.length ?? 0) + (intent.face?.length ?? 0);
+}
+
+export async function decodeShare(hash: string, codec?: DeflateCodec | null, limits: DecodeLimits = {}): Promise<DecodeResult> {
   const intent = readHash(hash);
   if (!intent.src) {
     // A fragment carrying something, just not a share key.
     if (intent.unknown && intent.unknown.length > 0) return { ok: false, reason: 'unknown-key' };
     return { ok: false, reason: 'no-key' };
   }
+  // The length is checked before a byte is decoded.
+  const cap = limits.cap ?? SHARE_CAP;
+  const size = shareChars(intent);
+  if (size > cap) return { ok: false, reason: 'too-large', what: 'link', size, limit: cap };
   const { key, payload } = intent.src;
-  const text = await unpack(payload, key === 'src', codec);
-  return text.ok ? { ok: true, key, source: text.text } : text;
+  const limit = limits.sourceBytes ?? SHARE_SOURCE_BYTES;
+  const text = await unpack(payload, key === 'src', codec, limit);
+  if (text.ok) return { ok: true, key, source: text.text };
+  return text.reason === 'too-large' ? { ok: false, reason: 'too-large', what: 'source', limit } : { ok: false, reason: text.reason };
 }
 
 async function unpack(
   payload: string,
   deflated: boolean,
-  codec?: DeflateCodec | null,
-): Promise<{ ok: true; text: string } | { ok: false; reason: 'bad-base64' | 'bad-deflate' | 'bad-utf8' | 'no-codec' }> {
+  codec: DeflateCodec | null | undefined,
+  limit: number,
+): Promise<{ ok: true; text: string } | { ok: false; reason: 'bad-base64' | 'bad-deflate' | 'bad-utf8' | 'no-codec' | 'too-large' }> {
   const bytes = fromBase64Url(payload);
   if (!bytes) return { ok: false, reason: 'bad-base64' };
 
@@ -328,11 +404,12 @@ async function unpack(
   if (deflated) {
     if (!codec) return { ok: false, reason: 'no-codec' };
     try {
-      utf8 = await codec.inflateRaw(bytes);
+      utf8 = await codec.inflateRaw(bytes, limit);
     } catch {
       return { ok: false, reason: 'bad-deflate' };
     }
   }
+  if (utf8.length > limit) return { ok: false, reason: 'too-large' };
   try {
     // `fatal` is what turns invalid UTF-8 into a value instead of U+FFFD soup.
     return { ok: true, text: new TextDecoder('utf-8', { fatal: true }).decode(utf8) };
@@ -349,7 +426,7 @@ async function unpack(
 export async function decodeShareImages(hash: string, codec?: DeflateCodec | null): Promise<ImageDecodeResult> {
   const { img } = readHash(hash);
   if (!img) return { ok: false, reason: 'no-key' };
-  const text = await unpack(img.payload, img.key === 'img', codec);
+  const text = await unpack(img.payload, img.key === 'img', codec, SHARE_IMAGE_BYTES);
   if (!text.ok) return text;
   let raw: unknown;
   try {

@@ -214,6 +214,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
         'circ_request_truth_table',
         'circ_get_truth_table',
         'circ_set_workbench_settings',
+        'circ_set_module_face',
         'circ_set_view',
         'circ_highlight',
         'circ_export_source',
@@ -598,7 +599,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
   }));
 
   test('settings retain Compile, Simulation and Editor while each view owns its controls', () => drive((doc) => {
-    expect(Array.from(doc.querySelectorAll('.pg-settings legend'), (e) => e.textContent)).toEqual(['Compile', 'Simulation', 'Editor']);
+    expect(Array.from(doc.querySelectorAll('.pg-settings legend'), (e) => e.textContent)).toEqual(['Compile', 'Simulation', 'Chip faces', 'Editor']);
     expect(Array.from(doc.querySelectorAll('.pg-settings [data-setting]'), (e) => e.getAttribute('data-setting'))).toEqual(['warningsAsErrors', 'engine', 'engine']);
     // The event engine is the default.
     expect((doc.querySelector('#pg-engine-event') as unknown as HTMLInputElement).checked).toBe(true);

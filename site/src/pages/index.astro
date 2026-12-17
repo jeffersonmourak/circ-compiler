@@ -5,6 +5,7 @@ import LiveCanvas from '../components/LiveCanvas.astro';
 import OpenInPlayground from '../components/OpenInPlayground.astro';
 import { url } from '../utils/url.ts';
 import { examples } from '../content/examples.ts';
+import { cardFaces } from '../utils/module-faces.ts';
 import { tileMeta, tileMetaLabel } from '../scripts/tile-meta.ts';
 
 const heroSource = `// half_adder.circ
@@ -122,7 +123,7 @@ const tiles = [
   <section class="home-section home-gallery">
     <div class="home-gallery-head"><span class="home-kicker">From the gallery</span><a class="home-gallery-all" href={url('/gallery')}>All examples &rarr;</a></div>
     <div class="home-tiles">{tiles.map(tile => <a class="home-tile" href={`${url('/gallery')}#${tile.slug}`}>
-      <LiveCanvas wasm={tile.wasm} memory={tile.example.memory} cell={tile.cell} thumbnail autoRun />
+      <LiveCanvas wasm={tile.wasm} memory={tile.example.memory} faces={cardFaces(tile.example.source, tile.example.faces)} cell={tile.cell} thumbnail autoRun />
       <div class="home-tile-body">
         <div class="home-tile-row"><span class="home-tile-name">{tile.slug}</span><span class="home-tile-meta">{tile.meta}</span></div>
         <p class="home-tile-lede">{tile.lede}</p>

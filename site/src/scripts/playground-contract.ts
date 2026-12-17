@@ -55,6 +55,7 @@ export type AgentErrorCode =
   | 'TRUTH_TOO_LARGE'
   | 'TRUTH_NEEDS_SESSION'
   | 'WORKBENCH_CONFLICT'
+  | 'FACE_CONFLICT'
   | 'HIGHLIGHT_NOT_FOUND'
   | 'EXPORT_UNAVAILABLE'
   | 'SHARE_TOO_LARGE'
@@ -251,6 +252,19 @@ export interface SetMemoryPreloadResult extends WorkspaceChangeResult {
   imageRevision: Revision; owner: { projectId: string; file: string; declaration: string };
   image: { present: boolean; hex: string | null; words: number | null }; liveApplication: PreloadApplicationSummary;
 }
+/** One module file's chip face, as the page holds it for the active project. */
+export interface ModuleFaceStatus {
+  file: string; face: string; ports: Record<string, string>; options: Record<string, string | number>; shown: boolean;
+  /** `problem`: the face cannot bind to the module's ports, and `problem` says why. */
+  state: 'shown' | 'hidden' | 'problem'; problem: string | null;
+}
+export interface ModuleFacesStatus { revision: Revision; available: string[]; modules: ModuleFaceStatus[]; }
+export interface SetModuleFaceInput {
+  projectId: string; expectedTargetEpoch: Revision; expectedFacesRevision: Revision; file: string;
+  /** A face name, or null to remove the file's face. */
+  face: string | null; ports?: Record<string, string>; options?: Record<string, string | number>; shown?: boolean;
+}
+export interface SetModuleFaceResult { facesRevision: Revision; owner: { projectId: string; file: string }; module: ModuleFaceStatus | null; }
 export interface VerificationImage { memory: string; hex: string; }
 export type VerificationAction =
   | { kind: 'drive'; pin: string; value: string; defined?: string }
@@ -442,7 +456,7 @@ export interface PlaygroundStatus {
   simulation?: SessionStatus;
   operationIds?: Record<OperationKind, OperationId | null>;
   compilerTransport?: { state: 'not_started' | 'starting' | 'available' | 'failed'; failure: string | null };
-  configuration?: { compile: CompileSettingsStatus; workbench: { revision: Revision; previewOptionsRevision: Revision; truthOptionsRevision: Revision }; presentationRevision: Revision };
+  configuration?: { compile: CompileSettingsStatus; workbench: { revision: Revision; previewOptionsRevision: Revision; truthOptionsRevision: Revision; faces: ModuleFacesStatus }; presentationRevision: Revision };
   persistence: { enabled: boolean };
   agentAccess: {
     pageRegistry: 'available';
@@ -480,6 +494,7 @@ export interface PlaygroundController extends ObservationMethods {
   requestTruthTable(input: { projectId: string; expectedSourceRevision: Revision; expectedTargetEpoch: Revision; expectedTruthOptionsRevision: Revision; expectedImageRevision: Revision; expectedArtifactId?: ArtifactId; expectedSessionId?: SessionId; expectedLiveStateRevision?: Revision }): DomainResult<InspectionTicket>;
   getTruthTable(input: { operationId: OperationId; cursor?: string; limit?: number }): DomainResult<TruthPage>;
   setWorkbenchSettings(input: { projectId: string; expectedTargetEpoch: Revision; expectedWorkbenchSettingsRevision: Revision; values: { expandMacros?: boolean; expandDisplay?: boolean; valueFormat?: 'binary' | 'hex' | 'decimal'; truthTableCap?: number; editor?: { wrapLines?: boolean; fontSize?: number; tabSize?: number } } }): DomainResult<WorkspaceChangeResult>;
+  setModuleFace(input: SetModuleFaceInput): DomainResult<SetModuleFaceResult>;
   setView(input: { expectedPresentationRevision: Revision; view?: 'schematic' | 'live' | 'truth'; dataOpen?: boolean }): DomainResult<{ view: 'schematic' | 'live' | 'truth'; dataOpen: boolean; presentationRevision: Revision; operationIds: Partial<Record<OperationKind, OperationId>>; persistence: PersistenceReceipt }>;
   highlight(input: { expectedTargetEpoch: Revision; expectedSourceRevision: Revision; expectedArtifactId: ArtifactId | null; declaration: { name: string; kind: string } | null }): DomainResult<{ declaration: { name: string; kind: string } | null; surfaces: { source: boolean; canvas: boolean; truth: boolean } }>;
   exportSource(input: { projectId: string; expectedSourceRevision: Revision; expectedTargetEpoch: Revision; format?: 'combined' | 'files'; cursor?: string; maxCodeUnits?: number }): DomainResult<TextExportPage>;

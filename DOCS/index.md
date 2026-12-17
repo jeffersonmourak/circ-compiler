@@ -31,6 +31,7 @@ output out(in=inv.out)
 | [preview.md](preview.md)                     | `circ-compile --preview`: ASCII circuit schematic rendering             |
 | [logisim-import.md](logisim-import.md)       | Mapping Logisim `ROM`/`RAM` components onto `rom`/`ram`                 |
 | [benchmark.md](benchmark.md)                 | `zig build bench`: engine regression gate, counters, golden workflow    |
+| [chip-faces.md](chip-faces.md)               | Chip faces on the playground's Live canvas: the three faces, the port map, share links |
 | [agent-playground.md](agent-playground.md)   | Browser-agent playground setup, tool contract, limits, and compatibility evidence |
 | [dev-playground.md](dev-playground.md)       | `tools/playground`: the playground over a directory on disk, with the compiler rebuilt from the working tree |
 | [Agent-driven playground archive](archive/plan-agent-driven-playground.md) | WebMCP implementation, project handoff, client evidence, and deferred acceptance checks |

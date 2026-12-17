@@ -7,7 +7,8 @@ import { resolve } from 'node:path';
 import { inflateRawSync, deflateRawSync } from 'node:zlib';
 import { SAP1_FRAGMENT } from '../src/content/sap1-link.ts';
 import { callOp, instantiateLibcirc } from '../src/scripts/libcirc-abi.ts';
-import { SHARE_CAP, decodeShare, decodeShareImages, decodeShareUi, readHash, type DeflateCodec } from '../src/utils/share-link.ts';
+import { decodeShareFaces } from '../src/utils/module-faces.ts';
+import { SHARE_CAP, decodeShare, decodeShareImages, decodeShareUi, readHash, shareChars, type DeflateCodec } from '../src/utils/share-link.ts';
 import { requestFor, splitFiles } from '../src/utils/split-files.ts';
 
 const codec: DeflateCodec = {
@@ -20,11 +21,21 @@ describe('the /sap1 link', () => {
   test('fits in a link', () => {
     const intent = readHash(SAP1_FRAGMENT);
     expect(intent.unknown).toBeUndefined();
-    expect(intent.src!.payload.length + intent.img!.payload.length + intent.ui!.length).toBeLessThanOrEqual(SHARE_CAP);
+    expect(shareChars(intent)).toBeLessThanOrEqual(SHARE_CAP);
   });
 
   test('opens the panels a visitor needs, on the compiled engine: Data in decimal, and Clock on the clock pin at 200 Hz', () => {
     expect(decodeShareUi(readHash(SAP1_FRAGMENT).ui)).toEqual({ view: 'live', data: true, base: 'decimal', clock: true, pin: 'clock', hz: 200, engine: 'compiled' });
+  });
+
+  test('draws the output register as a decimal number readout reading q', async () => {
+    expect(SAP1_FRAGMENT.endsWith('&face=output_register.circ:number,value~q')).toBe(true);
+    expect(decodeShareFaces(readHash(SAP1_FRAGMENT).face)).toEqual({ 'output_register.circ': { face: 'number', ports: { value: 'q' } } });
+    // The module is in the link, and has the port the face reads.
+    const decoded = await decodeShare(SAP1_FRAGMENT, codec);
+    if (!decoded.ok) throw new Error(decoded.reason);
+    const register = splitFiles(decoded.source).find((f) => f.name === 'output_register.circ');
+    expect(register?.body).toContain('output[8] q(');
   });
 
   test('opens as the computer, root last, with the count program in the ram', async () => {

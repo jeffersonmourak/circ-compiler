@@ -874,7 +874,21 @@ function nsChipPart(args, body) {
  * header, the instance name in the body, and each port's name beside its pin. The header is what separates
  * "a box I wrote" from the gate family at a glance.
  */
-function nsUserSubcircuit(ctx, t, cell, c) {
+function nsUserSubcircuit(ctx, t, cell, c, _dots, args) {
+  // A chip that shows a face (circ-renderer's `faces`): the shell with no
+  // header band and no names, and the face inside it.
+  if (args?.face?.shown) {
+    const inset = NS_INSET * cell, m = cell * 0.3;
+    ctx.fillStyle = t.surface;
+    ctx.strokeStyle = t.macro;
+    ctx.lineWidth = Math.max(1.75, cell * 0.1);
+    ctx.beginPath();
+    ctx.roundRect(c.x * cell + inset, c.y * cell, c.width * cell - inset * 2, c.height * cell, cell * 0.18);
+    ctx.fill();
+    ctx.stroke();
+    args.face.draw({ x: c.x * cell + inset + m, y: c.y * cell + m, width: c.width * cell - (inset + m) * 2, height: c.height * cell - m * 2 });
+    return;
+  }
   const { y0, h, bx, bw, head } = nsChip(ctx, t, cell, c);
   const subcircuit = c.kind.tag === 'subcircuit' ? c.kind.subcircuit : '';
   ctx.fillStyle = t.macro;
@@ -886,6 +900,73 @@ function nsUserSubcircuit(ctx, t, cell, c) {
   ctx.font = nsFont(cell, 500);
   ctx.fillText(c.name ?? '', bx + bw / 2, y0 + head + (h - head) / 2);
   nsPortNames(ctx, t, cell, c, bx, bw);
+  if (args?.face?.problem) nsFaceProblem(ctx, t, cell, c, args, bx, bw);
+}
+
+/** `text` broken at spaces into lines no wider than `max`, as `ctx` measures it. */
+export function wrapText(ctx, text, max) {
+  const lines = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > max) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/**
+ * A chip whose face cannot bind: the plain box, ringed, with the reason on a
+ * plate beneath it. The plate is never wider than the box, so it is on the
+ * canvas wherever the box is: the text takes the largest of four sizes at
+ * which it fits in two lines, and wraps further at the smallest. Its height
+ * on the screen is capped as well, so that zooming in does not push it past
+ * the padding under the last row. The canvas's own `drawProblem` centres one
+ * long line under the box, which a narrow chip at the edge of the grid
+ * cannot hold; it is asked for the ring alone.
+ */
+function nsFaceProblem(ctx, t, cell, c, args, bx, bw) {
+  const x0 = c.x * cell, y0 = c.y * cell, w = c.width * cell, h = c.height * cell;
+  const edge = cell * 0.1;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0 - edge, y0 - edge, w + edge * 2, h + edge * 2);
+  ctx.clip();
+  args.face.drawProblem();
+  ctx.restore();
+
+  const pad = cell * 0.4;
+  const font = (size) => `600 ${size}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+  let size = 0, lines = [];
+  for (const cells of [0.72, 0.6, 0.5, 0.42]) {
+    size = cell * cells;
+    ctx.font = font(size);
+    lines = wrapText(ctx, args.face.problem, bw - pad * 2);
+    if (lines.length <= 2) break;
+  }
+  // No more than 56 screen pixels of plate, whatever the zoom.
+  const tallest = 56 / ((args.scale ?? 1) * lines.length * 1.35);
+  if (size > tallest) size = tallest;
+  ctx.save();
+  ctx.font = font(size);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const lineH = size * 1.35;
+  const textW = Math.max(...lines.map((line) => ctx.measureText(line).width));
+  const plateW = Math.min(bw, textW + pad * 2);
+  const plateH = lineH * lines.length;
+  const cx = bx + bw / 2;
+  const top = y0 + h + cell * 0.12;
+  ctx.fillStyle = t.faceProblem ?? '#e03131';
+  ctx.beginPath();
+  ctx.roundRect(cx - plateW / 2, top, plateW, plateH, Math.min(lineH / 2, cell * 0.4));
+  ctx.fill();
+  ctx.fillStyle = t.faceProblemText ?? '#ffffff';
+  lines.forEach((line, i) => ctx.fillText(line, cx, top + lineH * (i + 0.5), plateW - pad));
+  ctx.restore();
 }
 
 /**

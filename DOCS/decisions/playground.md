@@ -142,7 +142,7 @@ The entries below record the decisions of the playground-v2 initiative (the site
 
 ### A share link carries the source in the fragment, under two keys
 
-**Decision.** Sharing is a URL fragment and nothing else — no service, no network, no shortener. `#src=` carries deflate-raw plus base64url; `#src0=` carries plain base64url for a browser with no `CompressionStream`. Past 8192 characters of payload the Share button refuses the link and copies the raw source instead, naming both the count and the limit. The codec is injected rather than reached for, so both paths are driven by tests even though both compression globals are absent under bun. Nothing in the codec throws: every malformed fragment — bad alphabet, bad deflate, invalid UTF-8, a share key with no codec to read it — comes back as a value, because a fragment is something a stranger can hand you.
+**Decision.** Sharing is a URL fragment and nothing else — no service, no network, no shortener. `#src=` carries deflate-raw plus base64url; `#src0=` carries plain base64url for a browser with no `CompressionStream`. Past 16,384 characters of payload the Share button refuses the link and copies the raw source instead, naming both the count and the limit. The codec is injected rather than reached for, so both paths are driven by tests even though both compression globals are absent under bun. Nothing in the codec throws: every malformed fragment — bad alphabet, bad deflate, invalid UTF-8, a share key with no codec to read it — comes back as a value, because a fragment is something a stranger can hand you.
 
 **Rationale.** The fragment never leaves the browser, which is what lets the page keep its "nothing leaves the page" promise while still being shareable. Two keys rather than a version byte means the reader's browser picks the one it can read, and an old link keeps working when the codec changes. Measured over all 17 shipped sources, deflate is the shorter key every time and the largest lands at 390 characters, so nothing shipped comes close to the cap.
 
@@ -150,7 +150,7 @@ The entries below record the decisions of the playground-v2 initiative (the site
 
 ### A share link records the panels its sharer had open
 
-**Decision.** Share writes a third key, `&ui=`, after the source and the kept images: a comma-separated list in plain text, as in `&ui=live,data,dec,clock,pin:clock,hz:200`. The tokens are the selected tab (`schematic`, `live` or `truth`), `data`, the Data panel's value base (`hex`, `bin` or `dec`, written only with `data`), `clock`, `drawer` for the console and memory drawer, `pin:<name>` and `hz:<number>` for the Clock panel's pin and frequency. The value counts toward the 8192 cap with the source and the images. Share omits the key when nothing is open on the Live tab, so that link is the link it always was, and a link without the key opens as it always has. Opening a link applies each token as a click on its button would, and saves what a click saves. A token only opens: no link closes a panel, and no link starts the clock. A token that is unknown or malformed, a pin the circuit lacks, and a frequency outside the Clock panel's range are each dropped alone, without a message. The agent's `circ_create_share_link` writes the same key.
+**Decision.** Share writes a third key, `&ui=`, after the source and the kept images: a comma-separated list in plain text, as in `&ui=live,data,dec,clock,pin:clock,hz:200`. The tokens are the selected tab (`schematic`, `live` or `truth`), `data`, the Data panel's value base (`hex`, `bin` or `dec`, written only with `data`), `clock`, `drawer` for the console and memory drawer, `pin:<name>` and `hz:<number>` for the Clock panel's pin and frequency. The value counts toward the 16,384 cap with the source and the images. Share omits the key when nothing is open on the Live tab, so that link is the link it always was, and a link without the key opens as it always has. Opening a link applies each token as a click on its button would, and saves what a click saves. A token only opens: no link closes a panel, and no link starts the clock. A token that is unknown or malformed, a pin the circuit lacks, and a frequency outside the Clock panel's range are each dropped alone, without a message. The agent's `circ_create_share_link` writes the same key.
 
 **Rationale.** A circuit that needs the Data panel to be read, as the SAP-1 does, was shared without it, and a visitor had to find the button. The sharer knows which panels the circuit needs, so the link carries the sharer's choice and the page opens nothing by default. Plain text keeps the key readable and editable by hand, and costs 36 characters for the example above. Zoom and pan stay out: they depend on the visitor's window. The value base is the visitor's own setting, and a link changes it as a click on the panel's own button would: a count is read in decimal, and the sharer knows that.
 
@@ -442,3 +442,64 @@ The entries below record the decisions of the playground-v2 initiative (the site
 **Rationale.** A terminal under a different program is a different terminal; a log that carried one circuit's pins into another's would read as one session that never was. Within a project the reader is still working on the same circuit, and the log of their edits is worth keeping.
 
 **Alternatives.** Clearing on every recompile (the history of a debugging session gone with each keystroke); keeping everything (the human's review found it read as one long session).
+
+### A face is attached to a module file, beside the project
+
+**Decision.** A chip face is stored in the playground envelope as `moduleFaces`, keyed by project and file with the key kept images use (`sourceImageKey`). Each entry holds the face name, an optional port map, options, and `off`. Nothing is written into the `.circ` source or the artifact. `site/src/utils/module-faces.ts` owns the shape and `site/src/scripts/chip-faces.ts` the section, the canvas hook and the agent operation. The three faces are the renderer's (`circ-renderer/faces`), chosen by name.
+
+**Rationale.** A face is a way of looking at a module, not a fact about the circuit: the same file compiles to the same bytes with or without one. Keying by file makes every chip of a module agree and lets the face follow the file through duplicate, fork, rename and delete by the path kept images already take.
+
+**Alternatives.** A pragma or comment in the source (the language would carry a rendering concern, and every tool would have to skip it); binding by instance (two chips of one module could disagree, and a face would be lost when an instance is renamed); a separate storage key (a second thing to migrate and trim).
+
+**Known remainder.** A face on a nested module is not visible yet: the Live canvas collapses a module instantiated by the entry file and does not draw what is inside it. A screen backed by a memory and a face drawn by the reader's code are not built; the entry's `options` and the face name are open so that either can be added without a new shape.
+
+### Face on and off is one switch per module
+
+**Decision.** `off` belongs to the file's entry. The Show control in the Chip faces section and a double-click on any chip of the module both set it, and every chip of the module follows through `setFaceShown`. A face that is off stays attached on the canvas, hidden, so that a double-click brings it back.
+
+**Rationale.** A double-click is not discoverable, so the section needs a control, and the two must be one switch or they will disagree. The renderer toggles one chip; the stored state is per file; the controller reconciles them after every layout.
+
+**Alternatives.** Per-chip state (nowhere to store it that survives a recompile, since chip ids are layout ids); detaching on off (the double-click could not turn it back on).
+
+### The face key of a share link is plain text
+
+**Decision.** A Share link carries faces as `&face=<file>:<face>[,<token>…][;…]`, where a token is `<face port>~<module port>`, `<option>=<value>` or `off`. Files and tokens are sorted, file names are percent-encoded, and an option at its default is omitted. The text counts toward the 16,384-character cap. An empty text adds no key, so a link with no faces is byte-identical to the link made before faces existed. The decoder ignores an unknown face, file, port or option and never fails the link.
+
+**Rationale.** The text is short enough that compression would lengthen it, and a reader can write it by hand. Sorting and omitting defaults make one project yield one link. Ignoring the unknown lets a link made by a later build open in an earlier one.
+
+**Alternatives.** Folding faces into the compressed source payload (changes every existing link's bytes and hides the faces from a reader); JSON in the fragment (three times the characters after encoding); an error for an unknown face (a link would stop opening when a face is renamed).
+
+### Content declares faces by file; a reader's choice overrides them
+
+**Decision.** An example or tour step may carry `faces`, keyed by file name. The playground uses them as defaults for that project, and a fork copies them. A reader who removes a content face stores the entry `{ face: 'none' }`, which holds the default off. A docs live card receives its faces keyed by import name (`cardFaces`), since a card has no project.
+
+**Rationale.** A shipped example must be able to show a display with no stored state, and the reader must still be able to take it off; without the marker the default would return on the next read.
+
+**Alternatives.** Seeding the store on first open (a write on a read, and the content could never change the face afterwards).
+
+### The site's chip skin draws the face inside a plain shell
+
+**Decision.** `circ-skins.mjs` draws a chip that shows a face as its outline with no header band, instance name or port names, and hands the inner rectangle to the face.
+
+**Rationale.** The renderer's default skin does this for its own chip; the site overrides that skin, so it must do the same or the header band is painted across the display.
+
+**Alternatives.** Drawing the face under the header (the display is cut off and the box is no smaller).
+
+### A face that cannot bind keeps the plain box, and its message stays under it
+
+**Decision.** A chip whose face cannot bind is laid out as if it had no face. The site's skin asks the canvas for the ring alone (`drawProblem`, clipped to the box) and writes the reason itself on a plate beneath the box, wrapped to the box's width and capped at 56 screen pixels of height. After any face change that does not come from a double-click on a chip, the page fits the circuit again; a double-click keeps the reader's view unless they have not moved it.
+
+**Rationale.** The canvas centres the reason on one line under the box. The grid has no margin beyond its last chip, so a narrow chip in the last column lost the end of its message off the canvas. The box is always on the grid, so a plate no wider than the box is too. A change made in the settings can resize a chip the reader is not looking at, and the old view was fitted to a grid that no longer exists.
+
+**Alternatives.** Changing the canvas's own plate in circ-renderer (the right home, and a follow-up: it needs a renderer release and a pin bump); widening the chip to hold the message (the box would no longer be its plain size); refitting after a double-click too (the view would jump under the reader's pointer).
+
+### The share link cap is 16,384 characters, and it is checked on arrival too
+
+**Decision.** `SHARE_CAP` is 16,384, up from 8192. `decodeShare` refuses a fragment whose payload (source, images, panels and faces, the sum `encodeShare` counts) is longer than the cap, before decoding any of it, and refuses a source that unpacks to more than 32 KiB, the store's `MAX_SOURCE_BYTES`. Inflation stops one chunk past that bound; memory images stop at 4 MiB. Either refusal is `too-large`, and the page says so in the banner over the editor, as an alert that stays until dismissed, naming the size and the limit and what is open instead. Nothing about the format changes.
+
+**Rationale.** Nothing recorded a reason for 8192, and the SAP-1 sat 190 characters under it. A fragment never reaches a server, so the limits that matter are the page's own: the store keeps 32 KiB of source per project, which is about 12,500 characters at the SAP-1's ratio, and `circ_create_share_link` returns the URL inside a 32 KiB tool result. 16,384 covers every project the store keeps and fits the result. The decoder had no bound at all: a short link could inflate without limit, and a source over the store's limit opened with only a line in the status bar. A reader who follows a link and sees another project must be told why.
+
+**Alternatives.** 32,768 (the URL would not fit the agent result); bounding only the encoder (the unbounded inflate stays); following the lifted limits of the dev playground (the bound must stay finite, and a link should open the same everywhere); a status-line note alone (the reader sees a project they did not ask for and nothing that says why).
+
+**Compatibility.** Every link the Share button has made is under the old cap, so every one still opens, byte for byte. A longer link made by this build also opens on a build that predates it, whose decoder has no cap.
+
