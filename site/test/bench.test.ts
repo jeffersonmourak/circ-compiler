@@ -46,8 +46,8 @@ describe('the pin filter', () => {
 
   test('the count is said only while a filter is on', () => {
     expect(filterSummary(12, 12, '')).toBe('');
-    expect(filterSummary(3, 12, 'a')).toBe('3 of 12 pins');
-    expect(filterSummary(1, 1, 'a')).toBe('1 of 1 pin');
+    expect(filterSummary(3, 12, 'a')).toBe('3 of 12');
+    expect(filterSummary(1, 1, 'a')).toBe('1 of 1');
     expect(filterSummary(0, 12, ' zz ')).toBe('No pin matches “zz”.');
   });
 });

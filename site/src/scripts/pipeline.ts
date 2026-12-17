@@ -159,8 +159,8 @@ export function statusFor(input: StatusInput): StatusView {
     kind: 'live',
     label: 'Live',
     detail: join(
-      input.artifactBytes === null ? '' : formatBytes(input.artifactBytes),
-      input.warnings > 0 ? plural(input.warnings, 'warning') : '',
+      input.artifactBytes === null ? '' : 'compiled',
+      input.warnings > 0 ? plural(input.warnings, 'warning') : input.artifactBytes === null ? '' : '0 problems',
       staleHint(input.stale),
     ),
   };

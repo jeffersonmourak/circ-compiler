@@ -12,6 +12,7 @@
 
 import type { AgentError, AgentErrorCode, DomainResult, ModuleFaceStatus, ModuleFacesStatus, SetModuleFaceInput, SetModuleFaceResult } from './playground-contract.ts';
 import { PLAYGROUND_DIR } from '../utils/split-files.ts';
+import { iconMarkup } from './icons.ts';
 import {
   FACE_CHOICES, attachmentOf, bindingProblem, encodeShareFaces, faceChoice, facesOf, normalizeFaceEntry, normalizeOption, setFace,
   type FaceEntry, type FacesDraft, type ModuleFaces, type ModulePorts,
@@ -248,28 +249,32 @@ export class ChipFaces {
 
     const body = root.querySelector<HTMLElement>('[data-faces-body]') ?? root.appendChild(document.createElement('div'));
     body.dataset.facesBody = '';
-    body.style.cssText = 'grid-column: 1 / 3; display: flex; flex-direction: column; gap: 0.5rem;';
+    body.className = 'pg-faces-body';
     body.replaceChildren();
 
     if (rows.length === 0) {
       body.appendChild(hint('This project has one file. A face goes on a module: a file that another file imports.'));
       return;
     }
-    body.appendChild(hint('A module drawn as a chip on the Live canvas can show a display in place of its box. Double-click the chip to switch its face off and on.'));
     for (const row of rows) body.appendChild(this.rowFor(row));
+    body.appendChild(hint('Double-click a chip on the Live canvas to switch its face off and on.'));
   }
 
   private rowFor(row: { file: string; entry: FaceEntry | null; ports: ModulePorts | null; problem: string | null }): HTMLElement {
     const { file, entry } = row;
     const el = document.createElement('div');
+    el.className = 'pg-face';
     el.dataset.faceFile = file;
-    el.style.cssText = 'display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.75rem;';
 
+    const head = document.createElement('div');
+    head.className = 'pg-face-head';
     const name = document.createElement('code');
     name.textContent = file;
-    el.appendChild(name);
+    head.appendChild(name);
+    el.appendChild(head);
 
     const pick = document.createElement('select');
+    pick.className = 'pg-field';
     pick.dataset.faceField = 'face';
     pick.setAttribute('aria-label', `Face for ${file}`);
     pick.appendChild(option('No face', ''));
@@ -277,59 +282,91 @@ export class ChipFaces {
     // A face a later build knows: keep it selectable, so it is not lost.
     if (entry && !faceChoice(entry.face)) pick.appendChild(option(entry.face, entry.face));
     pick.value = entry?.face ?? '';
-    el.appendChild(pick);
+    el.appendChild(selectBox(pick));
 
     const choice = entry ? faceChoice(entry.face) : null;
     if (entry && choice) {
       const shown = document.createElement('input');
       shown.type = 'checkbox';
+      shown.className = 'pg-check';
       shown.checked = !entry.off;
       shown.dataset.faceField = 'shown';
-      el.appendChild(labelled('Show the face', shown, true));
+      shown.setAttribute('aria-label', `Show the face of ${file}`);
+      const show = labelled('Show', shown, true);
+      show.className = 'pg-face-show';
+      head.appendChild(show);
 
-      const listId = `pg-face-ports-${file.replace(/[^A-Za-z0-9_-]/g, '_')}`;
-      const list = document.createElement('datalist');
-      list.id = listId;
-      for (const p of [...(row.ports?.inputs ?? []), ...(row.ports?.outputs ?? [])]) list.appendChild(option(`${p.name}[${p.width}]`, p.name));
-      el.appendChild(list);
+      const known = [...(row.ports?.inputs ?? []), ...(row.ports?.outputs ?? [])];
       for (const spec of choice.face.ports) {
-        const input = document.createElement('input');
-        input.type = 'text';
-        input.size = 10;
-        input.placeholder = spec.name;
-        input.value = entry.ports?.[spec.name] ?? '';
+        const current = entry.ports?.[spec.name] ?? '';
+        const input = document.createElement('select');
+        input.className = 'pg-field';
+        input.appendChild(option(spec.optional ? 'none' : 'choose…', ''));
+        for (const p of known) input.appendChild(option(`${p.name}[${p.width}]`, p.name));
+        // A port the analysis no longer lists stays selectable, so it is not lost.
+        if (current !== '' && !known.some((p) => p.name === current)) input.appendChild(option(current, current));
+        input.value = current;
         input.dataset.faceField = 'port';
         input.dataset.facePort = spec.name;
-        input.setAttribute('list', listId);
-        input.spellcheck = false;
-        el.appendChild(labelled(`${spec.name}${spec.optional ? ' (optional)' : ''} reads`, input));
+        if (current === '' && !spec.optional) input.setAttribute('aria-invalid', 'true');
+        const line = labelled(`${spec.name}${spec.optional ? ' (optional)' : ''} reads`, selectBox(input));
+        line.className = 'pg-face-line';
+        el.appendChild(line);
       }
       for (const spec of choice.options) {
-        let control: HTMLInputElement | HTMLSelectElement;
+        const line = document.createElement('div');
+        line.className = 'pg-face-line';
+        const text = document.createElement('span');
+        text.textContent = spec.label;
+        line.appendChild(text);
         if (spec.kind === 'choice') {
-          control = document.createElement('select');
-          for (const v of spec.values!) control.appendChild(option(v, v));
-          control.value = String(entry.options?.[spec.key] ?? spec.values![0]);
+          // A few named values: a segmented control, one radio a value.
+          const value = String(entry.options?.[spec.key] ?? spec.values![0]);
+          const group = document.createElement('span');
+          group.className = 'pg-seg pg-seg-small';
+          group.setAttribute('role', 'radiogroup');
+          group.setAttribute('aria-label', `${spec.label} of ${file}`);
+          for (const v of spec.values!) {
+            const radio = document.createElement('input');
+            radio.type = 'radio';
+            radio.name = `pg-face-${file}-${spec.key}`;
+            radio.value = v;
+            radio.checked = v === value;
+            radio.setAttribute('aria-label', v);
+            radio.dataset.faceField = 'option';
+            radio.dataset.faceOption = spec.key;
+            const item = document.createElement('label');
+            const word = document.createElement('span');
+            word.textContent = v;
+            item.append(radio, word);
+            group.appendChild(item);
+          }
+          line.appendChild(group);
         } else {
-          control = document.createElement('input');
+          const control = document.createElement('input');
           control.type = 'number';
+          control.className = 'pg-field pg-field-number';
           control.min = String(spec.min);
           control.max = String(spec.max);
           control.placeholder = 'auto';
           control.value = entry.options?.[spec.key] === undefined ? '' : String(entry.options[spec.key]);
+          control.setAttribute('aria-label', `${spec.label} of ${file}`);
+          control.dataset.faceField = 'option';
+          control.dataset.faceOption = spec.key;
+          line.appendChild(control);
         }
-        control.dataset.faceField = 'option';
-        control.dataset.faceOption = spec.key;
-        el.appendChild(labelled(spec.label, control));
+        el.appendChild(line);
       }
     }
     if (row.problem !== null) {
-      const problem = document.createElement('span');
-      problem.className = 'pg-rom-error';
+      const problem = document.createElement('p');
+      problem.className = 'pg-face-problem';
       problem.dataset.faceProblem = '';
       problem.setAttribute('role', 'status');
-      problem.style.flexBasis = '100%';
-      problem.textContent = `Cannot draw: ${row.problem}`;
+      problem.innerHTML = iconMarkup('warning');
+      const text = document.createElement('span');
+      text.textContent = `Cannot draw: ${row.problem}`;
+      problem.appendChild(text);
       el.appendChild(problem);
     }
     return el;
@@ -346,9 +383,13 @@ export class ChipFaces {
     // A different face reads different ports: its maps and options start over.
     if (!previous || previous.face !== face) return this.write(file, normalizeFaceEntry({ face }));
     const ports: Record<string, string> = {};
-    for (const input of row.querySelectorAll<HTMLInputElement>('[data-face-field="port"]')) ports[input.dataset.facePort!] = input.value.trim();
+    for (const input of row.querySelectorAll<HTMLSelectElement>('[data-face-field="port"]')) ports[input.dataset.facePort!] = input.value.trim();
     const options: Record<string, string> = {};
-    for (const control of row.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-face-field="option"]')) options[control.dataset.faceOption!] = control.value;
+    for (const control of row.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-face-field="option"]')) {
+      // A segmented control is one radio a value: only the chosen one speaks.
+      if (control.type === 'radio' && !(control as HTMLInputElement).checked) continue;
+      options[control.dataset.faceOption!] = control.value;
+    }
     const shown = row.querySelector<HTMLInputElement>('[data-face-field="shown"]');
     this.write(file, normalizeFaceEntry({ face, ports, options, off: shown && !shown.checked ? true : undefined }));
   }
@@ -360,6 +401,14 @@ function option(text: string, value: string): HTMLOptionElement {
   el.textContent = text;
   el.value = value;
   return el;
+}
+
+/** A select in the box that draws its chevron. */
+function selectBox(select: HTMLSelectElement): HTMLElement {
+  const box = document.createElement('span');
+  box.className = 'pg-select';
+  box.appendChild(select);
+  return box;
 }
 
 function hint(text: string): HTMLElement {

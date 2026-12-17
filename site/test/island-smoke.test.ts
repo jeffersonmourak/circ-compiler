@@ -169,7 +169,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
   test('the playground mounts its editor, tabs and workbench', async () => {
     const initialWindow = new Window();
     initialWindow.document.write(readFileSync(resolve(DIST, 'playground', 'index.html'), 'utf8'));
-    expect(initialWindow.document.querySelector('.pg-agent-activity')?.textContent).toBe('agent tools ready · no requests yet');
+    expect(initialWindow.document.querySelector('.pg-agent-activity')?.textContent).toBe('Agent tools ready · no requests yet');
     expect(initialWindow.document.querySelector('.pg-view-tab[aria-selected="true"]')?.getAttribute('data-view')).toBe('live');
     expect(initialWindow.document.querySelector('[data-view-panel="live"]')?.hasAttribute('hidden')).toBe(false);
     initialWindow.close();
@@ -235,7 +235,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     };
     expect(agentStatus.ok).toBe(true);
     expect(agentStatus.data?.project?.name).toBe((doc.querySelector('.pg-crumb-name')?.textContent ?? '').trim());
-    expect(agentStatus.data?.project?.entryFile).toBe(doc.querySelector('.pg-files [aria-selected="true"]')?.textContent?.trim() ?? '');
+    expect(agentStatus.data?.project?.entryFile).toBe(doc.querySelector('.pg-files [aria-selected="true"] .pg-file-name')?.textContent?.trim() ?? '');
     expect(agentStatus.data?.project?.fileCount).toBe(doc.querySelectorAll('.pg-files .pg-file').length);
     expect(agentStatus.data?.provenance.tracking).toBe('tracked');
     expect(agentStatus.data?.workspaceRevision).toMatch(/^.+:workspace:\d+$/);
@@ -284,7 +284,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       doc.querySelectorAll('.pg-switch-group .pg-switch-label'),
       (n) => (n as { textContent: string }).textContent,
     );
-    expect(groupRows).toEqual(['Tour', 'Examples', 'Mine']);
+    expect(groupRows).toEqual(['Mine', 'Tour', 'Examples']);
     expect(doc.querySelectorAll('.pg-switch-project').length).toBe(catalogue.length);
 
     // The default pick is open, revealed inside its group, and showing files.
@@ -299,12 +299,12 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     // The file strip over the editor lists the same files as the tree, in
     // order, with the open one selected; it is a switch, so it carries no
     // rename or delete of its own.
-    const strip = Array.from(doc.querySelectorAll('.pg-files .pg-file'), (b) => (b as { textContent: string }).textContent);
+    const strip = Array.from(doc.querySelectorAll('.pg-files .pg-file .pg-file-name'), (b) => (b as { textContent: string }).textContent);
     const treeFiles = Array.from(files, (r) => (r.querySelector('.pg-switch-label') as { textContent: string } | null)?.textContent ?? '');
     expect(strip).toEqual(treeFiles);
     expect(doc.querySelectorAll('.pg-files .pg-file[aria-selected="true"]')).toHaveLength(1);
     expect(doc.querySelectorAll('.pg-files .pg-switch-action')).toHaveLength(0);
-    expect(doc.querySelector('.pg-files .pg-file-add')?.textContent).toBe('+ file');
+    expect(doc.querySelector('.pg-files .pg-file-add')?.getAttribute('aria-label')).toBe('New file');
 
     // A roving tabindex, so the whole tree is one tab stop rather than 22.
     const stops = Array.from(doc.querySelectorAll('.pg-switch-row')).filter(
@@ -325,11 +325,11 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(doc.querySelector('.pg-term-line .pg-footer-counts-text')?.textContent).toBe('0 errors · 0 warnings');
     expect(doc.querySelector('.pg-footer-counts')?.getAttribute('data-severity')).toBe('none');
     // No analysis lands in this harness, so the stats are the lines alone.
-    expect(doc.querySelector('.pg-drawer .pg-footer-stats')?.textContent).toMatch(/^\d+ lines?$/);
+    expect(doc.querySelector('.pg-editor-foot .pg-footer-stats')?.textContent).toMatch(/^\d+ lines?$/);
     expect(doc.querySelector('.pg-drawer')?.getAttribute('data-tab')).toBe('console');
     expect(doc.querySelector('.pg-problems')?.hasAttribute('hidden')).toBe(true);
     expect(doc.querySelector('.pg-problems .pg-diag')).not.toBeNull();
-    expect(Array.from(doc.querySelectorAll('.pg-rail-btn'), (b) => b.textContent?.trim())).toEqual(['Library', 'Agent', 'Settings', 'Docs', 'Gallery']);
+    expect(Array.from(doc.querySelectorAll('.pg-rail-btn'), (b) => b.textContent?.trim())).toEqual(['Download .wasm', 'Library', 'Agent', 'Settings', 'Theme', 'Docs', 'Gallery']);
     expect(doc.querySelector('.pg-side')?.hasAttribute('hidden')).toBe(true);
     expect(doc.querySelector('.pg-side [data-side-panel="settings"] .pg-settings')).not.toBeNull();
     expect(doc.querySelector('.pg-side [data-side-panel="agent"] .pg-connect-agent')).not.toBeNull();
@@ -350,11 +350,11 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(Array.from(doc.querySelectorAll('.pg-drawer-tab'), (b) => b.getAttribute('data-drawer-tab'))).toEqual(['console', 'problems']);
     expect(doc.querySelector('.pg-console-tab')?.textContent).toBe('Console');
     expect(doc.querySelector('.pg-console-caret')).not.toBeNull();
-    // The memory tab exists in the markup but is hidden: the default pick
-    // declares no rom or ram, and a permanently empty tab is a worse answer
-    // than no tab. Its panel ships hidden with it.
-    expect(doc.querySelector('.pg-bench-section[data-bench="memory"]')?.hasAttribute('hidden')).toBe(true);
-    expect(doc.querySelector('.pg-bench-tab[data-bench-tab="memory"]')?.hasAttribute('hidden')).toBe(true);
+    // The memory tab is always there: the default pick declares no rom or
+    // ram, and the section says so rather than vanishing.
+    expect(doc.querySelector('.pg-bench-section[data-bench="memory"]')?.hasAttribute('hidden')).toBe(false);
+    expect(doc.querySelector('.pg-bench-tab[data-bench-tab="memory"]')?.hasAttribute('hidden')).toBe(false);
+    expect(doc.querySelector('.pg-mem-none')?.hasAttribute('hidden')).toBe(false);
     expect(doc.querySelector('.pg-bench .pg-drawer-mem')).not.toBeNull();
     expect(doc.querySelector('.pg-mem')?.textContent).toBe('');
     expect(doc.querySelector('.pg-footer .pg-mem')).toBeNull();
@@ -399,7 +399,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       doc.querySelectorAll('.pg-view-switch [role=tab]'),
       (b) => (b as unknown as { dataset: Record<string, string> }).dataset.view,
     );
-    expect(views).toEqual(['schematic', 'live', 'truth']);
+    expect(views).toEqual(['live', 'schematic', 'truth']);
     expect(doc.querySelector('.pg-view-tab[data-view="schematic"]')?.getAttribute('aria-selected')).toBe('true');
     expect(doc.querySelector('.pg-tabs')).toBeNull();
     expect(doc.querySelector('#pg-tab-tip-truth')).toBeNull();
@@ -413,7 +413,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     // The region wears the view, and the Schematic's size line starts empty.
     expect((doc.querySelector('.pg-output') as unknown as { dataset: Record<string, string> }).dataset.view).toBe('schematic');
     expect(doc.querySelector('.pg-size')?.textContent).toBe('0 × 0 chars');
-    expect(doc.querySelector('.pg-view-tools[data-for="schematic"] [data-copy="preview"]')).not.toBeNull();
+    expect(doc.querySelector('.pg-view-bar [data-for="schematic"][data-copy="preview"]')).not.toBeNull();
     expect(doc.querySelector('.pg-data-btn')?.getAttribute('aria-expanded')).toBe('false');
     // The Pins section of the Bench: a group in a column, not a dialog.
     expect(doc.querySelector('.pg-bench .pg-data-card')?.getAttribute('role')).toBe('group');
@@ -448,11 +448,11 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(doc.querySelector('.pg-nav .theme-toggle')).not.toBeNull();
     expect(doc.querySelector('.pg-statusline .pg-status-identity')).not.toBeNull();
     expect(doc.querySelector('.pg-statusline .signature .heart')).not.toBeNull();
-    expect(doc.querySelector('.pg-statusline .pg-agent-activity')?.textContent).toBe('agent active');
+    expect(doc.querySelector('.pg-statusline .pg-agent-activity')?.textContent).toBe('Agent active');
     expect(doc.querySelector('.pg-statusline .pg-agent-activity')?.getAttribute('data-state')).toBe('active');
     expect(doc.querySelector('.pg-statusline .pg-status[role="status"]')).not.toBeNull();
     // The banner lives inside the source pane, not among the frame's rows.
-    expect(doc.querySelector('.pg-editor > .pg-banner')).not.toBeNull();
+    expect(doc.querySelector('.pg-body > .pg-banner')).not.toBeNull();
 
     // The workbench furniture, and the body grid in order: the tree's card
     // first (hidden, and positioned out of the grid), then source, hairline,
@@ -464,7 +464,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       doc.querySelector('.pg-body')?.children ?? [],
       (c) => (c as { className: string }).className,
     );
-    expect(regions).toEqual(['pg-rail', 'pg-side', 'pg-editor', 'pg-splitter', 'pg-output', 'pg-bench-splitter', 'pg-bench']);
+    expect(regions).toEqual(['pg-banner', 'pg-rail', 'pg-side', 'pg-editor', 'pg-splitter', 'pg-output', 'pg-bench-splitter', 'pg-bench', 'pg-term']);
     expect(doc.querySelector('.pg-switch')?.hasAttribute('hidden')).toBe(true);
     expect(doc.querySelector('.pg-ws')).toBeNull();
     // The source column is the splitter, in pixels, at the design's default.
@@ -472,8 +472,8 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
   });
 
   test('the strip switches files and adds one', () => drive((doc) => {
-    const tabs = () => Array.from(doc.querySelectorAll('.pg-files .pg-file'), (b) => (b as { textContent: string }).textContent);
-    const selected = () => (doc.querySelector('.pg-files .pg-file[aria-selected="true"]') as { textContent: string } | null)?.textContent;
+    const tabs = () => Array.from(doc.querySelectorAll('.pg-files .pg-file .pg-file-name'), (b) => (b as { textContent: string }).textContent);
+    const selected = () => (doc.querySelector('.pg-files .pg-file[aria-selected="true"] .pg-file-name') as { textContent: string } | null)?.textContent;
     const before = tabs();
     // `+ file` adds a file before the root (the last file is the root) and
     // selects it; the tree shows the same file.
@@ -512,7 +512,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(panel('live').hasAttribute('hidden')).toBe(false);
     expect(panel('schematic').hasAttribute('hidden')).toBe(true);
     expect(panel('truth').hasAttribute('hidden')).toBe(true);
-    expect(doc.querySelector('.pg-hint')?.textContent).toBe('click a pin to toggle · hover a part to find it in the source');
+    expect(doc.querySelector('.pg-hint')?.textContent).toBe('Click a pin to toggle · hover a part to find it in the source');
     // Live exposes the terminal row.
     expect(doc.querySelector('.pg-term')?.hasAttribute('hidden')).toBe(false);
     expect(doc.querySelector('.pg-drawer')?.hasAttribute('hidden')).toBe(false);
@@ -520,8 +520,12 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     const stops = Array.from(doc.querySelectorAll('.pg-view-switch [role=tab]')).filter((b) => (b as unknown as { tabIndex: number }).tabIndex === 0);
     expect(stops).toHaveLength(1);
     press(view('live'), 'ArrowRight');
+    expect(view('schematic').getAttribute('aria-selected')).toBe('true');
+    press(view('schematic'), 'End');
     expect(view('truth').getAttribute('aria-selected')).toBe('true');
     press(view('truth'), 'Home');
+    expect(view('live').getAttribute('aria-selected')).toBe('true');
+    view('schematic').click();
     expect(view('schematic').getAttribute('aria-selected')).toBe('true');
     expect(doc.querySelector('.pg-hint')?.textContent).toBe('');
     // The bottom panel is under every view: its Problems are the source's.
@@ -605,10 +609,10 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
   }));
 
   test('settings retain Compile, Simulation and Editor while each view owns its controls', () => drive((doc) => {
-    expect(Array.from(doc.querySelectorAll('.pg-settings legend'), (e) => e.textContent)).toEqual(['Compile', 'Editor']);
+    expect(Array.from(doc.querySelectorAll('.pg-settings legend'), (e) => e.textContent)).toEqual(['Compile', 'Editor', 'Simulation']);
     expect(Array.from(doc.querySelectorAll('.pg-settings [data-setting]'), (e) => e.getAttribute('data-setting'))).toEqual(['warningsAsErrors']);
     // The engine and the chip faces are the session's, so the Bench has them.
-    expect(Array.from(doc.querySelectorAll('.pg-bench legend'), (e) => e.textContent)).toEqual(['Chip faces', 'Simulation']);
+    expect(Array.from(doc.querySelectorAll('.pg-bench .pg-bench-name'), (e) => e.textContent)).toEqual(['Pins', 'Clock', 'Memory', 'Faces', 'Engine']);
     expect(Array.from(doc.querySelectorAll('.pg-bench-section[data-bench="engine"] [data-setting]'), (e) => e.getAttribute('data-setting'))).toEqual(['engine', 'engine']);
     // The event engine is the default.
     expect((doc.querySelector('#pg-engine-event') as unknown as HTMLInputElement).checked).toBe(true);
@@ -747,8 +751,10 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       click('.pg-bench-tab[data-bench-tab="engine"]');
       expect(tab('engine').getAttribute('aria-current')).toBe('true');
       expect(tab('pins').hasAttribute('aria-current')).toBe(false);
-      // A hidden section's tab does nothing.
+      // Memory is always a tab, with or without a rom or ram.
       click('.pg-bench-tab[data-bench-tab="memory"]');
+      expect(tab('memory').getAttribute('aria-current')).toBe('true');
+      click('.pg-bench-tab[data-bench-tab="engine"]');
       expect(tab('engine').getAttribute('aria-current')).toBe('true');
 
       // A head folds its section, and the envelope remembers which.
@@ -791,7 +797,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       const all = shown();
       type('b');
       expect(shown()).toEqual(all.filter((n) => n!.includes('b')));
-      expect(doc.querySelector('.pg-bench-filter-count')!.textContent).toBe(`${shown().length} of ${all.length} pins`);
+      expect(doc.querySelector('.pg-bench-filter-count')!.textContent).toBe(`${shown().length} of ${all.length}`);
       type('zz');
       expect(shown()).toEqual([]);
       expect(doc.querySelector('.pg-bench-filter-count')!.textContent).toBe('No pin matches “zz”.');
@@ -1042,7 +1048,8 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(rows).toHaveLength(3);
     const cells = (r: unknown) => Array.from((r as { children: ArrayLike<{ className: string; textContent: string; tagName: string }> }).children);
     expect(cells(rows[0]).map((c) => c.className)).toEqual(['pg-diag-glyph', 'pg-diag-pos', 'pg-diag-code', 'pg-diag-msg']);
-    expect(cells(rows[0]).map((c) => c.textContent)).toEqual(['▲', 'main.circ:2:3', 'E001', 'unknown component']);
+    expect(cells(rows[0]).map((c) => c.textContent)).toEqual(['', 'main.circ:2:3', 'E001', 'unknown component']);
+    expect((rows[0] as unknown as Element).querySelector('.pg-diag-glyph svg') !== null).toBe(true);
     expect(cells(rows[0])[1].tagName).toBe('BUTTON');
     expect((rows[0] as unknown as { dataset: Record<string, string> }).dataset.severity).toBe('error');
     // A placeless row shows its position as text, not as a button.
@@ -1208,7 +1215,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
   test('a group collapses and reopens, taking its projects with it', () => drive((doc) => {
     (doc.querySelector('.pg-crumb') as unknown as HTMLElement).click();
     const rows = () => Array.from(doc.querySelectorAll('.pg-switch-row'));
-    const openGroup = doc.querySelector('.pg-switch-group[aria-expanded="true"]') as unknown as
+    const openGroup = doc.querySelector('.pg-switch-group[data-node="examples"][aria-expanded="true"]') as unknown as
       { click(): void; getAttribute(n: string): string | null };
     const before = rows().length;
 
@@ -1243,7 +1250,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     const firstName = labelOf(fileRows()[0]);
 
     // The ＋ on the open project row is the add-file control the strip had.
-    const add = doc.querySelector('.pg-switch-project[aria-current="true"] .pg-switch-add');
+    const add = doc.querySelector('.pg-switch-tools .pg-switch-add');
     expect(add).not.toBeNull();
     click(add);
     expect(fileRows()).toHaveLength(2);
@@ -1357,11 +1364,12 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     const previous = current().dataset.pick!;
     click('.pg-switch-new');
     if (doc.querySelector('.pg-switch')!.hasAttribute('hidden')) click('.pg-crumb');
+    const tools = () => doc.querySelector('.pg-switch-tools') as unknown as HTMLElement;
     const id = current().dataset.pick!;
     expect(id.startsWith('scratch:')).toBe(true);
     const name = current().querySelector('.pg-switch-label')!.textContent!;
     current().focus();
-    expect(current().querySelector<HTMLButtonElement>('.pg-switch-action')!.tabIndex).toBe(0);
+    expect(tools().querySelector<HTMLButtonElement>('.pg-switch-action')!.tabIndex).toBe(0);
     press(current(), 'F2');
     const rename = doc.querySelector('.pg-switch-input') as unknown as HTMLInputElement;
     const shortcut = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
@@ -1371,17 +1379,17 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     rename.value = 'Keyboard project';
     press(rename, 'Enter');
     expect(doc.querySelector('.pg-crumb-name')?.textContent).toBe('Keyboard project');
-    const duplicate = current().querySelector<HTMLButtonElement>('[aria-label^="Duplicate"]')!;
+    const duplicate = tools().querySelector<HTMLButtonElement>('[aria-label^="Duplicate"]')!;
     duplicate.focus();
     expect(press(duplicate, 'Enter').defaultPrevented).toBe(false);
     duplicate.click();
     const duplicateId = current().dataset.pick!;
     expect(duplicateId).not.toBe(id);
     expect(current().querySelector('.pg-switch-label')?.textContent).toBe('Keyboard project 2');
-    current().querySelector<HTMLButtonElement>('[aria-label^="Delete"]')!.click();
-    expect(current().querySelector('[data-confirm="true"]')).not.toBeNull();
+    tools().querySelector<HTMLButtonElement>('[aria-label^="Delete"]')!.click();
+    expect(tools().querySelector('[data-confirm="true"]')).not.toBeNull();
     expect(doc.querySelector('.pg-switch-confirm-keep') === null).toBe(false);
-    current().querySelector<HTMLButtonElement>('[aria-label^="Delete"]')!.click();
+    tools().querySelector<HTMLButtonElement>('[aria-label^="Delete"]')!.click();
     expect(doc.querySelector(`.pg-switch-project[data-pick="${duplicateId}"]`)).toBeNull();
     click(`.pg-switch-project[data-pick="${id}"]`);
     click('.pg-crumb');
@@ -1389,8 +1397,8 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     const restoreName = doc.querySelector('.pg-switch-input') as unknown as HTMLInputElement;
     restoreName.value = name;
     press(restoreName, 'Enter');
-    current().querySelector<HTMLButtonElement>('[aria-label^="Delete"]')!.click();
-    current().querySelector<HTMLButtonElement>('[aria-label^="Delete"]')!.click();
+    tools().querySelector<HTMLButtonElement>('[aria-label^="Delete"]')!.click();
+    tools().querySelector<HTMLButtonElement>('[aria-label^="Delete"]')!.click();
     click(`.pg-switch-project[data-pick="${previous}"]`);
     if (!doc.querySelector('.pg-switch')!.hasAttribute('hidden')) click('.pg-crumb');
   }));
@@ -1460,7 +1468,9 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(saved.scratch.some((p: { name: string }) => ['big', 'lost', 'ignored'].includes(p.name))).toBe(false);
     open();
     for (const id of added) {
-      const selector = `.pg-switch-project[data-pick="${id}"] .pg-switch-action[aria-label^="Delete"]`;
+      // The open project's tools sit under its row; any other's are on it.
+      const onRow = `.pg-switch-project[data-pick="${id}"] .pg-switch-action[aria-label^="Delete"]`;
+      const selector = doc.querySelector(onRow) ? onRow : '.pg-switch-tools .pg-switch-action[aria-label^="Delete"]';
       click(selector); click(selector);
     }
     click(`.pg-switch-project[data-pick="${previous}"]`);
@@ -1553,9 +1563,9 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     // redrawing a field being typed into swallowed the redraw.
     expect(doc.querySelector('.pg-mem-hex')).toBeNull();
     const toggle = doc.querySelector('.pg-mem-load') as unknown as HTMLButtonElement;
-    expect(toggle.textContent).toBe('Load image…');
+    expect(toggle.textContent).toBe('Load…');
     expect(doc.querySelector('.pg-mem-shape')?.textContent).toBe('rom[8,4] · 16 words');
-    expect(Array.from(doc.querySelectorAll('.pg-mem-tools [data-mem]'), (b) => b.getAttribute('data-mem'))).toEqual(['refresh', 'clear', 'load', 'save']);
+    expect(Array.from(doc.querySelectorAll('.pg-mem-buttons [data-mem]'), (b) => b.getAttribute('data-mem'))).toEqual(['load', 'save', 'clear', 'refresh']);
     // Focused and clicked, not just `checked = true`: a real click focuses the
     // box, and the focus is the whole bug. Setting the property from outside
     // leaves the document focused elsewhere and the defect cannot reproduce.
@@ -2197,8 +2207,8 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
       const session = (await island.getSession())!;
       click('.pg-term-mem');
       const load = doc.querySelector('.pg-mem-load') as unknown as HTMLButtonElement;
-      expect(load.textContent).toBe('Load image…');
-      expect(Array.from(doc.querySelectorAll('.pg-mem-tools [data-mem]'), (b) => b.getAttribute('data-mem'))).toEqual(['refresh', 'clear', 'load', 'keep', 'save']);
+      expect(load.textContent).toBe('Load…');
+      expect(Array.from(doc.querySelectorAll('.pg-mem-buttons [data-mem]'), (b) => b.getAttribute('data-mem'))).toEqual(['load', 'keep', 'save', 'clear', 'refresh']);
       expect(load.disabled).toBe(false);
       expect(doc.querySelector('.pg-mem-hex')).toBeNull();
       // A ram starts with no kept image, and the panel says what that means.

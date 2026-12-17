@@ -63,6 +63,13 @@ export function rowsFor(session: SessionLike, format: ValueFormat): DataRow[] {
   });
 }
 
+/** A pin's bits whatever its width, most significant first: the cells a wide
+ *  pin shows once its Bits are unfolded. Empty for a pin that is not there. */
+export function pinBits(session: SessionLike, name: string): (0 | 1 | 2)[] {
+  const r = session.get(name);
+  return r.ok ? bitsOf(r.value) : [];
+}
+
 /** The protocol's refusal as a sentence a reader can act on. */
 export function describeError(code: SimError, arg: string): string {
   switch (code) {

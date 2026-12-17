@@ -38,7 +38,7 @@ A face asks for ports by its own names. A module that uses other names binds thr
 value reads  q
 ```
 
-The section offers the module's own ports as it lists each face port. A port left blank binds by the face's name.
+The section offers the module's own ports as it lists each face port. A port left unchosen binds by the face's name.
 
 When a face cannot bind, the chip keeps its plain box, ringed, with the reason on a plate beneath it. The plate is no wider than the box. The section says the same beside the file:
 

@@ -63,7 +63,7 @@ const groups = displayGroups(catalogue, []);
         <span class="pg-crumb-name">{initial.label}</span>
         <span class="pg-crumb-chevron" aria-hidden="true"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.chevronDown} /></span>
       </button>
-      <span class="pg-status-cluster">
+      <span class="pg-status-cluster" role="group" aria-label="Build status">
         <span class="pg-dot" data-state="idle" aria-hidden="true"></span>
         <span class="pg-status-label">Idle</span>
         <span class="pg-status-detail">Type to compile.</span>
@@ -88,21 +88,40 @@ const groups = displayGroups(catalogue, []);
     </div>
   </header>
   <div class="pg-body">
+    {/* Across the whole body, under the top bar: a compiler this page does
+        not know, or a share link it refused. Nothing while neither holds. */}
+    <div class="pg-banner" hidden></div>
     {/* The rail (64px) and the panel it opens beside the editor: the Library
         (the project tree), the Agent hand-off and the Settings form, one at a
         time. The panel pushes the editor; nothing floats. */}
     <nav class="pg-rail" id="pg-rail" aria-label="Workbench">
+      {/* Stacked only: the sheet's own head, and the two top-bar actions the
+          phone's bar has no room for. */}
+      <div class="pg-rail-head">
+        <h2 class="pg-side-heading">More</h2>
+        <button type="button" class="pg-side-close pg-more-close" aria-label="Close"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.close} /></button>
+      </div>
+      <button type="button" class="pg-rail-btn pg-rail-phone" data-more-action="download">
+        <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.download} />
+        <span>Download .wasm</span>
+        <span class="pg-rail-meta pg-more-size"></span>
+      </button>
       <button type="button" class="pg-rail-btn" data-side="library" aria-pressed="false" aria-controls="pg-side">
         <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.library} />
         <span>Library</span>
       </button>
-      <button type="button" class="pg-rail-btn" data-side="agent" aria-pressed="false" aria-controls="pg-side">
+      <button type="button" class="pg-rail-btn" data-side="agent" data-agent="ready" aria-pressed="false" aria-controls="pg-side">
         <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.agent} />
         <span>Agent</span>
       </button>
       <button type="button" class="pg-rail-btn" data-side="settings" aria-pressed="false" aria-controls="pg-side">
         <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.settings} />
         <span>Settings</span>
+      </button>
+      <button type="button" class="pg-rail-btn pg-rail-phone" data-more-action="theme">
+        <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.theme} />
+        <span>Theme</span>
+        <span class="pg-rail-meta pg-more-theme"></span>
       </button>
       <span class="pg-rail-spacer"></span>
       <a class="pg-rail-btn" href={url('/reference/getting-started')}>
@@ -116,9 +135,13 @@ const groups = displayGroups(catalogue, []);
     </nav>
     <aside class="pg-side" id="pg-side" hidden>
     <nav class="pg-switch" id="pg-switch" data-side-panel="library" aria-label="Library" hidden>
+      <div class="pg-side-head">
+        <h2 class="pg-side-heading">Library</h2>
+        <button type="button" class="pg-side-close" aria-label="Close panel" title="Close panel"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.close} /></button>
+      </div>
       <label class="pg-switch-search">
         <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.search} />
-        <input type="search" class="pg-switch-query" aria-label="Find a circuit" placeholder="Find a circuit…" autocomplete="off" spellcheck="false" />
+        <input type="search" class="pg-switch-query" aria-label="Find a circuit" placeholder="Search circuits" autocomplete="off" spellcheck="false" />
         <kbd aria-hidden="true">⌘K</kbd>
       </label>
       <div class="pg-switch-body" id="pg-switch-body">
@@ -147,62 +170,92 @@ const groups = displayGroups(catalogue, []);
         <p class="pg-switch-error" role="alert"></p>
       </div>
       <div class="pg-switch-footer">
-        <button type="button" class="pg-switch-new" aria-label="New circuit">+ New circuit</button>
-        <button type="button" class="pg-switch-import">Import .circ</button>
+        <button type="button" class="pg-btn pg-btn-primary pg-switch-new" aria-label="New circuit"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.plus} />New circuit</button>
+        <button type="button" class="pg-btn pg-switch-import" title="Import a .circ file">Import</button>
         <input type="file" class="pg-switch-picker" accept=".circ" aria-label="Import a circuit" hidden />
       </div>
     </nav>
       <section class="pg-side-panel" data-side-panel="agent" aria-label="Agent" tabindex="-1" hidden>
-        <h2 class="pg-side-title">Agent</h2>
-        <p>An agent in your browser can read this project, edit it, compile it and drive the simulation through the tools this page offers over WebMCP.</p>
-        <p>Connect copies this project's Share link with instructions the agent can follow.</p>
-      <button type="button" class="pg-action pg-connect-agent" title="Copy this project's Share link and instructions for an agent">
-        <svg class="pg-icon pg-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.agent} />
-        <span class="pg-action-label">Connect agent</span>
-      </button>
-        <p class="pg-side-note">Requested tool inputs and results are shared with the agent. The status line says when one is working.</p>
+        <div class="pg-side-head">
+          <h2 class="pg-side-heading">Agent</h2>
+          <button type="button" class="pg-side-close" aria-label="Close panel" title="Close panel"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.close} /></button>
+        </div>
+        <div class="pg-side-scroll">
+          <div class="pg-side-block">
+            <h3 class="pg-side-title">Status</h3>
+            <div class="pg-agent-status" data-state="ready">
+              <span class="pg-agent-dot" aria-hidden="true"></span>
+              <div>
+                <p class="pg-agent-state">Agent tools ready</p>
+                <p class="pg-agent-sub">No requests yet</p>
+              </div>
+            </div>
+            <p class="pg-side-note pg-agent-tools">This page offers its <code>circ_*</code> tools to a browser agent.</p>
+          </div>
+          <div class="pg-side-block">
+            <h3 class="pg-side-title">Hand off this project</h3>
+            <p>Copy the prompt and paste it into your agent. It opens a snapshot of this project in a new tab.</p>
+            <button type="button" class="pg-btn pg-btn-primary pg-connect-agent" title="Copy this project's Share link and instructions for an agent">
+              <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.duplicate} />
+              <span class="pg-action-label">Copy handoff prompt</span>
+            </button>
+            <pre class="pg-agent-preview" tabindex="0" aria-label="The handoff prompt"></pre>
+          </div>
+          <div class="pg-side-block">
+            <h3 class="pg-side-title">What the snapshot holds</h3>
+            <ul class="pg-side-list">
+              <li>All project files, with unsaved edits</li>
+            </ul>
+            <p class="pg-side-note">Not included: memory images, live pins and RAM, settings, the console log, compiled artifacts.</p>
+            <p class="pg-side-note">Requested tool inputs and results are shared with the agent.</p>
+          </div>
+        </div>
       </section>
       <section class="pg-side-panel" data-side-panel="settings" aria-label="Settings" tabindex="-1" hidden>
-        <h2 class="pg-side-title">Settings</h2>
-          <div class="pg-settings">
+        <div class="pg-side-head">
+          <h2 class="pg-side-heading">Settings</h2>
+          <button type="button" class="pg-side-close" aria-label="Close panel" title="Close panel"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.close} /></button>
+        </div>
+        <div class="pg-side-scroll pg-settings">
           <fieldset class="pg-settings-group">
             <legend>Compile</legend>
-            <div><input id="pg-compiler-warn-as-error" type="checkbox" data-setting="warningsAsErrors" /></div>
-            <label for="pg-compiler-warn-as-error">Treat warnings as errors</label>
+            <label class="pg-setting-check">
+              <input class="pg-check" id="pg-compiler-warn-as-error" type="checkbox" data-setting="warningsAsErrors" />
+              <span class="pg-setting-text">
+                <span>Treat warnings as errors</span>
+                <span class="pg-setting-desc">A warning then blocks the build, like an error.</span>
+              </span>
+            </label>
           </fieldset>
           <fieldset class="pg-settings-group">
             <legend>Editor</legend>
-            <div><input id="pg-editor-wrap-lines" type="checkbox" data-editor-setting="wrapLines" /></div>
-            <label for="pg-editor-wrap-lines">Wrap lines</label>
-            <input id="pg-editor-font-size" type="number" min="10" max="24" step="1" data-editor-setting="fontSize" />
-            <label for="pg-editor-font-size">Font size (px)</label>
-            <input id="pg-editor-tab-size" type="number" min="1" max="8" step="1" data-editor-setting="tabSize" />
-            <label for="pg-editor-tab-size">Tab size</label>
+            <label class="pg-setting-check">
+              <input class="pg-check" id="pg-editor-wrap-lines" type="checkbox" data-editor-setting="wrapLines" />
+              <span class="pg-setting-text"><span>Wrap lines</span></span>
+            </label>
+            <label class="pg-setting-row" for="pg-editor-font-size">
+              <span>Font size (px)</span>
+              <input class="pg-field pg-field-number" id="pg-editor-font-size" type="number" min="10" max="24" step="1" data-editor-setting="fontSize" />
+            </label>
+            <label class="pg-setting-row" for="pg-editor-tab-size">
+              <span>Tab size</span>
+              <input class="pg-field pg-field-number" id="pg-editor-tab-size" type="number" min="1" max="8" step="1" data-editor-setting="tabSize" />
+            </label>
             <span class="pg-settings-hint">Tab indents with this many spaces.</span>
+          </fieldset>
+          <fieldset class="pg-settings-group">
+            <legend>Simulation</legend>
+            <p class="pg-side-note">The engine choice lives on the Bench, next to the pins it affects.</p>
           </fieldset>
         </div>
       </section>
     </aside>
     <section class="pg-editor" id="pg-pane-editor">
-      <div class="pg-banner" hidden></div>
-      {/* Shown while a file is a Logisim project: Logisim saves XML under the
-          same `.circ` extension, and the compiler reports such a file as one
-          `logisim` diagnostic. */}
-      <div class="pg-foreign" role="status" hidden>
-        <p>
-          <strong>This looks like a Logisim project.</strong>
-          circ is a different language. It is plain text, not Logisim's XML, though both save as <code>.circ</code>, and the playground cannot open Logisim files.
-        </p>
-        <p class="pg-foreign-actions">
-          <button type="button" class="pg-foreign-example">Open a circ example</button>
-          <a href={url('/reference/getting-started')}>Read the getting-started guide</a>
-        </p>
-      </div>
       {/* The file strip (design file: 36px, the open file underlined in the
           accent). A switch only: rename, delete and reorder are the tree's,
           and the island fills the tabs from the same state the tree reads. */}
       <div class="pg-files" role="tablist" aria-label="Files">
-        <button type="button" class="pg-file-add" aria-label="New file">+ file</button>
+        <button type="button" class="pg-file-add" aria-label="New file" title="New file"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.plus} /></button>
       </div>
       <div class="pg-editor-wrap" id="pg-editor-panel" role="tabpanel">
         <div id="pg-editor" class="pg-cm" hidden></div>
@@ -216,6 +269,8 @@ const groups = displayGroups(catalogue, []);
           rows="18"
         >{initial.source}</textarea>
       </div>
+      {/* What the source is made of, and whether the build on screen is its own. */}
+      <div class="pg-editor-foot"><span class="pg-footer-stats"></span></div>
     </section>
     <div
       class="pg-splitter"
@@ -230,51 +285,74 @@ const groups = displayGroups(catalogue, []);
           the Data button top-right, the hint line bottom-left, the zoom line
           bottom-right, and the view itself in the inset between them. */}
       <div class="pg-view-bar">
-        <div class="pg-view-switch" role="tablist" aria-label="View">
-          <button type="button" role="tab" class="pg-view-tab" data-view="schematic" aria-selected="false" aria-controls="pg-view-schematic" tabindex="-1">Schematic</button>
+        <div class="pg-seg pg-view-switch" role="tablist" aria-label="View">
           <button type="button" role="tab" class="pg-view-tab" data-view="live" aria-selected="true" aria-controls="pg-view-live" tabindex="0">Live</button>
+          <button type="button" role="tab" class="pg-view-tab" data-view="schematic" aria-selected="false" aria-controls="pg-view-schematic" tabindex="-1">Schematic</button>
           <button type="button" role="tab" class="pg-view-tab" data-view="truth" aria-selected="false" aria-controls="pg-view-truth" tabindex="-1">Truth</button>
         </div>
-        {/* Each view owns its tools. The Truth chip carries the counts and
-            any refusal; its cap control is beside it. */}
-        <div class="pg-view-tools" data-for="schematic" hidden>
-          <label class="pg-tool-toggle"><input type="checkbox" data-setting="expandMacros" /> Expand macros</label>
-          <label class="pg-tool-toggle"><input type="checkbox" data-setting="expandDisplay" /> Expand display</label>
-          <button type="button" class="pg-tool-btn" data-copy="preview" title="Copy the schematic as text"><span class="pg-action-label">Copy</span></button>
-        </div>
+        {/* What the circuit is, then what the open view adds: the Truth
+            chip carries the counts and any refusal. */}
+        <span class="pg-view-summary"></span>
         <span class="pg-truth-chip" id="pg-truth-chip" data-for="truth" hidden></span>
+        <span class="pg-view-spacer"></span>
         <div class="pg-view-tools pg-truth-tools" data-for="truth" hidden>
           <label for="pg-set-cap">Input-bit cap</label>
-          <input id="pg-set-cap" type="number" min="1" max="24" step="1" data-setting="truthTableCap" aria-describedby="pg-cap-hint" />
+          <input id="pg-set-cap" class="pg-field pg-field-number" type="number" min="1" max="24" step="1" data-setting="truthTableCap" aria-describedby="pg-cap-hint" />
           <span class="visually-hidden" id="pg-cap-hint">2^cap rows; once the enumeration starts, it runs to the end.</span>
         </div>
+        <button type="button" class="pg-btn pg-btn-small pg-tool-btn" data-for="schematic" data-copy="preview" title="Copy the schematic as text"><span class="pg-action-label">Copy</span></button>
+        <div class="pg-zoom" data-for="live">
+          <span class="pg-zoom-group">
+            <button type="button" class="pg-zoom-out" aria-label="Zoom out" aria-disabled="true">−</button>
+            <button type="button" class="pg-zoom-pct" aria-label="Reset zoom to 100%" title="Reset zoom to 100%" aria-disabled="true">100%</button>
+            <button type="button" class="pg-zoom-in" aria-label="Zoom in" aria-disabled="true">+</button>
+          </span>
+          <button type="button" class="pg-btn pg-btn-small pg-zoom-fit" aria-label="Fit the circuit" aria-disabled="true">Fit</button>
+        </div>
+        <button type="button" class="pg-bench-show" aria-label="Show the bench" title="Show the bench" aria-controls="pg-bench" hidden><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.panel} /></button>
       </div>
-      {/* What the compiled engine could not compute, and where. It sits over
-          whichever view is up, because the Bench drives all of them. */}
-      <div class="pg-engine-warning" role="status" hidden></div>
+      {/* The Schematic's own row: what to expand, and how large the text is. */}
+      <div class="pg-view-tools pg-view-row" data-for="schematic">
+        <label class="pg-tool-toggle"><input type="checkbox" class="pg-check" data-setting="expandMacros" /> Expand macros</label>
+        <label class="pg-tool-toggle"><input type="checkbox" class="pg-check" data-setting="expandDisplay" /> Expand display</label>
+        <span class="pg-size">0 × 0 chars</span>
+      </div>
+      {/* Over the cap with pins set: the table is the unset pins' only. */}
+      <div class="pg-truth-banner" data-for="truth" role="status" hidden>
+        <span class="pg-chip">Filtered</span>
+        <p class="pg-truth-banner-text"></p>
+        <button type="button" class="pg-btn pg-btn-small pg-truth-raise"></button>
+      </div>
       <div class="pg-view-panel" id="pg-view-schematic" data-view-panel="schematic" role="tabpanel" hidden><pre class="pg-preview"></pre></div>
       {/* The truth table in a card on the dot grid (design file 3f): the row
           matching the session's pins tinted, a click on a row driving them. */}
-      <div class="pg-view-panel" id="pg-view-truth" data-view-panel="truth" role="tabpanel" hidden><div class="pg-truth-card"><div class="pg-table"></div></div></div>
+      <div class="pg-view-panel" id="pg-view-truth" data-view-panel="truth" role="tabpanel" hidden><div class="pg-truth-card"><div class="pg-table"></div></div>
+        <div class="pg-truth-copy" hidden>
+          <span class="pg-truth-rows"></span>
+          <span>Copy as</span>
+          <button type="button" class="pg-btn pg-btn-small pg-tool-btn" data-copy="markdown" title="Copy the table as markdown"><span class="pg-action-label">Markdown</span></button>
+          <button type="button" class="pg-btn pg-btn-small pg-tool-btn" data-copy="csv" title="Copy the table as CSV"><span class="pg-action-label">CSV</span></button>
+        </div>
+      </div>
       <div class="pg-view-panel pg-live" id="pg-view-live" data-view-panel="live" role="tabpanel">
         <div class="pg-sim-note"></div>
         <div class="pg-sim-mount" hidden></div>
       </div>
       <div class="pg-hint"></div>
-      {/* The bottom-right line is the view's: the schematic's size, the truth
-          table's copies, the Live view's zoom. */}
-      <div class="pg-size" data-for="schematic" hidden>0 × 0 chars</div>
-      <div class="pg-truth-copy" data-for="truth" hidden>
-        <button type="button" class="pg-tool-btn" data-copy="markdown" title="Copy the table as markdown"><span class="pg-action-label">Copy as markdown</span></button>
-        <span class="pg-zoom-sep" aria-hidden="true">·</span>
-        <button type="button" class="pg-tool-btn" data-copy="csv" title="Copy the table as CSV"><span class="pg-action-label">CSV</span></button>
-      </div>
-      <div class="pg-zoom" data-for="live">
-        <span class="pg-zoom-cell">cell 14</span>
-        <span class="pg-zoom-sep" aria-hidden="true">·</span>
-        <button type="button" class="pg-zoom-pct" aria-label="Reset zoom to 100%" aria-disabled="true">100%</button>
-        <span class="pg-zoom-sep" aria-hidden="true">·</span>
-        <button type="button" class="pg-zoom-fit" aria-label="Fit the circuit" aria-disabled="true">fit</button>
+      {/* Stacked only: every pin as a chip under the canvas, so a thumb can
+          drive the circuit without leaving it for the Bench. */}
+      <div class="pg-pinstrip" role="group" aria-label="Pins" hidden></div>
+      {/* Shown while a file is a Logisim project: Logisim saves XML under the
+          same `.circ` extension, and the compiler reports such a file as one
+          `logisim` diagnostic. It takes the stage, since there is no circuit. */}
+      <div class="pg-stage-state pg-foreign" role="status" hidden>
+        <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.docs} />
+        <h3>This looks like a Logisim project</h3>
+        <p>circ is a different language. It is plain text, not Logisim's XML, though both save as <code>.circ</code>, and the playground cannot open Logisim files.</p>
+        <p class="pg-foreign-actions">
+          <button type="button" class="pg-btn pg-btn-primary pg-foreign-example">Open a circ example</button>
+          <a class="pg-btn" href={url('/reference/getting-started')}>Read the getting-started guide</a>
+        </p>
       </div>
     </section>
     {/* The Bench (right column): every way to drive and read the one session,
@@ -291,35 +369,41 @@ const groups = displayGroups(catalogue, []);
       aria-controls="pg-pane-output pg-bench"
     ></div>
     <aside class="pg-bench" id="pg-bench" aria-label="Bench">
+      <div class="pg-bench-title">
+        <h2>Bench</h2>
+        <button type="button" class="pg-bench-hide" aria-label="Hide the bench" title="Hide the bench" aria-controls="pg-bench" aria-expanded="true"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.panel} /></button>
+      </div>
       <nav class="pg-bench-tabs" aria-label="Bench sections">
-        <button type="button" class="pg-bench-tab" data-bench-tab="pins" aria-current="true">Pins <span class="pg-data-count"></span></button>
+        <button type="button" class="pg-bench-tab" data-bench-tab="pins" aria-current="true">Pins <span class="pg-bench-count pg-data-count"></span></button>
         <button type="button" class="pg-bench-tab" data-bench-tab="clock">Clock</button>
-        <button type="button" class="pg-bench-tab" data-bench-tab="memory" hidden>Memory</button>
-        <button type="button" class="pg-bench-tab" data-bench-tab="faces">Faces</button>
-        <button type="button" class="pg-bench-tab" data-bench-tab="engine">Engine</button>
+        <button type="button" class="pg-bench-tab" data-bench-tab="memory">Memory <span class="pg-bench-count pg-mem-count">0</span></button>
+        <button type="button" class="pg-bench-tab" data-bench-tab="faces" hidden>Faces <span class="pg-bench-flag" hidden>!<span class="visually-hidden"> a face cannot draw</span></span></button>
+        <button type="button" class="pg-bench-tab" data-bench-tab="engine">Engine <span class="pg-bench-flag" hidden>!<span class="visually-hidden"> the engine reported a fault</span></span></button>
       </nav>
       <div class="pg-bench-scroll" tabindex="-1">
         <section class="pg-bench-section" data-bench="pins">
           <h2 class="pg-bench-head">
-            <button type="button" class="pg-bench-fold pg-data-btn" aria-expanded="true" aria-controls="pg-data-card"><span class="pg-bench-caret" aria-hidden="true"></span>Pins</button>
-            <span class="pg-data-summary"></span>
-            <div class="pg-data-base" role="radiogroup" aria-label="Value base">
-              {([['hex', 'hex'], ['binary', 'bin'], ['decimal', 'dec']] as const).map(([value, label]) => (
+            <button type="button" class="pg-bench-fold pg-data-btn" aria-expanded="true" aria-controls="pg-data-card"><svg class="pg-icon pg-bench-chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.chevronDown} /><span class="pg-bench-name">Pins</span></button>
+            <span class="pg-bench-meta pg-data-summary"></span>
+            <span class="pg-bench-meta pg-bench-filter-count" aria-live="polite"></span>
+            <div class="pg-seg pg-seg-small pg-data-base" role="radiogroup" aria-label="Value base">
+              {([['binary', 'bin'], ['hex', 'hex'], ['decimal', 'dec']] as const).map(([value, label]) => (
                 <label><input type="radio" name="pg-data-base" data-setting="valueFormat" value={value} aria-label={value} /><span>{label}</span></label>
               ))}
             </div>
           </h2>
           <div class="pg-bench-body pg-data-card" id="pg-data-card" role="group" aria-label="Pins" tabindex="-1">
-            <label class="pg-bench-filter">
+            <label class="pg-bench-filter" hidden>
               <span class="visually-hidden">Filter pins</span>
-              <input type="search" class="pg-bench-filter-in" placeholder="Filter pins…" autocomplete="off" spellcheck="false" />
-              <span class="pg-bench-filter-count" aria-live="polite"></span>
+              <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.search} />
+              <input type="text" class="pg-bench-filter-in" placeholder="Filter pins" autocomplete="off" spellcheck="false" />
+              <button type="button" class="pg-bench-filter-clear" aria-label="Clear the filter" hidden><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.close} /></button>
             </label>
             <div class="pg-data-note"></div>
             <div class="pg-data" hidden></div>
             <div class="pg-data-footer" hidden>
-              <span class="pg-data-hint">edits settle the circuit and echo in the console</span>
-              <button type="button" class="pg-data-reset" title="Every pin unknown, ROM images re-applied">Reset</button>
+              <span class="pg-data-hint">Edits settle the circuit</span>
+              <button type="button" class="pg-btn pg-btn-small pg-data-reset" title="Every pin unknown, ROM images re-applied">Reset</button>
             </div>
           </div>
         </section>
@@ -327,138 +411,145 @@ const groups = displayGroups(catalogue, []);
             frequency, start and stop. */}
         <section class="pg-bench-section" data-bench="clock">
           <h2 class="pg-bench-head">
-            <button type="button" class="pg-bench-fold pg-clock-btn" aria-expanded="false" aria-controls="pg-clock-card"><span class="pg-bench-caret" aria-hidden="true"></span>Clock <span class="pg-clock-rate"></span></button>
-            <span class="pg-clock-state"></span>
+            <button type="button" class="pg-bench-fold pg-clock-btn" aria-expanded="false" aria-controls="pg-clock-card"><svg class="pg-icon pg-bench-chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.chevronDown} /><span class="pg-bench-name">Clock</span></button>
+            <span class="pg-bench-meta pg-clock-state">stopped</span>
+            <span class="pg-bench-meta pg-clock-rate"></span>
           </h2>
           <div class="pg-bench-body pg-clock-card" id="pg-clock-card" role="group" aria-label="Clock" tabindex="-1" hidden>
             <div class="pg-clock-note"></div>
             <div class="pg-clock-body" hidden>
-              <label class="pg-clock-row" for="pg-clock-pin">
-                <span>Pin</span>
-                <select class="pg-clock-pin" id="pg-clock-pin"></select>
-              </label>
-              <label class="pg-clock-row" for="pg-clock-hz">
-                <span>Frequency</span>
-                <span class="pg-clock-freq">
-                  <input class="pg-clock-hz" id="pg-clock-hz" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" aria-describedby="pg-clock-hint" />
-                  <span aria-hidden="true">Hz</span>
-                </span>
-              </label>
-              <input class="pg-clock-slider" type="range" min="0" max="1000" step="1" aria-label="Frequency, on a logarithmic scale" />
-              <div class="pg-clock-actions">
-                <button type="button" class="pg-clock-run">Start</button>
-                <button type="button" class="pg-clock-step" title="Drive one edge">Step</button>
+              <div class="pg-clock-fields">
+                <label class="pg-clock-row" for="pg-clock-pin">
+                  <span>Pin</span>
+                  <span class="pg-select"><select class="pg-field pg-clock-pin" id="pg-clock-pin"></select></span>
+                </label>
+                <label class="pg-clock-row" for="pg-clock-hz">
+                  <span>Frequency (Hz)</span>
+                  <input class="pg-field pg-clock-hz" id="pg-clock-hz" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" aria-describedby="pg-clock-hint" />
+                </label>
               </div>
-            </div>
-            <div class="pg-clock-footer">
-              <span class="pg-clock-hint" id="pg-clock-hint">0.1 Hz to 10 kHz · one cycle is two edges</span>
+              <div class="pg-clock-actions">
+                <button type="button" class="pg-btn pg-btn-primary pg-clock-run">Start</button>
+                <button type="button" class="pg-btn pg-clock-step" title="Drive one edge">Step</button>
+              </div>
+              <p class="pg-bench-note pg-clock-hint" id="pg-clock-hint">0.1 Hz to 10 kHz · one cycle is two edges</p>
             </div>
           </div>
         </section>
-        {/* Shown only while the circuit declares a rom or a ram. */}
-        <section class="pg-bench-section" data-bench="memory" hidden>
+        <section class="pg-bench-section" data-bench="memory">
           <h2 class="pg-bench-head">
-            <button type="button" class="pg-bench-fold" data-bench-fold="memory" aria-expanded="true" aria-controls="pg-bench-memory"><span class="pg-bench-caret" aria-hidden="true"></span>Memory</button>
+            <button type="button" class="pg-bench-fold" data-bench-fold="memory" aria-expanded="true" aria-controls="pg-bench-memory"><svg class="pg-icon pg-bench-chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.chevronDown} /><span class="pg-bench-name">Memory</span></button>
+            <span class="pg-bench-meta pg-mem-summary">none</span>
+            <div class="pg-seg pg-seg-small pg-mem-base" role="radiogroup" aria-label="Memory value base" hidden>
+              {([['binary', 'bin'], ['hex', 'hex'], ['decimal', 'dec']] as const).map(([value, label]) => (
+                <label><input type="radio" name="pg-mem-base" data-setting="valueFormat" value={value} aria-label={value} /><span>{label}</span></label>
+              ))}
+            </div>
           </h2>
-          <div class="pg-bench-body pg-drawer-mem" id="pg-bench-memory" role="group" aria-label="Memory" tabindex="-1"><div class="pg-mem"></div></div>
+          <div class="pg-bench-body pg-drawer-mem" id="pg-bench-memory" role="group" aria-label="Memory" tabindex="-1">
+            <p class="pg-bench-note pg-mem-none">No <code>rom</code> or <code>ram</code> in this circuit.</p>
+            <div class="pg-mem"></div>
+          </div>
         </section>
-        <section class="pg-bench-section" data-bench="faces">
+        {/* Shown only while the project has a module a face can go on. */}
+        <section class="pg-bench-section" data-bench="faces" hidden>
           <h2 class="pg-bench-head">
-            <button type="button" class="pg-bench-fold" data-bench-fold="faces" aria-expanded="true" aria-controls="pg-bench-faces"><span class="pg-bench-caret" aria-hidden="true"></span>Faces</button>
+            <button type="button" class="pg-bench-fold" data-bench-fold="faces" aria-expanded="true" aria-controls="pg-bench-faces"><svg class="pg-icon pg-bench-chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.chevronDown} /><span class="pg-bench-name">Faces</span></button>
+            <span class="pg-bench-meta pg-faces-summary"></span>
           </h2>
           <div class="pg-bench-body" id="pg-bench-faces">
-          <fieldset class="pg-settings-group" data-chip-faces>
-            <legend>Chip faces</legend>
-          </fieldset>
+            <div class="pg-faces" role="group" aria-label="Chip faces" data-chip-faces></div>
           </div>
         </section>
         <section class="pg-bench-section" data-bench="engine">
           <h2 class="pg-bench-head">
-            <button type="button" class="pg-bench-fold" data-bench-fold="engine" aria-expanded="true" aria-controls="pg-bench-engine"><span class="pg-bench-caret" aria-hidden="true"></span>Engine</button>
+            <button type="button" class="pg-bench-fold" data-bench-fold="engine" aria-expanded="true" aria-controls="pg-bench-engine"><svg class="pg-icon pg-bench-chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.chevronDown} /><span class="pg-bench-name">Engine</span></button>
+            <span class="pg-bench-meta pg-engine-summary"></span>
           </h2>
           <div class="pg-bench-body" id="pg-bench-engine">
-          <fieldset class="pg-settings-group">
-            <legend>Simulation</legend>
-            <div><input id="pg-engine-event" type="radio" name="pg-engine" value="event" data-setting="engine" /></div>
-            <label for="pg-engine-event">Event engine</label>
-            <div><input id="pg-engine-compiled" type="radio" name="pg-engine" value="compiled" data-setting="engine" /></div>
-            <label for="pg-engine-compiled">Compiled engine</label>
-            <span class="pg-settings-hint">The event engine models every gate delay. The compiled engine is faster and gives settled values only.</span>
-            <span class="pg-settings-hint pg-engine-link-note" hidden>A shared link chose the engine for this project. Your own setting is unchanged; choose one here to override the link.</span>
-          </fieldset>
+            <div class="pg-seg pg-seg-small pg-engine-pick" role="radiogroup" aria-label="Simulation engine">
+              <label><input id="pg-engine-event" type="radio" name="pg-engine" value="event" data-setting="engine" aria-label="Event engine" /><span>Event</span></label>
+              <label><input id="pg-engine-compiled" type="radio" name="pg-engine" value="compiled" data-setting="engine" aria-label="Compiled engine" /><span>Compiled</span></label>
+            </div>
+            <div class="pg-engine-warning" role="status" hidden></div>
+            <p class="pg-bench-note">Event models every gate delay. Compiled is faster and gives settled values only.</p>
+            <p class="pg-bench-note pg-engine-link-note" hidden>A shared link chose the engine for this project. Your own setting is unchanged; choose one here to override the link.</p>
           </div>
         </section>
       </div>
     </aside>
-  </div>
-  {/* Row 3 of the frame: the bottom panel, folded to one line until asked
-      for. Folded, the line reads the console's transcript (the command
-      title, the last thing typed and the first reply) and counts the
-      problems; either end opens the panel on its tab. Open, the panel is two
-      tabs over one body: the session's console and the compiler's problems. */}
-  <div class="pg-term" data-open="false">
-    <div class="pg-term-line" tabindex="0" role="group" aria-label="Console and problems">
-      <span class="pg-term-title">circ-compile main.circ --sim</span>
-      <span class="pg-term-prompt" aria-hidden="true">&gt;</span>
-      <span class="pg-term-cmd"></span>
-      <span class="pg-term-sep" aria-hidden="true"></span>
-      <span class="pg-term-reply">Compile a circuit first.</span>
-      <span class="pg-term-spacer"></span>
-      <button type="button" class="pg-footer-counts" data-severity="none" aria-expanded="false" aria-controls="pg-drawer">
-        <span class="pg-footer-counts-text">0 errors · 0 warnings</span>
-      </button>
-      <button type="button" class="pg-term-open" data-term="console" aria-controls="pg-drawer">Console <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.chevronUp} /></button>
-      <button type="button" class="pg-term-open pg-term-mem" data-term="memory" aria-controls="pg-bench-memory" aria-disabled="true">Memory</button>
-    </div>
-    <div
-      class="pg-drawer-splitter"
-      role="separator"
-      tabindex="0"
-      aria-orientation="horizontal"
-      aria-label="Resize the output and the panel"
-      aria-controls="pg-pane-output pg-drawer"
-      hidden
-    ></div>
-    <div class="pg-drawer" id="pg-drawer" data-open="false" data-tab="console">
-      <div class="pg-console-head">
-        <div class="pg-drawer-tabs" role="tablist" aria-label="Panel">
-          <button type="button" role="tab" class="pg-drawer-tab pg-console-tab" data-drawer-tab="console" aria-selected="true" aria-controls="pg-panel-console" tabindex="0">Console</button>
-          <button type="button" role="tab" class="pg-drawer-tab" data-drawer-tab="problems" aria-selected="false" aria-controls="pg-panel-problems" tabindex="-1">Problems <span class="pg-problems-count"></span></button>
-        </div>
-        <span class="pg-console-title">circ-compile main.circ --sim</span>
-        <span class="pg-footer-stats"></span>
-        <span class="pg-console-actions">
-          <button type="button" class="pg-console-btn" data-console="clear" title="Clear the log (Ctrl+L)">Clear</button>
-          <button type="button" class="pg-console-btn" data-console="script" title="Copy the commands, as a --sim script">Copy script</button>
-          <button type="button" class="pg-console-btn" data-console="log" title="Copy the whole log">Copy log</button>
+    {/* Under the editor and the stage only: the bottom panel, folded to one line until asked
+        for. Folded, the line reads the console's transcript (the command
+        title, the last thing typed and the first reply) and counts the
+        problems; either end opens the panel on its tab. Open, the panel is two
+        tabs over one body: the session's console and the compiler's problems. */}
+    <div class="pg-term" data-open="false">
+      <div class="pg-term-line" tabindex="0" role="group" aria-label="Console and problems">
+        <button type="button" class="pg-term-tab pg-term-open" data-term="console" aria-controls="pg-drawer">Console</button>
+        <button type="button" class="pg-term-tab pg-footer-counts" data-severity="none" aria-expanded="false" aria-controls="pg-drawer">
+          Problems <span class="pg-badge pg-term-badge" aria-hidden="true">0</span>
+          <span class="visually-hidden pg-footer-counts-text">0 errors · 0 warnings</span>
+        </button>
+        <span class="pg-term-inline">
+          <span class="visually-hidden pg-term-title">circ-compile main.circ --sim</span>
+          <span class="pg-term-prompt" aria-hidden="true">&gt;</span>
+          <span class="pg-term-cmd"></span>
+          <span class="pg-term-hint">type a command, or <b>help</b></span>
+          <span class="pg-term-reply">Compile a circuit first.</span>
         </span>
-        <button type="button" class="pg-drawer-close" aria-label="Close panel"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.chevronDown} /></button>
+        <button type="button" class="pg-term-open pg-term-mem" data-term="memory" aria-controls="pg-bench-memory" aria-disabled="true" hidden>Memory</button>
+        <button type="button" class="pg-term-open pg-term-expand" data-term="console" aria-controls="pg-drawer" aria-label="Expand panel" title="Expand panel"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.chevronUp} /></button>
       </div>
-      {/* The --sim protocol at a prompt: the log, the prompt line. Every line
-          in the log is the executor's reply, the echo of a line (`> …`),
-          typed or what another face did, or a comment (`# …`); Copy script
-          gives the lines --sim accepts. The note says why there is nothing
-          to drive. */}
-      <div class="pg-console" id="pg-panel-console" role="tabpanel" data-drawer-panel="console">
-        <p class="pg-console-note">Compile a circuit first.</p>
-        <pre class="pg-console-log" aria-live="polite" aria-label="Console transcript"></pre>
-        <form class="pg-console-form">
-          <span class="pg-console-prompt" aria-hidden="true">&gt;</span>
-          <span class="pg-console-caret" aria-hidden="true"></span>
-          <input
-            class="pg-console-in"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            autocapitalize="off"
-            aria-label="Protocol command; help lists them"
-            placeholder="help"
-            disabled
-          />
-        </form>
-      </div>
-      <div class="pg-problems" id="pg-panel-problems" role="tabpanel" data-drawer-panel="problems" tabindex="-1" hidden>
-        <ul class="pg-diag"></ul>
+      <div
+        class="pg-drawer-splitter"
+        role="separator"
+        tabindex="0"
+        aria-orientation="horizontal"
+        aria-label="Resize the output and the panel"
+        aria-controls="pg-pane-output pg-drawer"
+        hidden
+      ></div>
+      <div class="pg-drawer" id="pg-drawer" data-open="false" data-tab="console">
+        <div class="pg-console-head">
+          <div class="pg-drawer-tabs" role="tablist" aria-label="Panel">
+            <button type="button" role="tab" class="pg-drawer-tab pg-console-tab" data-drawer-tab="console" aria-selected="true" aria-controls="pg-panel-console" tabindex="0">Console</button>
+            <button type="button" role="tab" class="pg-drawer-tab" data-drawer-tab="problems" aria-selected="false" aria-controls="pg-panel-problems" tabindex="-1">Problems <span class="pg-badge pg-problems-count" data-severity="none">0</span></button>
+          </div>
+          <span class="pg-console-actions">
+            <button type="button" class="pg-btn pg-btn-small pg-console-btn" data-console="clear" title="Clear the log (Ctrl+L)">Clear</button>
+            <button type="button" class="pg-btn pg-btn-small pg-console-btn" data-console="script" title="Copy the commands, as a --sim script">Copy script</button>
+            <button type="button" class="pg-btn pg-btn-small pg-console-btn" data-console="log" title="Copy the whole log">Copy log</button>
+          </span>
+          <button type="button" class="pg-drawer-close" aria-label="Collapse panel" title="Collapse panel"><svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.chevronDown} /></button>
+        </div>
+        {/* The --sim protocol at a prompt: the log, the prompt line. Every line
+            in the log is the executor's reply, the echo of a line (`> …`),
+            typed or what another face did, or a comment (`# …`); Copy script
+            gives the lines --sim accepts. The note says why there is nothing
+            to drive. */}
+        <div class="pg-console" id="pg-panel-console" role="tabpanel" data-drawer-panel="console">
+          <p class="pg-console-title">circ-compile main.circ --sim</p>
+          <p class="pg-console-note">Compile a circuit first.</p>
+          <pre class="pg-console-log" aria-live="polite" aria-label="Console transcript"></pre>
+          <form class="pg-console-form">
+            <span class="pg-console-prompt" aria-hidden="true">&gt;</span>
+            <span class="pg-console-caret" aria-hidden="true"></span>
+            <input
+              class="pg-console-in"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              autocapitalize="off"
+              aria-label="Protocol command; help lists them"
+              placeholder="help"
+              disabled
+            />
+            <button type="submit" class="pg-btn pg-btn-primary pg-console-run">Run</button>
+          </form>
+        </div>
+        <div class="pg-problems" id="pg-panel-problems" role="tabpanel" data-drawer-panel="problems" tabindex="-1" hidden>
+          <ul class="pg-diag"></ul>
+        </div>
       </div>
     </div>
   </div>
@@ -474,17 +565,17 @@ const groups = displayGroups(catalogue, []);
     {/* Rendered from the committed manifest so the line is never blank before
         the version handshake resolves; the island overwrites it after. */}
     <span class="pg-status-identity">circ {manifest.version} · {manifest.revision} · CIRF v{manifest.full_version}</span>
+    <span class="pg-statusline-right">
+      {/* The announcement channel: file-tab operations and store notes. While
+          it holds a sentence the promise beside it yields the cell. */}
+      <span class="pg-status" role="status" aria-live="polite"></span>
+      <span class="pg-promise pg-agent-activity" data-state="ready" title="Requested tool inputs and results are shared with the agent.">Agent tools ready · no requests yet</span>
+    </span>
     {/* The site footer's signature, verbatim: the app page renders no footer. */}
     <p class="signature muted">
       Made with <span class="heart" aria-hidden="true">♥︎</span><span class="visually-hidden">love</span>
       by <a href="https://github.com/jeffersonmourak" rel="noreferrer noopener">@jeffersonmourak</a>
     </p>
-    <span class="pg-statusline-right">
-      {/* The announcement channel: file-tab operations and store notes. While
-          it holds a sentence the promise beside it yields the cell. */}
-      <span class="pg-status" role="status" aria-live="polite"></span>
-        <span class="pg-promise pg-agent-activity" data-state="ready" title="Requested tool inputs and results are shared with the agent.">agent tools ready · no requests yet</span>
-    </span>
   </footer>
   {/* Page data, not a module: it never enters the eager module graph, so the
       content files stay out of the island's bundle. */}
@@ -583,7 +674,7 @@ const groups = displayGroups(catalogue, []);
   import { DiskFileSource, diskWorkspace, httpDiskApi } from '../scripts/disk-storage.ts';
   import {
     ClockPacer, RateMeter, DEFAULT_HZ,
-    clockable, clampHz, formatHz, hzToSlider, maxHzFor, nextLevel, parseHz, pickClockPin, sliderToHz,
+    clockable, clampHz, formatHz, maxHzFor, nextLevel, parseHz, pickClockPin,
   } from '../scripts/clock.ts';
   import {
     browserStorage,
@@ -701,10 +792,76 @@ const groups = displayGroups(catalogue, []);
     const copyButtons = Array.from(el.querySelectorAll<HTMLButtonElement>('[data-copy]'));
     const dataBtn = el.querySelector<HTMLButtonElement>('.pg-data-btn')!;
     const dataCount = el.querySelector<HTMLElement>('.pg-data-count')!;
+    const viewSummary = el.querySelector<HTMLElement>('.pg-view-summary')!;
+    /** The toolbar's line: the root's pins, and the clock while it runs. */
+    function renderViewSummary() {
+      const pins = viewSummary.dataset.pins ?? '';
+      const clock = viewSummary.dataset.clock ?? '';
+      viewSummary.textContent = pins === '' ? 'no circuit' : clock === '' ? pins : `${pins} · ${clock}`;
+    }
     const dataCard = el.querySelector<HTMLElement>('.pg-data-card')!;
     const hintEl = el.querySelector<HTMLElement>('.pg-hint')!;
+    const pinStrip = el.querySelector<HTMLElement>('.pg-pinstrip')!;
     const zoomPct = el.querySelector<HTMLButtonElement>('.pg-zoom-pct')!;
     const zoomFit = el.querySelector<HTMLButtonElement>('.pg-zoom-fit')!;
+    const zoomOut = el.querySelector<HTMLButtonElement>('.pg-zoom-out')!;
+    const zoomIn = el.querySelector<HTMLButtonElement>('.pg-zoom-in')!;
+    const truthCopy = el.querySelector<HTMLElement>('.pg-truth-copy')!;
+    const truthRows = el.querySelector<HTMLElement>('.pg-truth-rows')!;
+    const truthBanner = el.querySelector<HTMLElement>('.pg-truth-banner')!;
+    const truthBannerText = el.querySelector<HTMLElement>('.pg-truth-banner-text')!;
+    const truthRaise = el.querySelector<HTMLButtonElement>('.pg-truth-raise')!;
+    const capInput = el.querySelector<HTMLInputElement>('#pg-set-cap')!;
+    /** The cap's own ceiling, as its field states it. */
+    const CAP_MAX = 24;
+    /** Raise the cap through its field, so the setting is stored as a typed one is. */
+    function raiseCap(to: number) {
+      capInput.value = String(Math.min(CAP_MAX, to));
+      capInput.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    truthRaise.addEventListener('click', () => { const to = Number(truthRaise.dataset.to); if (to > 0) raiseCap(to); });
+    /**
+     * What the Truth view says in place of a table: a mark, a title, the
+     * reason, and for a table over the cap the two ways out of it.
+     */
+    function truthState(reason: string) {
+      const over = /^(\d+) unknown input bits are over the cap/.exec(reason);
+      const box = document.createElement('div');
+      box.className = 'pg-stage-state pg-truth-state';
+      box.innerHTML = iconMarkup('warning');
+      const title = document.createElement('h3');
+      title.textContent = over ? 'Too many rows to enumerate' : 'No truth table';
+      const text = document.createElement('p');
+      text.className = 'pg-truth-reason';
+      text.textContent = reason;
+      box.append(title, text);
+      if (over) {
+        const bits = Number(over[1]);
+        const actions = document.createElement('p');
+        actions.className = 'pg-foreign-actions';
+        if (bits <= CAP_MAX) {
+          const raise = document.createElement('button');
+          raise.type = 'button';
+          raise.className = 'pg-btn pg-btn-primary';
+          raise.textContent = `Raise cap to ${bits}`;
+          raise.addEventListener('click', () => raiseCap(bits));
+          actions.appendChild(raise);
+        }
+        const pins = document.createElement('button');
+        pins.type = 'button';
+        pins.className = 'pg-btn';
+        pins.textContent = 'Set pins in the Bench';
+        pins.addEventListener('click', () => { if (narrow.matches) showRegion('bench'); else setBenchHidden(false, { focus: false }); showBenchSection('pins', { focus: true }); });
+        actions.appendChild(pins);
+        const cli = document.createElement('p');
+        cli.className = 'pg-stage-aside';
+        cli.append('Or run ', Object.assign(document.createElement('code'), { textContent: 'circ-compile --truth-table' }), ' for the full table.');
+        box.append(actions, cli);
+      }
+      tableEl.replaceChildren(box);
+      truthCopy.hidden = true;
+      truthBanner.hidden = true;
+    }
     const wsRoot = el.querySelector<HTMLElement>('.pg-switch')!;
     const crumbChevron = el.querySelector<HTMLElement>('.pg-crumb-chevron')!;
     const switchQuery = el.querySelector<HTMLInputElement>('.pg-switch-query')!;
@@ -732,6 +889,7 @@ const groups = displayGroups(catalogue, []);
     const drawerPanels = Array.from(el.querySelectorAll<HTMLElement>('[data-drawer-panel]'));
     const problemsPanel = el.querySelector<HTMLElement>('.pg-problems')!;
     const problemsCount = el.querySelector<HTMLElement>('.pg-problems-count')!;
+    const termBadge = el.querySelector<HTMLElement>('.pg-term-badge')!;
     /** Under the breakpoint the frame shows one region at a time. */
     const narrow = window.matchMedia('(max-width: 800px)');
     const sideEl = el.querySelector<HTMLElement>('.pg-side')!;
@@ -838,6 +996,7 @@ const groups = displayGroups(catalogue, []);
     /** Capture readable state at mutation boundaries. Tool reads only return this snapshot. */
     function refreshWorkspaceSnapshot() {
       chipFaces.refresh();
+      hooks.reflectFaces?.();
       const activeId = store.envelope.activeId;
       const catalogueProjects = catalogue.map((project) => ({
         id: project.id, name: project.label, kind: idKind(project.id)!,
@@ -958,6 +1117,8 @@ const groups = displayGroups(catalogue, []);
     // Slice 8 attaches the simulator here.
     const hooks = {
       onDataOpen: null as null | (() => void),
+      /** The Faces form was repainted: its section and tab follow it. */
+      reflectFaces: null as null | (() => void),
       onCircuitChanged: null as null | (() => void),
       /** The session is gone, or a new one is in place: the Clock card's. */
       onSessionDropped: null as null | (() => void),
@@ -1076,16 +1237,27 @@ const groups = displayGroups(catalogue, []);
       // moving the reader somewhere they did not ask to go. Transient errors
       // are constant while typing, and a view that flees mid-keystroke is
       // worse than one that explains itself.
-      if (reason !== null && state.view === 'truth') {
-        tableEl.innerHTML = '';
-        tableEl.textContent = reason;
+      if (reason !== null && state.view === 'truth') truthState(reason);
+      // Filtered: the banner says what the table left out and how to get it back.
+      const unknown = truth.unknownBits ?? 0;
+      const bits = rootInputBits() ?? 0;
+      const filtered = reason === null && truth.filtered && truth.table !== null;
+      truthBanner.hidden = !filtered;
+      if (filtered) {
+        const cap = settings().truthTableCap;
+        const strong = document.createElement('strong');
+        strong.textContent = `${truth.table!.rows.length} of ${2 ** Math.min(bits, 52)} rows.`;
+        truthBannerText.replaceChildren(strong, ` ${bits} input bits are over the cap of ${cap}, so the table enumerates only the unset pins (${unknown} bit${unknown === 1 ? '' : 's'}); the rest are held at their values.`);
+        truthRaise.hidden = bits > CAP_MAX;
+        truthRaise.dataset.to = String(bits);
+        truthRaise.textContent = `Raise cap to ${bits}`;
       }
     }
 
     /** The hint line under each view (design file, board 2a). */
     const HINTS: Record<StoredView, string> = {
       schematic: '',
-      live: 'click a pin to toggle · hover a part to find it in the source',
+      live: 'Click a pin to toggle · hover a part to find it in the source',
       truth: '',
     };
 
@@ -1104,7 +1276,7 @@ const groups = displayGroups(catalogue, []);
       outputPane.dataset.view = view;
       syncDrawerVisibility();
       if (memVisible()) renderMemory();
-      hintEl.textContent = HINTS[view];
+      hintEl.textContent = view === 'live' && narrow.matches ? 'Tap a pin to toggle' : HINTS[view];
       // A view switch re-uses the build stage's current sequence rather than
       // claiming a new one, so a compile already in flight stays current and
       // its artifact still lands.
@@ -1164,9 +1336,12 @@ const groups = displayGroups(catalogue, []);
     /** `N → M` on the Data button: the root's pins, from the last analysis. */
     function renderDataCount() {
       const a = state.analysis;
-      dataCount.textContent = a
-        ? pinCountLabel(a.symbols, rootFileId(a.files, rootPathFor(activeFile(state.tabs).name)))
-        : '';
+      const label = a ? pinCountLabel(a.symbols, rootFileId(a.files, rootPathFor(activeFile(state.tabs).name))) : '';
+      const [ins, outs] = label.split(' → ').map(Number);
+      dataCount.textContent = label === '' ? '' : String(ins + outs);
+      dataCount.title = label === '' ? '' : `${ins} in, ${outs} out`;
+      viewSummary.dataset.pins = label === '' ? '' : `${ins} in → ${outs} out`;
+      renderViewSummary();
     }
 
     // ---- the Bench ----
@@ -1183,6 +1358,46 @@ const groups = displayGroups(catalogue, []);
     }
     const benchFilter = el.querySelector<HTMLInputElement>('.pg-bench-filter-in')!;
     const benchFilterCount = el.querySelector<HTMLElement>('.pg-bench-filter-count')!;
+    const benchFilterWrap = el.querySelector<HTMLElement>('.pg-bench-filter')!;
+    const benchFilterClear = el.querySelector<HTMLButtonElement>('.pg-bench-filter-clear')!;
+    /** Past this many pins the two groups fold; past the second, a filter. */
+    const PIN_GROUPS_FOLD = 8;
+    const PIN_FILTER_MIN = 12;
+    const benchRoot = el.querySelector<HTMLElement>('.pg-bench')!;
+    const benchHide = el.querySelector<HTMLButtonElement>('.pg-bench-hide')!;
+    const benchShow = el.querySelector<HTMLButtonElement>('.pg-bench-show')!;
+    /** Put the Bench away, or bring it back; the stage takes the room. */
+    function setBenchHidden(hidden: boolean, opts: { persist?: boolean; focus?: boolean } = {}) {
+      el.dataset.bench = hidden ? 'hidden' : 'shown';
+      benchHide.setAttribute('aria-expanded', String(!hidden));
+      benchShow.hidden = !hidden;
+      if (opts.persist !== false) store.update((draft) => { draft.bench.hidden = hidden; });
+      if (opts.focus !== false) (hidden ? benchShow : benchHide).focus();
+    }
+    benchHide.addEventListener('click', () => setBenchHidden(true));
+    benchShow.addEventListener('click', () => setBenchHidden(false));
+    const benchFlags = {
+      faces: el.querySelector<HTMLElement>('.pg-bench-tab[data-bench-tab="faces"] .pg-bench-flag')!,
+      engine: el.querySelector<HTMLElement>('.pg-bench-tab[data-bench-tab="engine"] .pg-bench-flag')!,
+    };
+    const facesSummary = el.querySelector<HTMLElement>('.pg-faces-summary')!;
+    const engineSummary = el.querySelector<HTMLElement>('.pg-engine-summary')!;
+    const memCount = el.querySelector<HTMLElement>('.pg-mem-count')!;
+    const memNone = el.querySelector<HTMLElement>('.pg-mem-none')!;
+    const memBase = el.querySelector<HTMLElement>('.pg-mem-base')!;
+    const memSummary = el.querySelector<HTMLElement>('.pg-mem-summary')!;
+    /** The Faces section as its form left it: shown only with a module to
+     *  put a face on, its head counting the modules or the faces that cannot draw. */
+    function reflectFaces() {
+      const modules = benchRoot.querySelectorAll('[data-face-file]').length;
+      const broken = benchRoot.querySelectorAll('[data-face-problem]').length;
+      benchSections.faces.hidden = benchTabs.faces.hidden = modules === 0;
+      benchFlags.faces.hidden = broken === 0;
+      facesSummary.textContent = broken > 0 ? `${broken} cannot draw` : `${modules} module${modules === 1 ? '' : 's'}`;
+      facesSummary.dataset.tone = broken > 0 ? 'danger' : '';
+    }
+    hooks.reflectFaces = reflectFaces;
+    reflectFaces();
 
     function lightBenchTab(id: BenchSection | null) {
       for (const key of BENCH_SECTIONS) {
@@ -1251,8 +1466,16 @@ const groups = displayGroups(catalogue, []);
         if (keep) { shown += 1; delete row.dataset.filtered; }
         else row.dataset.filtered = 'true';
       }
+      // Each group counts what the filter left it.
+      for (const section of dataEl.querySelectorAll<HTMLElement>('.pg-data-section')) {
+        const left = section.querySelectorAll('.pg-data-row:not([data-filtered])').length;
+        section.querySelector('.pg-data-group-count')!.textContent = String(left);
+        section.dataset.empty = String(left === 0);
+      }
       benchFilterCount.textContent = filterSummary(shown, rows.length, query);
+      benchFilterClear.hidden = query === '';
     }
+    benchFilterClear.addEventListener('click', () => { benchFilter.value = ''; applyPinFilter(); benchFilter.focus(); });
     benchFilter.addEventListener('input', applyPinFilter);
     benchFilter.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || benchFilter.value === '') return;
@@ -1359,12 +1582,12 @@ const groups = displayGroups(catalogue, []);
       const live = consoleNote.hidden;
       termReply.textContent = reply ?? (command ? '' : live ? (consoleState.transcript.last ?? '') : 'Compile a circuit first.');
       termReply.dataset.kind = reply ? consoleKind(reply) : 'note';
-      termMem.setAttribute('aria-disabled', String(benchSections.memory.hidden));
+      termMem.setAttribute('aria-disabled', String(currentRoms().length === 0));
     }
     for (const b of termOpeners) {
       b.addEventListener('click', () => {
         if (b.dataset.term === 'memory') {
-          if (benchSections.memory.hidden) return;
+          if (currentRoms().length === 0) return;
           if (narrow.matches) showRegion('bench');
           showBenchSection('memory', { focus: true });
         } else if (drawer.dataset.open === 'true' && panelTab === 'console') setDrawerOpen(false);
@@ -1780,7 +2003,7 @@ const groups = displayGroups(catalogue, []);
       box.setAttribute('role', 'group');
       box.setAttribute('aria-label', `Delete ${label}?`);
       const text = document.createElement('span');
-      text.textContent = `Delete ${label}? This cannot be undone.`;
+      text.textContent = `Delete ${label}?`;
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'pg-switch-confirm-delete';
@@ -2080,13 +2303,19 @@ const groups = displayGroups(catalogue, []);
         twisty.setAttribute('aria-hidden', 'true');
         const openable = node.kind === 'group' || (node.kind === 'project' && node.expandable);
         if (openable) twisty.innerHTML = iconMarkup(node.expanded ? 'chevronDown' : 'chevronRight');
-        if (node.kind !== 'group') row.appendChild(twisty);
+        row.appendChild(twisty);
 
         const name = document.createElement('span');
         name.className = 'pg-switch-label';
         name.textContent = node.label;
         row.appendChild(name);
-        if (node.kind === 'group') row.appendChild(twisty);
+        if (node.kind === 'group') {
+          const count = document.createElement('span');
+          count.className = 'pg-switch-count';
+          count.textContent = String(node.count);
+          count.setAttribute('aria-hidden', 'true');
+          row.appendChild(count);
+        }
 
         if (node.kind === 'project') {
           row.dataset.pick = node.id;
@@ -2105,7 +2334,7 @@ const groups = displayGroups(catalogue, []);
             row.appendChild(meta);
             parts.push(node.meta);
           }
-          if (node.editable) {
+          if (node.editable && !node.active) {
             const actions = document.createElement('span');
             actions.className = 'pg-switch-actions';
             const id = node.id;
@@ -2122,10 +2351,6 @@ const groups = displayGroups(catalogue, []);
             actions.appendChild(del);
             row.appendChild(actions);
           }
-          if (node.active) {
-            const add = iconButton('pg-switch-action pg-switch-add', 'plus', 'Add a file', addNewFile);
-            row.appendChild(add);
-          }
         }
 
         if (node.kind === 'file') {
@@ -2137,7 +2362,7 @@ const groups = displayGroups(catalogue, []);
           }
           if (node.root) {
             const chip = document.createElement('span');
-            chip.className = 'pg-switch-root';
+            chip.className = 'pg-chip pg-switch-root';
             chip.textContent = 'root';
             chip.setAttribute('aria-hidden', 'true');
             row.appendChild(chip);
@@ -2201,6 +2426,37 @@ const groups = displayGroups(catalogue, []);
         row.setAttribute('aria-label', parts.join(', '));
         row.addEventListener('click', () => activate(i));
         tree.appendChild(row);
+
+        // The open project's own row of tools, under its name: how many files
+        // it has, then rename, duplicate and delete where it is the reader's
+        // own, and always a new file.
+        if (node.kind === 'project' && node.active) {
+          const tools = document.createElement('div');
+          tools.className = 'pg-switch-tools';
+          const files = document.createElement('span');
+          const n = state.tabs.files.length;
+          files.textContent = `${n} file${n === 1 ? '' : 's'}`;
+          const actions = document.createElement('span');
+          actions.className = 'pg-switch-actions';
+          const id = node.id;
+          const label = node.label;
+          if (node.editable) {
+            actions.appendChild(iconButton('pg-switch-action', 'rename', `Rename ${label}`, () => startRenameProject(id)));
+            actions.appendChild(iconButton('pg-switch-action', 'duplicate', `Duplicate ${label}`, () => duplicateProject(id)));
+            const del = iconButton('pg-switch-action', 'close', `Delete ${label}`, () => armOrDeleteProject(id));
+            if (confirmProject === id) {
+              del.dataset.confirm = 'true';
+              del.setAttribute('aria-label', `Delete ${label}? Confirm`);
+            }
+            actions.appendChild(del);
+          }
+          const add = iconButton('pg-switch-action pg-switch-add', 'plus', 'Add a file', addNewFile);
+          add.tabIndex = 0;
+          actions.appendChild(add);
+          for (const b of actions.querySelectorAll('button')) b.tabIndex = 0;
+          tools.append(files, actions);
+          tree.appendChild(tools);
+        }
 
         // An armed delete asks in place, under the row it would remove. The
         // row's own × and the Delete key still confirm; Keep and Escape back
@@ -2267,7 +2523,16 @@ const groups = displayGroups(catalogue, []);
         b.setAttribute('aria-selected', String(active));
         b.setAttribute('aria-controls', 'pg-editor-panel');
         b.tabIndex = active ? 0 : -1;
-        b.textContent = f.name;
+        const label = document.createElement('span');
+        label.className = 'pg-file-name';
+        label.textContent = f.name;
+        b.appendChild(label);
+        if (i === rootIndex(state.tabs) && state.tabs.files.length > 0) {
+          const chip = document.createElement('span');
+          chip.className = 'pg-chip';
+          chip.textContent = 'root';
+          b.appendChild(chip);
+        }
         b.addEventListener('click', () => showFile(i));
         filesEl.insertBefore(b, fileAdd);
       });
@@ -2443,6 +2708,15 @@ const groups = displayGroups(catalogue, []);
       else renderTree({ keepFocusOn: null });
     }
 
+    /** The line under a row being renamed: which key does what. */
+    function renameHint(row: HTMLElement) {
+      const hint = document.createElement('div');
+      hint.className = 'pg-switch-hint';
+      hint.setAttribute('aria-hidden', 'true');
+      hint.innerHTML = '<kbd>Enter</kbd><span>rename</span><kbd>Esc</kbd><span>cancel</span>';
+      row.after(hint);
+    }
+
     /** Swaps the row's label for an input. Escape reverts; a blur commits. */
     function startRenameProject(id: string) {
       const current = store.envelope.scratch.find((p) => p.id === id);
@@ -2470,6 +2744,7 @@ const groups = displayGroups(catalogue, []);
       });
       input.addEventListener('blur', () => finish(true));
       nameEl.replaceWith(input);
+      renameHint(row);
       input.focus();
       input.select();
     }
@@ -2518,6 +2793,7 @@ const groups = displayGroups(catalogue, []);
       if (was === 'library') { query = ''; switchQuery.value = ''; }
       if (was === 'library' || next === 'library') renderTree();
       hooks.onSideChange?.();
+      if (next === 'agent') void renderAgentPreview();
       // Stacked, the panel is a region of its own: it shows when it opens,
       // and the code comes back when it closes.
       if (narrow.matches && next !== null && el.dataset.mtab !== 'library') showRegion('library');
@@ -2526,6 +2802,23 @@ const groups = displayGroups(catalogue, []);
       if (next === null) (was === 'library' ? crumb : railButtons.find((b) => b.dataset.side === was))?.focus();
       else if (next === 'library') { switchQuery.focus(); switchQuery.select(); }
       else sidePanels.find((p) => p.dataset.sidePanel === next)?.focus();
+    }
+    for (const b of el.querySelectorAll<HTMLButtonElement>('.pg-side-close')) {
+      b.addEventListener('click', () => setSide(null));
+    }
+    const agentPreview = el.querySelector<HTMLElement>('.pg-agent-preview')!;
+    /** The prompt the button copies, shown under it so the reader sees what
+     *  they are about to paste. Built when the panel opens. */
+    async function renderAgentPreview() {
+      try {
+        agentPreview.textContent = await agentConnectPrompt(location.href, {
+          name: activeLabel(),
+          entryFile: activeFile(state.tabs).name,
+          source: toSource(state.tabs),
+        }, webStreamsCodec());
+      } catch {
+        agentPreview.textContent = '';
+      }
     }
     function openSwitcher() {
       if (side !== 'library') { setSide('library'); return; }
@@ -2557,10 +2850,24 @@ const groups = displayGroups(catalogue, []);
       if (region !== 'library' && side !== null && narrow.matches) setSide(null, { persist: false, focus: false });
       hooks.onRegion?.(region);
     }
+    const moreSize = el.querySelector<HTMLElement>('.pg-more-size')!;
+    const moreTheme = el.querySelector<HTMLElement>('.pg-more-theme')!;
+    const moreDownload = el.querySelector<HTMLButtonElement>('[data-more-action="download"]')!;
     function setMore(open: boolean) {
       el.dataset.more = String(open);
       moreBtn.setAttribute('aria-expanded', String(open));
+      if (!open) return;
+      // The sheet's own copies of the bar's actions read the bar's state.
+      moreDownload.disabled = downloadBtn.disabled;
+      moreSize.textContent = downloadMeta.textContent ?? '';
+      moreTheme.textContent = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
     }
+    moreDownload.addEventListener('click', () => { setMore(false); downloadBtn.click(); });
+    el.querySelector<HTMLButtonElement>('[data-more-action="theme"]')!.addEventListener('click', () => {
+      el.querySelector<HTMLButtonElement>('.theme-toggle')?.click();
+      moreTheme.textContent = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    });
+    el.querySelector<HTMLButtonElement>('.pg-more-close')!.addEventListener('click', () => { setMore(false); moreBtn.focus(); });
     for (const b of regionTabs) b.addEventListener('click', () => { setMore(false); showRegion(b.dataset.mtab as Region); });
     moreBtn.addEventListener('click', () => setMore(el.dataset.more !== 'true'));
     document.addEventListener('pointerdown', (e) => {
@@ -2773,6 +3080,7 @@ const groups = displayGroups(catalogue, []);
       const engine = engineInUse();
       for (const radio of engineRadios) radio.checked = radio.value === engine;
       engineLinkNote.hidden = !(linkEngine !== null && linkEngine.projectId === store.envelope.activeId);
+      engineSummary.textContent = engine === 'compiled' ? 'Compiled' : 'Event';
     }
     // A choice in the settings is the reader's own: it ends the link's. This
     // runs before the drawer's listener, which stores the value chosen.
@@ -2878,7 +3186,11 @@ const groups = displayGroups(catalogue, []);
     /** The tab appears and disappears with the declared set. */
     function updateMemColumn() {
       const mems = currentRoms();
-      benchSections.memory.hidden = benchTabs.memory.hidden = mems.length === 0;
+      memCount.textContent = String(mems.length);
+      memNone.hidden = mems.length !== 0;
+      memBase.hidden = mems.length === 0;
+      memSummary.textContent = mems.length === 0 ? 'none'
+        : mems.length === 1 ? memoryHeader(mems[0], maxWords(mems[0].addrWidth)) : `${mems.length} memories`;
       memColumn.setAttribute('aria-label', `Memory, ${mems.length} declared`);
       termMem.setAttribute('aria-disabled', String(mems.length === 0));
     }
@@ -2886,7 +3198,7 @@ const groups = displayGroups(catalogue, []);
     /** True only when the memory dump is actually on screen. Every visible
      *  word is a call across the wasm boundary, so nothing reads one otherwise. */
     function memVisible(): boolean {
-      return !benchSections.memory.hidden && !memColumn.hidden;
+      return currentRoms().length > 0 && !memColumn.hidden;
     }
 
     /** Rebuild the whole panel. Cheap: the number of declared memories is
@@ -3047,10 +3359,6 @@ const groups = displayGroups(catalogue, []);
 
       const head = document.createElement('div');
       head.className = 'pg-mem-head';
-      const label = document.createElement('span');
-      label.className = 'pg-mem-tab';
-      label.textContent = 'Memory';
-      head.appendChild(label);
       const title = document.createElement('h3');
       title.className = 'pg-mem-name';
       title.textContent = mem.name;
@@ -3064,21 +3372,6 @@ const groups = displayGroups(catalogue, []);
       live.dataset.live = String(source.live);
       live.textContent = source.live ? 'live' : 'not running';
       head.appendChild(live);
-      const base = document.createElement('div');
-      base.className = 'pg-mem-base';
-      base.setAttribute('role', 'radiogroup');
-      base.setAttribute('aria-label', `${mem.name} value base`);
-      for (const [value, text] of [['hex', 'hex'], ['binary', 'bin'], ['decimal', 'dec']]) {
-        const label = document.createElement('label');
-        const input = document.createElement('input');
-        input.type = 'radio'; input.name = `pg-mem-base-${mem.name}`;
-        input.dataset.setting = 'valueFormat'; input.value = value;
-        input.checked = settings().valueFormat === value;
-        input.setAttribute('aria-label', value);
-        const span = document.createElement('span'); span.textContent = text;
-        label.append(input, span); base.appendChild(label);
-      }
-      head.appendChild(base);
       wrap.appendChild(head);
 
       // --- the grid, which is now the editor as well as the view
@@ -3095,9 +3388,10 @@ const groups = displayGroups(catalogue, []);
 
       const buttons = document.createElement('div');
       buttons.className = 'pg-mem-buttons';
+      let lastButton: HTMLElement | null = null;
       const clear = document.createElement('button');
       clear.type = 'button';
-      clear.className = 'pg-mem-btn';
+      clear.className = 'pg-btn pg-btn-small pg-mem-btn';
       clear.dataset.mem = 'clear';
       clear.textContent = 'Clear';
       clear.title = mem.kind === 'rom'
@@ -3105,25 +3399,24 @@ const groups = displayGroups(catalogue, []);
         : 'Make every word unknown again';
       clear.disabled = mem.kind === 'ram' && !source.live;
       clear.addEventListener('click', () => clearMemory(mem));
-      buttons.appendChild(clear);
 
       {
         const refresh = document.createElement('button');
         refresh.type = 'button';
-        refresh.className = 'pg-mem-btn';
+        refresh.className = 'pg-btn pg-btn-small pg-mem-btn';
         refresh.dataset.mem = 'refresh';
         refresh.disabled = !source.live;
         refresh.textContent = 'Refresh';
         refresh.title = 'Read the contents again';
         refresh.addEventListener('click', () => renderMemory({ force: true }));
-        buttons.prepend(refresh);
+        lastButton = refresh;
       }
 
       // The image the running circuit holds, as the raw file `--sim`'s `save`
       // writes: `value & defined` per word, every word of the address space.
       const save = document.createElement('button');
       save.type = 'button';
-      save.className = 'pg-mem-btn pg-mem-save';
+      save.className = 'pg-btn pg-btn-small pg-mem-btn pg-mem-save';
       save.dataset.mem = 'save';
       save.textContent = 'Save';
       save.title = source.live
@@ -3135,9 +3428,9 @@ const groups = displayGroups(catalogue, []);
       if (mem.kind === 'rom') {
         const toggle = document.createElement('button');
         toggle.type = 'button';
-        toggle.className = 'pg-mem-btn pg-mem-load';
+        toggle.className = 'pg-btn pg-btn-small pg-mem-btn pg-mem-load';
         toggle.dataset.mem = 'load';
-        toggle.textContent = 'Load image…';
+        toggle.textContent = 'Load…';
         toggle.setAttribute('aria-expanded', String(hexOpen.has(mem.name)));
         toggle.addEventListener('click', () => {
           if (!hexOpen.delete(mem.name)) hexOpen.add(mem.name);
@@ -3163,9 +3456,9 @@ const groups = displayGroups(catalogue, []);
         });
         const load = document.createElement('button');
         load.type = 'button';
-        load.className = 'pg-mem-btn pg-mem-load';
+        load.className = 'pg-btn pg-btn-small pg-mem-btn pg-mem-load';
         load.dataset.mem = 'load';
-        load.textContent = 'Load image…';
+        load.textContent = 'Load…';
         const kept = keptWords(mem) > 0;
         load.title = source.live
           ? `Load a binary file into ${mem.name}; ${kept ? 'a reset puts the kept image back' : 'a reset empties it again'}`
@@ -3174,7 +3467,7 @@ const groups = displayGroups(catalogue, []);
         load.addEventListener('click', () => picker.click());
         const keep = document.createElement('button');
         keep.type = 'button';
-        keep.className = 'pg-mem-btn pg-mem-keep';
+        keep.className = 'pg-btn pg-btn-small pg-mem-btn pg-mem-keep';
         keep.dataset.mem = 'keep';
         keep.dataset.kept = String(kept);
         keep.textContent = kept ? 'Forget image' : 'Keep image';
@@ -3187,10 +3480,16 @@ const groups = displayGroups(catalogue, []);
         keep.addEventListener('click', () => (kept ? forgetRamImage(mem) : keepRamImage(mem)));
         buttons.append(load, picker, keep);
       }
-      buttons.appendChild(save);
-      controls.appendChild(buttons);
+      buttons.append(save, clear);
+      if (lastButton) buttons.appendChild(lastButton);
+      // One page holds a small memory whole: the pager and the jump field
+      // are for the ones it does not.
+      controls.hidden = total <= MEM_PAGE;
       wrap.appendChild(controls);
-      wrap.appendChild(gridTable(mem, source, win));
+      const box = document.createElement('div');
+      box.className = 'pg-mem-box';
+      box.appendChild(gridTable(mem, source, win));
+      wrap.appendChild(box);
       wrap.appendChild(gridError);
       const legend = document.createElement('p');
       legend.className = 'pg-mem-legend';
@@ -3202,8 +3501,6 @@ const groups = displayGroups(catalogue, []);
         const note = document.createElement('p');
         note.className = 'pg-mem-idle'; note.textContent = source.note; wrap.appendChild(note);
       }
-      if (mem.kind === 'rom' && hexOpen.has(mem.name)) wrap.appendChild(hexEditor(mem));
-
       const meta = document.createElement('div');
       meta.className = 'pg-rom-meta pg-mem-image';
       if (mem.kind === 'ram') {
@@ -3215,6 +3512,8 @@ const groups = displayGroups(catalogue, []);
       const err = document.createElement('div');
       err.className = 'pg-rom-error';
       wrap.appendChild(err);
+      wrap.appendChild(buttons);
+      if (mem.kind === 'rom' && hexOpen.has(mem.name)) wrap.appendChild(hexEditor(mem));
 
       if (mem.kind === 'rom') updateRomStatus(mem, wrap);
       return wrap;
@@ -3336,9 +3635,11 @@ const groups = displayGroups(catalogue, []);
       table.className = 'pg-mem-table';
       const head = document.createElement('thead');
       const labels = document.createElement('tr');
-      for (const text of ['addr', ...Array.from({ length: MEM_PER_ROW }, (_, i) => `+${i}`)]) {
+      for (const text of ['addr', ...Array.from({ length: MEM_PER_ROW }, (_, i) => `+${i.toString(16)}`)]) {
         const th = document.createElement('th');
-        th.scope = 'col'; th.textContent = text;
+        th.scope = 'col';
+        if (text === 'addr') { const hide = document.createElement('span'); hide.className = 'visually-hidden'; hide.textContent = text; th.appendChild(hide); }
+        else th.textContent = text;
         th.className = text === 'addr' ? 'pg-mem-addr' : 'pg-mem-offset';
         labels.appendChild(th);
       }
@@ -3733,6 +4034,7 @@ const groups = displayGroups(catalogue, []);
       showView(store.envelope.view, { persist: false });
       setDataOpen(store.envelope.dataOpen, { persist: false, focus: false });
       for (const id of store.envelope.bench.collapsed) setBenchFolded(id, true, { persist: false });
+      if (store.envelope.bench.hidden) setBenchHidden(true, { persist: false, focus: false });
       // After the rest of this script has run: the Clock panel is declared
       // below, and a link with no source reaches here without an await.
       if (restorePanels && intent.ui !== undefined) { const panels = intent.ui; queueMicrotask(() => hooks.restoreShareUi?.(panels)); }
@@ -4269,6 +4571,8 @@ const groups = displayGroups(catalogue, []);
       try {
         state.analysis = JSON.parse(an.text!) as Analysis;
         chipFaces.refresh();
+      hooks.reflectFaces?.();
+        hooks.reflectFaces?.();
       } catch (error) {
         pipe.failure = 'analyze failed: invalid response';
         failOperation(scheduled.id, error, 'internal');
@@ -4589,6 +4893,8 @@ const groups = displayGroups(catalogue, []);
         });
       });
       tableEl.appendChild(t);
+      truthRows.textContent = `${table.rows.length} row${table.rows.length === 1 ? '' : 's'} ·`;
+      truthCopy.hidden = false;
       applyTruthGate();
       await refreshTruthTint();
     }
@@ -4596,8 +4902,7 @@ const groups = displayGroups(catalogue, []);
     /** What the card says instead of a table. */
     function showTruthNote(text: string) {
       truth.table = null;
-      tableEl.innerHTML = '';
-      tableEl.textContent = text;
+      truthState(text);
       applyTruthGate();
     }
     function retainTruth(operationId: OperationId, inputs: WorkInputs, table: TruthRows, scope: TruthScope) {
@@ -4707,7 +5012,7 @@ const groups = displayGroups(catalogue, []);
       if (enumeratedBits > 12) {
         truth.filtered = false;
         showTruthNote('Truth table refused: the fixed 4,096-row safety budget would be exceeded.');
-        operations.finish(scheduled.id, 'refused', { truthPath: 'scratch', refusal: { message: tableEl.textContent ?? 'Truth table refused.', libraryStatus: null } });
+        operations.finish(scheduled.id, 'refused', { truthPath: 'scratch', refusal: { message: tableEl.querySelector('.pg-truth-reason')?.textContent ?? 'Truth table refused.', libraryStatus: null } });
         return;
       }
       const roms = currentRoms().map((rom) => ({ ...rom }));
@@ -4742,9 +5047,9 @@ const groups = displayGroups(catalogue, []);
         showTruthNote(
           outcome.reason === 'stateful'
             ? 'A truth table needs a circuit without ram.'
-            : `${outcome.unknownBits} unknown input bits are over the cap of ${cap}. Set more pins, on the canvas or in the Data panel, or raise the cap.`,
+            : `${outcome.unknownBits} unknown input bits are over the cap of ${cap}. Set more pins, on the canvas or in the Bench, or raise the cap.`,
         );
-        operations.finish(scheduled.id, 'refused', { truthPath: 'scratch', refusal: { message: tableEl.textContent ?? 'Truth table refused.', libraryStatus: null } });
+        operations.finish(scheduled.id, 'refused', { truthPath: 'scratch', refusal: { message: tableEl.querySelector('.pg-truth-reason')?.textContent ?? 'Truth table refused.', libraryStatus: null } });
         return;
       }
       truth.filtered = filtered;
@@ -4837,7 +5142,11 @@ const groups = displayGroups(catalogue, []);
       footerStats.textContent = right;
       footerCounts.dataset.severity = summary.errors > 0 ? 'error' : summary.warnings > 0 ? 'warning' : 'none';
       const problems = summary.errors + summary.warnings;
-      problemsCount.textContent = problems > 0 ? String(problems) : '';
+      problemsCount.textContent = String(problems);
+      problemsCount.dataset.severity = footerCounts.dataset.severity!;
+      termBadge.textContent = String(problems);
+      const codeTab = regionTabs.find((b) => b.dataset.mtab === 'code');
+      if (codeTab) codeTab.dataset.severity = footerCounts.dataset.severity!;
     }
 
     /** The Logisim notice above the file strip: up while the compiler calls
@@ -4884,7 +5193,8 @@ const groups = displayGroups(catalogue, []);
         const li = document.createElement('li');
         li.className = 'pg-diag-row';
         li.dataset.severity = m.severity;
-        const glyph = cell('pg-diag-glyph', '▲');
+        const glyph = cell('pg-diag-glyph', '');
+        glyph.innerHTML = iconMarkup('warning');
         glyph.setAttribute('role', 'img');
         glyph.setAttribute('aria-label', m.severity);
         const position = `${m.fileName}:${m.line}:${m.column}`;
@@ -5045,6 +5355,8 @@ const groups = displayGroups(catalogue, []);
       zoomPct.textContent = formatZoom(view ? view.getView().scale : 1);
       zoomPct.setAttribute('aria-disabled', String(view === null));
       zoomFit.setAttribute('aria-disabled', String(view === null));
+      zoomOut.setAttribute('aria-disabled', String(view === null));
+      zoomIn.setAttribute('aria-disabled', String(view === null));
       outputPane.dataset.canvas = String(view !== null);
     }
     zoomPct.addEventListener('click', () => {
@@ -5053,6 +5365,14 @@ const groups = displayGroups(catalogue, []);
       sim.navigated = false;
       syncZoom();
     });
+    for (const [button, factor] of [[zoomOut, 1 / 1.25], [zoomIn, 1.25]] as const) {
+      button.addEventListener('click', () => {
+        if (!sim.view) return;
+        sim.view.view.zoomBy(factor);
+        sim.navigated = true;
+        syncZoom();
+      });
+    }
     zoomFit.addEventListener('click', () => {
       if (!sim.view) return;
       sim.view.view.fit();
@@ -5119,10 +5439,15 @@ const groups = displayGroups(catalogue, []);
       const faults = session ? session.faults() : [];
       faultsShown = faults.length;
       engineWarning.hidden = faults.length === 0;
+      benchFlags.engine.hidden = faults.length === 0;
       engineWarning.replaceChildren();
       if (faults.length === 0) return;
+      // Under the control that chose the engine: how many, the first few
+      // in the engine's words, and what the values it affects read as.
+      const text = document.createElement('div');
       const title = document.createElement('strong');
-      title.textContent = 'The compiled engine could not compute part of this circuit. The values it affects read as undefined.';
+      title.textContent = `${faults.length} fault${faults.length === 1 ? '' : 's'}: `;
+      text.append(title, 'the compiled engine could not compute part of this circuit. The values it affects read as undefined; the event engine models them.');
       const list = document.createElement('ul');
       for (const fault of faults.slice(0, 4)) {
         const item = document.createElement('li');
@@ -5134,7 +5459,9 @@ const groups = displayGroups(catalogue, []);
         more.textContent = `and ${faults.length - 4} more; the console's faults lists them all`;
         list.append(more);
       }
-      engineWarning.append(title, list);
+      text.append(list);
+      engineWarning.innerHTML = iconMarkup('warning');
+      engineWarning.append(text);
     }
     function watchEngineFaults(session: SimSession) {
       // The event engine has no faults: nothing to ask, so no frames.
@@ -5547,20 +5874,46 @@ const groups = displayGroups(catalogue, []);
         dataSession = session;
         dataShape = shape;
         dataEl.innerHTML = '';
+        // Past a handful of pins the two groups fold, and past a dozen a
+        // filter stands over them.
+        const many = rows.length > PIN_GROUPS_FOLD;
+        dataEl.dataset.many = String(many);
+        benchFilterWrap.hidden = rows.length <= PIN_FILTER_MIN;
+        if (benchFilterWrap.hidden && benchFilter.value !== '') benchFilter.value = '';
         const sections = new Map<string, HTMLElement>();
-        for (const [kind, label] of [['in', 'input'], ['out', 'output']]) {
+        for (const [kind, label] of [['in', 'Inputs'], ['out', 'Outputs']] as const) {
+          const total = rows.filter((r) => r.kind === kind).length;
+          if (total === 0) continue;
           const section = document.createElement('section');
           section.className = 'pg-data-section';
-          section.setAttribute('aria-label', `${label} pins`);
-          const header = document.createElement('div');
-          header.className = 'pg-data-columns';
-          for (const text of [label, 'bits', 'value']) {
-            const span = document.createElement('span');
-            span.textContent = text;
-            header.appendChild(span);
+          section.dataset.kind = kind;
+          section.setAttribute('aria-label', `${label.toLowerCase().slice(0, -1)} pins`);
+          const list = document.createElement('div');
+          list.className = 'pg-data-rows';
+          const title = document.createElement('span');
+          title.textContent = label;
+          const count = document.createElement('span');
+          count.className = 'pg-data-group-count';
+          count.textContent = String(total);
+          let header: HTMLElement;
+          if (many) {
+            const fold = document.createElement('button');
+            fold.type = 'button';
+            fold.setAttribute('aria-expanded', 'true');
+            fold.innerHTML = iconMarkup('chevronDown');
+            fold.addEventListener('click', () => {
+              const open = fold.getAttribute('aria-expanded') !== 'true';
+              fold.setAttribute('aria-expanded', String(open));
+              list.hidden = !open;
+            });
+            header = fold;
+          } else {
+            header = document.createElement('div');
           }
-          section.appendChild(header);
-          sections.set(kind, section);
+          header.classList.add('pg-data-group');
+          header.append(title, count);
+          section.append(header, list);
+          sections.set(kind, list);
           dataEl.appendChild(section);
         }
         for (const row of rows) {
@@ -5568,19 +5921,37 @@ const groups = displayGroups(catalogue, []);
           tr.className = 'pg-data-row';
           tr.dataset.name = row.name;
           tr.dataset.kind = row.kind;
+          const line = document.createElement('div');
+          line.className = 'pg-data-line';
+          const dot = document.createElement('span');
+          dot.className = 'pg-data-dot';
+          dot.setAttribute('aria-hidden', 'true');
           const name = document.createElement('span');
           name.textContent = row.name;
           name.className = 'pg-data-name';
           const width = document.createElement('span');
-          width.textContent = String(row.width);
+          width.textContent = `${row.width} bit${row.width === 1 ? '' : 's'}`;
           width.className = 'pg-data-width';
           const cell = document.createElement('div');
           cell.className = 'pg-data-value';
-          tr.append(name, width, cell);
+          line.append(dot, name, width, cell);
+          tr.appendChild(line);
           sections.get(row.kind)!.appendChild(tr);
+          const bitButton = (i: number): HTMLButtonElement => {
+            const bitBtn = document.createElement('button');
+            bitBtn.type = 'button';
+            bitBtn.className = 'pg-data-bit';
+            bitBtn.dataset.bit = String(i);
+            bitBtn.addEventListener('click', () => {
+              const r = mod.toggleBit(session, row.name, i);
+              if (!r.ok) status.textContent = r.message;
+            });
+            return bitBtn;
+          };
           if (row.kind === 'out') {
+            // An output is read, never driven: one bit is a lamp, more a value.
             const span = document.createElement('span');
-            span.className = 'pg-data-out';
+            span.className = row.width === 1 ? 'pg-data-lamp' : 'pg-data-out';
             cell.appendChild(span);
           } else if (row.width === 1) {
             const btn = document.createElement('button');
@@ -5593,32 +5964,9 @@ const groups = displayGroups(catalogue, []);
             });
             cell.appendChild(btn);
           } else {
-            if (row.bits) {
-              // Two to eight bits: a cell a bit, each a click, beside the
-              // field. Past four the cells take a line of their own.
-              if (row.width > 4) tr.dataset.wide = 'true';
-              const cells = document.createElement('span');
-              cells.className = 'pg-data-bits';
-              cells.setAttribute('role', 'group');
-              cells.setAttribute('aria-label', `${row.name}, bit by bit`);
-              for (let i = row.width - 1; i >= 0; i--) {
-                const bitBtn = document.createElement('button');
-                bitBtn.type = 'button';
-                bitBtn.className = 'pg-data-bit';
-                bitBtn.dataset.bit = String(i);
-                bitBtn.addEventListener('click', () => {
-                  const r = mod.toggleBit(session, row.name, i);
-                  if (!r.ok) status.textContent = r.message;
-                });
-                cells.appendChild(bitBtn);
-              }
-              cell.appendChild(cells);
-            }
             const input = document.createElement('input');
             input.type = 'text';
             input.className = 'pg-data-in';
-            // Room for the widest spelling, binary: a prefix and a digit a bit.
-            if (row.bits) input.style.width = `${row.width + 4}ch`;
             input.spellcheck = false;
             input.autocomplete = 'off';
             input.setAttribute('aria-label', `${row.name}, ${row.width} bits`);
@@ -5639,7 +5987,55 @@ const groups = displayGroups(catalogue, []);
               }
             });
             input.addEventListener('blur', () => { if (input.value !== currentText(row.name)) commit(); });
-            cell.appendChild(input);
+            const below = document.createElement('div');
+            below.className = 'pg-data-below';
+            tr.appendChild(below);
+            if (row.bits) {
+              // Two to eight bits: the field on the pin's line, and under it
+              // a cell a bit, each a click.
+              cell.appendChild(input);
+              const cells = document.createElement('span');
+              cells.className = 'pg-data-bits';
+              cells.setAttribute('role', 'group');
+              cells.setAttribute('aria-label', `${row.name}, bit by bit`);
+              for (let i = row.width - 1; i >= 0; i--) cells.appendChild(bitButton(i));
+              below.appendChild(cells);
+            } else {
+              // Wider than a byte: the field takes the line under the name,
+              // and the cells stay folded behind Bits until asked for.
+              tr.dataset.wide = 'true';
+              const more = document.createElement('button');
+              more.type = 'button';
+              more.className = 'pg-btn pg-btn-small pg-data-more';
+              more.setAttribute('aria-expanded', 'false');
+              more.innerHTML = `${iconMarkup('chevronRight')}<span>Bits</span>`;
+              cell.appendChild(more);
+              below.appendChild(input);
+              const grid = document.createElement('div');
+              grid.className = 'pg-data-grid';
+              grid.setAttribute('role', 'group');
+              grid.setAttribute('aria-label', `${row.name}, bit by bit`);
+              grid.hidden = true;
+              tr.appendChild(grid);
+              more.addEventListener('click', () => {
+                const open = more.getAttribute('aria-expanded') !== 'true';
+                more.setAttribute('aria-expanded', String(open));
+                grid.hidden = !open;
+                if (open && grid.childElementCount === 0) {
+                  for (let top = Math.ceil(row.width / 8) * 8 - 1; top >= 0; top -= 8) {
+                    const band = document.createElement('div');
+                    band.className = 'pg-data-bits';
+                    const index = document.createElement('span');
+                    index.className = 'pg-data-index';
+                    index.textContent = String(Math.min(top, row.width - 1));
+                    band.appendChild(index);
+                    for (let i = Math.min(top, row.width - 1); i >= top - 7; i--) band.appendChild(bitButton(i));
+                    grid.appendChild(band);
+                  }
+                }
+                renderData();
+              });
+            }
           }
         }
       }
@@ -5649,9 +6045,17 @@ const groups = displayGroups(catalogue, []);
         if (!tr) continue;
         const out = tr.querySelector<HTMLElement>('.pg-data-out');
         if (out) out.textContent = row.text;
-        for (const bitBtn of tr.querySelectorAll<HTMLButtonElement>('.pg-data-bit')) {
+        const lamp = tr.querySelector<HTMLElement>('.pg-data-lamp');
+        if (lamp) {
+          lamp.textContent = row.signal === 2 ? '?' : String(row.signal);
+          lamp.dataset.signal = String(row.signal);
+          lamp.setAttribute('aria-label', `${row.name}, ${row.signal === 2 ? 'unknown' : row.signal}`);
+        }
+        const bitButtons = tr.querySelectorAll<HTMLButtonElement>('.pg-data-bit');
+        const bits = row.bits ?? (bitButtons.length > 0 ? mod.pinBits(session, row.name) : null);
+        for (const bitBtn of bitButtons) {
           const bit = Number(bitBtn.dataset.bit);
-          const signal = row.bits ? row.bits[row.width - 1 - bit] : 2;
+          const signal = bits ? bits[row.width - 1 - bit] : 2;
           bitBtn.textContent = signal === 2 ? '?' : String(signal);
           bitBtn.setAttribute('aria-label', `${row.name} bit ${bit}, ${signal === 2 ? 'unknown' : signal}`);
           bitBtn.dataset.signal = String(signal);
@@ -5670,9 +6074,37 @@ const groups = displayGroups(catalogue, []);
         if (input && input !== active) {
           input.value = row.text;
           input.removeAttribute('aria-invalid');
+          // Room for the base in use: binary is a digit a bit.
+          if (row.bits) input.style.width = `${row.text.length + 3}ch`;
         }
       }
       applyPinFilter();
+      // The strip under the canvas (stacked only): a chip a pin. A one-bit
+      // input is a button; everything else is read.
+      pinStrip.hidden = rows.length === 0;
+      pinStrip.replaceChildren(...rows.map((row) => {
+        const drive = row.kind === 'in' && row.width === 1;
+        const chip = document.createElement(drive ? 'button' : 'span');
+        if (drive) (chip as HTMLButtonElement).type = 'button';
+        chip.className = 'pg-strip-pin';
+        chip.dataset.kind = row.kind;
+        chip.dataset.signal = String(row.width === 1 ? row.signal : 2);
+        const name = document.createElement('span');
+        name.textContent = row.name;
+        const value = document.createElement('span');
+        value.className = 'pg-strip-value';
+        value.textContent = row.width === 1 ? (row.signal === 2 ? '?' : String(row.signal)) : row.text;
+        chip.append(name, value);
+        if (drive) {
+          chip.setAttribute('aria-label', `${row.name}, ${row.signal === 2 ? 'unknown' : row.signal}`);
+          chip.setAttribute('aria-pressed', String(row.signal === 1));
+          chip.addEventListener('click', () => {
+            const r = mod.toggleRow(session, row.name);
+            if (!r.ok) status.textContent = r.message;
+          });
+        }
+        return chip;
+      }));
     }
 
     /** What the circuit holds for a pin, spelled for the field. */
@@ -5721,7 +6153,6 @@ const groups = displayGroups(catalogue, []);
     const clockBody = el.querySelector<HTMLElement>('.pg-clock-body')!;
     const clockPin = el.querySelector<HTMLSelectElement>('.pg-clock-pin')!;
     const clockHz = el.querySelector<HTMLInputElement>('.pg-clock-hz')!;
-    const clockSlider = el.querySelector<HTMLInputElement>('.pg-clock-slider')!;
     const clockRun = el.querySelector<HTMLButtonElement>('.pg-clock-run')!;
     const clockStep = el.querySelector<HTMLButtonElement>('.pg-clock-step')!;
     /** A frame's share of the main thread, and a cap for a circuit that settles instantly. */
@@ -5798,26 +6229,26 @@ const groups = displayGroups(catalogue, []);
       clockBtn.dataset.running = String(clock.running);
       const max = clockMax();
       clock.hz = clampHz(clock.hz, max);
-      clockHint.textContent = `0.1 Hz to ${max / 1000} kHz · one cycle is two edges`;
       if (document.activeElement !== clockHz) clockHz.value = formatHz(clock.hz);
       clockHz.removeAttribute('aria-invalid');
-      clockSlider.value = String(hzToSlider(clock.hz, max));
       renderClockReadout(null);
     }
 
+    /** The head says running or stopped, and folded it adds the pin and the
+     *  rate; the line under the buttons counts the cycles of a run. */
     function renderClockReadout(now: number | null) {
-      if (!clock.running) {
-        clockState.textContent = '';
-        clockRate.textContent = '';
-        return;
-      }
-      const cycles = Math.floor(clock.edges / 2);
-      const measured = now === null ? null : clock.meter.hz(now);
+      const range = `0.1 Hz to ${clockMax() / 1000} kHz · one cycle is two edges`;
+      clockState.textContent = clock.running ? 'running' : 'stopped';
+      viewSummary.dataset.clock = clock.running ? `clock ${formatHz(clock.hz)} Hz` : '';
+      renderViewSummary();
+      const measured = clock.running && now !== null ? clock.meter.hz(now) : null;
       // Say so when the circuit cannot keep up with the setting.
       const behind = measured !== null && measured < clock.hz * 0.9;
-      clockState.textContent = `${cycles} cycle${cycles === 1 ? '' : 's'}${behind ? ` · running at ${formatHz(measured!)} Hz` : ''}`;
       clockState.dataset.behind = String(behind);
-      clockRate.textContent = `${formatHz(behind ? measured! : clock.hz)} Hz`;
+      clockRate.textContent = clock.pin === null ? '' : `${clock.pin} · ${formatHz(behind ? measured! : clock.hz)} Hz`;
+      if (!clock.running) { clockHint.textContent = range; return; }
+      const cycles = Math.floor(clock.edges / 2);
+      clockHint.textContent = `${cycles} cycle${cycles === 1 ? '' : 's'}${behind ? ` · running at ${formatHz(measured!)} Hz` : ''} · ${range}`;
     }
 
     function stopClock(reason: string | null = null) {
@@ -5888,7 +6319,6 @@ const groups = displayGroups(catalogue, []);
       // What the old setting ran at says nothing about the new one.
       if (clock.running) clock.meter = new RateMeter();
       if (document.activeElement !== clockHz) clockHz.value = formatHz(hz);
-      clockSlider.value = String(hzToSlider(hz, clockMax()));
       renderClockReadout(null);
     }
 
@@ -5957,7 +6387,6 @@ const groups = displayGroups(catalogue, []);
     hooks.shareUi = shareUi;
     clockRun.addEventListener('click', () => { if (clock.running) stopClock(); else startClock(); });
     clockStep.addEventListener('click', stepClock);
-    clockSlider.addEventListener('input', () => setClockHz(sliderToHz(Number(clockSlider.value), clockMax())));
     clockHz.addEventListener('input', () => {
       const hz = parseHz(clockHz.value, clockMax());
       if (hz === null) { clockHz.setAttribute('aria-invalid', 'true'); return; }
@@ -6545,19 +6974,31 @@ const groups = displayGroups(catalogue, []);
     }
     const agentActivity = el.querySelector<HTMLElement>('.pg-agent-activity')!;
     let agentActivityTimer: number | null = null;
+    const agentStatus = el.querySelector<HTMLElement>('.pg-agent-status')!;
+    const agentStateText = el.querySelector<HTMLElement>('.pg-agent-state')!;
+    const agentSubText = el.querySelector<HTMLElement>('.pg-agent-sub')!;
+    const agentRail = el.querySelector<HTMLElement>('.pg-rail-btn[data-side="agent"]')!;
+    const reflectAgent = (stateName: 'active' | 'recent', lastTool?: string) => {
+      agentStatus.dataset.state = stateName;
+      agentRail.dataset.agent = stateName;
+      agentStateText.textContent = stateName === 'active' ? 'Agent active' : 'Agent used tools recently';
+      agentSubText.textContent = lastTool ? `Last request: ${lastTool}` : 'Discovered the tools';
+    };
     let agentInstallation: PageApiInstallation | null = null;
     agentInstallation = installPageApi(el, {
       onAgentActivity: (activity) => {
         if (agentActivityTimer !== null) window.clearTimeout(agentActivityTimer);
         agentActivity.dataset.state = 'active';
-        agentActivity.textContent = 'agent active';
+        agentActivity.textContent = 'Agent active';
+        reflectAgent('active', activity.lastTool ?? undefined);
         agentActivity.title = activity.lastTool
           ? `An agent requested ${activity.lastTool}. Requested tool inputs and results are shared with the agent.`
           : 'An agent discovered the available tools. Requested tool inputs and results are shared with the agent.';
         if (activity.activeRequests === 0) {
           agentActivityTimer = window.setTimeout(() => {
             agentActivity.dataset.state = 'recent';
-            agentActivity.textContent = 'agent used tools recently';
+            agentActivity.textContent = 'Agent used tools recently';
+            reflectAgent('recent', activity.lastTool ?? undefined);
             agentActivityTimer = null;
           }, 5_000);
         }
@@ -6673,6 +7114,11 @@ const groups = displayGroups(catalogue, []);
         };
       },
     });
+    {
+      const count = agentInstallation.registry.descriptors().length;
+      const note = el.querySelector<HTMLElement>('.pg-agent-tools')!;
+      note.innerHTML = `This page offers ${count} <code>circ_*</code> tools to a browser agent.`;
+    }
     // Theme flips: circ-renderer captures the theme at construction, so the
     // canvas is rebuilt; the editor reconfigures its theme compartment in place.
     new MutationObserver(() => {

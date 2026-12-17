@@ -82,6 +82,21 @@ The entries below record the decisions of the playground-workbench initiative: `
 
 **Alternatives.** Build-time pictures (a second drawing path and a stale-image risk); one shared canvas moved between cards (loses a card's toggled pins when another opens).
 
+### The frame was matched to the boards control by control
+
+**Decision.** After the first build, every region was compared with its board and redrawn where it differed. The controls are now one small set of classes in `global.css` (`.pg-btn`, `.pg-seg`, `.pg-field`, `.pg-select`, `.pg-check`, `.pg-chip`, `.pg-badge`) over two tokens the boards use and the site lacked, `--pg-ink` and `--pg-line`. The changes a reader of the code will notice:
+
+- The views run Live, Schematic, Truth. The bottom panel sits under the editor and the stage only; the rail, an open side panel and the Bench run the full height beside it. The Bench can be hidden from its title and brought back from the stage's toolbar (`bench.hidden` in the store).
+- The Memory tab is always present and says when a circuit declares no `rom` or `ram`. The clock has a pin, a frequency and two buttons, and no slider. A pin wider than eight bits shows a value field and folds its bit cells behind a Bits button.
+- A chip face's port is chosen from a list of the module's own pins, not typed.
+- The Library lists Mine, Tour, Examples; the open project carries its file count and its rename, duplicate, delete and new-file buttons on a row of its own. The Agent panel shows the prompt its button copies.
+- The status pill reads `compiled · 0 problems` in place of the artifact's size, which stays on the Download button.
+- On a phone the bar keeps Share and More; Download and the theme are rows of the More sheet, the canvas has a strip of pin chips under it, and the console's prompt sits at the bottom with a Run button.
+
+**Rationale.** The boards were the agreed design, and the first build had kept older controls wherever the script already bound to them.
+
+**Not matched.** A held column of a filtered truth table carries no "held" mark; a memory's Jump field shows only when it has more than one page; on a phone, Problems is a tab of the Console region, not a sheet over the code.
+
 ### Not built: publishing circuits
 
 A "Community" tab with published circuits was sketched as a future direction and is deliberately absent from the page.

@@ -14,8 +14,8 @@ export function memoryHeader(mem: Pick<MemorySymbol, 'kind' | 'width' | 'addrWid
 }
 
 export function legendFor(mem: Pick<MemorySymbol, 'addrWidth'>, addressed: number | null): string {
-  const address = addressed === null ? '' : ` · addr = 0x${addressed.toString(16).padStart(Math.ceil(mem.addrWidth / 4), '0')}`;
-  return `double-click a word to edit · ? unknown${address}`;
+  const address = addressed === null ? '' : `addr = 0x${addressed.toString(16).padStart(Math.ceil(mem.addrWidth / 4), '0')} · `;
+  return `${address}double-click a word to edit · ? unknown`;
 }
 
 export function imageLine(mem: Pick<MemorySymbol, 'kind'>, meta: { file: string | null; words: number } | null): string {

@@ -40,9 +40,9 @@ export function matchesFilter(name: string, query: string): boolean {
   return terms.every((t) => hay.includes(t));
 }
 
-/** `3 of 12 pins` while a filter hides some, nothing otherwise. */
+/** `3 of 12` while a filter hides some, nothing otherwise. */
 export function filterSummary(shown: number, total: number, query: string): string {
   if (!query.trim()) return '';
   if (shown === 0) return `No pin matches “${query.trim()}”.`;
-  return `${shown} of ${total} pin${total === 1 ? '' : 's'}`;
+  return `${shown} of ${total}`;
 }

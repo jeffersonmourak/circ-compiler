@@ -99,7 +99,7 @@ describe('playground store', () => {
     expect(normalize({ ...defaultEnvelope(), view: 'schematic' }).envelope.view).toBe('schematic');
     expect(normalize({ ...defaultEnvelope(), view: 'truth' }).envelope.view).toBe('truth');
     expect(env.dataOpen).toBe(true);
-    expect(env.bench).toEqual({ collapsed: [] });
+    expect(env.bench).toEqual({ collapsed: [], hidden: false });
     expect(env.drawerHeight).toBe(320);
     expect(env.panel).toBe('console');
     expect(env.side).toBeNull();
@@ -126,7 +126,7 @@ describe('playground store', () => {
     // The card's position has nothing left to place, and a column is open.
     expect('dataPanel' in envelope).toBe(false);
     expect(envelope.dataOpen).toBe(true);
-    expect(envelope.bench).toEqual({ collapsed: [] });
+    expect(envelope.bench).toEqual({ collapsed: [], hidden: false });
     expect(envelope.scratch).toHaveLength(1);
     expect(migrateV2({ version: 2, dataPanel: {}, view: 'truth' })).toEqual({ version: 3, dataOpen: true, view: 'truth' });
   });

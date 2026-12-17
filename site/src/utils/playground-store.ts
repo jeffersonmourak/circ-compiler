@@ -106,6 +106,8 @@ export type BenchSection = (typeof BENCH_SECTIONS)[number];
  *  Pins is `dataOpen` and the Clock opens per visit, so neither is listed. */
 export interface BenchState {
   collapsed: BenchSection[];
+  /** True while the reader has put the whole Bench away. */
+  hidden: boolean;
 }
 const MIN_SOURCE_WIDTH = 320;
 const MAX_SOURCE_WIDTH = 8192;
@@ -217,7 +219,7 @@ export function defaultEnvelope(): PlaygroundEnvelope {
     editor: normalizeEditorPreferences(undefined),
     view: 'live',
     dataOpen: true,
-    bench: { collapsed: [] },
+    bench: { collapsed: [], hidden: false },
     drawerHeight: 320,
     panel: 'console',
     side: null,
@@ -292,7 +294,7 @@ function normalizeBenchWidth(raw: unknown): number {
 }
 
 function normalizeBench(raw: unknown): BenchState {
-  const out: BenchState = { collapsed: [] };
+  const out: BenchState = { collapsed: [], hidden: isObject(raw) && raw.hidden === true };
   if (!isObject(raw) || !Array.isArray(raw.collapsed)) return out;
   for (const id of BENCH_SECTIONS) {
     if (id !== 'pins' && id !== 'clock' && raw.collapsed.includes(id)) out.collapsed.push(id);

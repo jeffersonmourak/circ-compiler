@@ -30,7 +30,7 @@ The new grid, with the Data card, Clock card, memory column, chip faces and engi
 - A second `createSplitter` for the Bench: `layout.benchWidth`, `DEFAULT_BENCH_WIDTH = 288`, `MIN_BENCH_WIDTH = 240`, at most 720, stage reserve 320px.
 - `STORE_VERSION = 3` through `migrateV2`: `dataPanel` and `footer` removed, `dataOpen: true`, an open footer mapped to `side: 'settings'` or `panel: 'problems'`.
 - `site/src/scripts/data-panel.ts` and its test deleted with the floating card's drag code.
-- Deviations: Escape no longer folds a Bench section; the view order stayed Schematic, Live, Truth; the boards' `--ink2` and `--border-strong` did not become tokens (`--muted` and `--border` are used).
+- Deviations: Escape no longer folds a Bench section. A later pass against the boards put the views in the boards' order (Live, Schematic, Truth) and added `--pg-ink` and `--pg-line` for the boards' `--ink2` and `--border-strong`; see `DOCS/decisions/playground-workbench.md`.
 
 ### Phases 3, 4 — bottom panel, rail and side panels
 
@@ -39,7 +39,7 @@ Console and Problems in one panel; the project list, agent connection and settin
 - `PANEL_TABS = ['console','problems']`; the terminal line is 36px collapsed and stays under every view, Schematic included; the counts in the line open Problems.
 - `SIDE_PANELS = ['library','agent','settings']` in one `aside.pg-side` that takes a column; Docs and Gallery links at the rail's foot.
 - Library is the project tree with search; a delete asks in place (`.pg-switch-confirm`, Delete and Keep) and no longer disarms after four seconds.
-- Deviations: Library closes after a project is picked; Connect agent sits in the Agent panel.
+- Deviations: Library closes after a project is picked; the agent hand-off (Copy handoff prompt) sits in the Agent panel.
 
 ### Phase 5 — stage states
 
