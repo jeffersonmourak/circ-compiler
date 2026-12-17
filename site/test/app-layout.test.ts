@@ -80,6 +80,12 @@ describe('app layout', () => {
       '.lc[data-circ-thumbnail] .lc-mount, .lc[data-circ-thumbnail] .lc-launch',
       '.lc[data-circ-thumbnail] .lc-mount canvas',
       '.lc[data-circ-thumbnail] .lc-mount[hidden], .lc[data-circ-thumbnail] .lc-launch[hidden]',
+      // The gallery's two placements: a card's drawing, scaled to its box, and
+      // the expanded card's live circuit.
+      '.gal-thumb .lc[data-circ-thumbnail] .lc-mount, .gal-thumb .lc[data-circ-thumbnail] .lc-launch',
+      '.gal-thumb .lc[data-circ-thumbnail] .lc-mount canvas',
+      '.gal-x-live .lc-mount',
+      '.gal-x-live .lc-mount canvas',
     ];
     const mentioning = selectorsOf(css).filter((s) => s.includes('.lc-mount'));
     expect([...new Set(mentioning)].sort()).toEqual([...new Set(frozen)].sort());

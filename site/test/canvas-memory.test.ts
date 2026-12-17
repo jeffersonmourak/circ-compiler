@@ -144,24 +144,27 @@ describe('the built gallery carries what it declares', () => {
     );
     // Forgetting the prop on the page is invisible: the card still renders and
     // the circuit still runs, it just runs on an empty memory.
-    expect(attrs).toHaveLength(withMemory.length);
-    expect(attrs.map((a) => JSON.parse(a))).toEqual(withMemory.map((e) => e.memory));
+    // Twice each: the card's drawing and its expanded live circuit are two
+    // instances, and each starts empty.
+    expect(attrs).toHaveLength(withMemory.length * 2);
+    expect(attrs.map((a) => JSON.parse(a))).toEqual(withMemory.flatMap((e) => [e.memory, e.memory]));
     // …and the attribute is absent, not empty, on every other card.
     expect(built!).not.toContain('data-circ-memory=""');
   });
 
-  test.skipIf(built === null)("the gallery's cards carry none of the hero's additions", () => {
+  test.skipIf(built === null)('each card carries a drawing and one live circuit, and neither is the hero\'s', () => {
     expect(built!).not.toContain('data-circ-fit');
-    expect(built!).not.toContain('data-circ-values');
-    expect(built!).not.toContain('data-circ-thumbnail');
     expect(built!).not.toContain('lc-source');
-    expect(built!).not.toContain('lc-values');
-    const cards = [...built!.matchAll(/<div class="lc"[^>]*>/g)];
-    const originalOpening = [...built!.matchAll(
-      /<div class="lc"[^>]*>\s*<div class="lc-header">[\s\S]*?<\/div>\s*<button class="lc-launch"/g,
-    )];
-    expect(cards.length).toBeGreaterThan(1);
-    expect(originalOpening).toHaveLength(cards.length);
+    const withWasm = examples.filter((e) => e.wasm).length;
+    const canvases = [...built!.matchAll(/<div class="lc"[^>]*>/g)].map((m) => m[0]);
+    const thumbs = canvases.filter((tag) => tag.includes('data-circ-thumbnail'));
+    const live = canvases.filter((tag) => tag.includes('data-circ-values="chips"'));
+    expect(thumbs).toHaveLength(withWasm);
+    expect(live).toHaveLength(withWasm);
+    expect(canvases).toHaveLength(withWasm * 2);
+    // A drawing is never the interactive one, and both mount on sight.
+    for (const tag of thumbs) expect(tag).not.toContain('data-circ-values');
+    for (const tag of canvases) expect(tag).toContain('data-circ-autorun');
   });
 });
 

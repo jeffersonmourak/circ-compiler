@@ -30,8 +30,9 @@ interface Props {
   label?: string;
   /** Source rendered beside the circuit. */
   source?: string;
-  /** Show the root input and output values below the circuit. */
-  values?: boolean;
+  /** Show the root input and output values below the circuit: as one line,
+   *  or (`'chips'`) as one labelled box per pin. */
+  values?: boolean | 'chips';
   /** Optional call at the right of the values line. */
   link?: { href: string; label: string };
   /** Fit the circuit into the mount and disable navigation. */
@@ -78,7 +79,7 @@ const facesAttr = faces && Object.keys(faces).length > 0 ? JSON.stringify(faces)
   data-circ-faces={facesAttr}
   data-circ-autorun={autoRun ? '' : undefined}
   data-circ-fit={fit}
-  data-circ-values={values ? '' : undefined}
+  data-circ-values={values === 'chips' ? 'chips' : values ? '' : undefined}
   data-circ-thumbnail={thumbnail ? '' : undefined}
 >
   {!thumbnail && <div class="lc-header">
@@ -124,7 +125,7 @@ const facesAttr = faces && Object.keys(faces).length > 0 ? JSON.stringify(faces)
   // palette, so there is no local restatement to fall behind it.
   import type { CircView } from 'circ-renderer';
   import type { PaletteKey } from '../utils/circ-theme.mjs';
-  import { pinLineParts, rootPins } from '../scripts/pin-line.ts';
+  import { pinChips, pinLineParts, rootPins } from '../scripts/pin-line.ts';
 
   type View = CircView<PaletteKey>;
 
@@ -190,6 +191,22 @@ const facesAttr = faces && Object.keys(faces).length > 0 ? JSON.stringify(faces)
       (id) => view.runtime.readValue(id),
       { input: inputKind, output: outputKind },
     );
+    if (container.dataset.circValues === 'chips') {
+      line.replaceChildren(...pinChips(pins, 'hex').map((pin) => {
+        const chip = document.createElement('span');
+        chip.className = 'lc-chip';
+        chip.dataset.kind = pin.kind;
+        const name = document.createElement('span');
+        name.className = 'lc-pin-name';
+        name.textContent = pin.name;
+        const value = document.createElement('span');
+        value.className = 'lc-chip-value';
+        value.textContent = pin.text;
+        chip.append(name, value);
+        return chip;
+      }));
+      return;
+    }
     const nodes = pinLineParts(pins, 'hex').map((part) => {
       if (!part.name) return document.createTextNode(part.text);
       const name = document.createElement('span');
