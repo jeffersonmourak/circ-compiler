@@ -352,6 +352,16 @@ test "cli syntax error in an imported file names that file" {
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "recovery_import_junk_line/child.circ:2:1: error: syntax: ") != null);
 }
 
+test "cli diagnostic in an imported file names that file" {
+    try buildCli();
+    var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/projects/W001_unused_input_in_import/top.circ", "--truth-table" });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(i32, 0), exitCode(result.term));
+    // The unused input is on line 2 of child.circ; line 2 of top.circ is a comment.
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "W001_unused_input_in_import/child.circ:2:7: warning: W001: input 'spare' is declared but never used\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "top.circ:") == null);
+}
+
 test "sim reports a syntax error in the handshake and exits 1" {
     try buildCli();
     var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/circuits/recovery_junk_line.circ", "--sim" });
@@ -371,6 +381,40 @@ test "cli inspect still dumps a file with a syntax error, and counts it" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "=== Parse Tree ===") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, ":2:1: error: syntax: ") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "1 errors, 0 warnings") != null);
+}
+
+test "sim handshake names the imported file a warning is in" {
+    try buildCli();
+    var result = try run(&.{ "zig-out/bin/circ-compile", "tests/fixtures/projects/W001_unused_input_in_import/top.circ", "--sim" });
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(i32, 0), exitCode(result.term));
+    try std.testing.expect(std.mem.startsWith(u8, result.stdout, "ready proto=1 pins=2 warnings=1\npin x in 1\npin z out 1\ndiag warning W001 "));
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "/W001_unused_input_in_import/child.circ:2:7 input 'spare' is declared but never used\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "top.circ:") == null);
+}
+
+test "sim handshake names the imported file an error is in, as the cli does" {
+    try buildCli();
+    const root = "tests/fixtures/projects/E001_undeclared_in_import/top.circ";
+
+    var sim = try run(&.{ "zig-out/bin/circ-compile", root, "--sim" });
+    defer sim.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(i32, 1), exitCode(sim.term));
+    // An error handshake carries the errors alone.
+    try std.testing.expect(std.mem.startsWith(u8, sim.stdout, "error diags=1\ndiag error E001 "));
+    try std.testing.expect(std.mem.endsWith(u8, sim.stdout, "/E001_undeclared_in_import/child.circ:3:13 undeclared instance 'nope'\n"));
+    try std.testing.expect(std.mem.indexOf(u8, sim.stdout, "top.circ:") == null);
+
+    // The same path, character for character, that the cli prints.
+    var cli = try run(&.{ "zig-out/bin/circ-compile", root, "--truth-table" });
+    defer cli.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(i32, 1), exitCode(cli.term));
+    try std.testing.expect(std.mem.indexOf(u8, cli.stderr, "/E001_undeclared_in_import/child.circ:2:7: warning: W001: input 'spare' is declared but never used\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, cli.stderr, "top.circ:") == null);
+    const sim_path = sim.stdout["error diags=1\ndiag error E001 ".len .. std.mem.indexOf(u8, sim.stdout, ":3:13 ").?];
+    const expected = try std.fmt.allocPrint(std.testing.allocator, "{s}:3:13: error: E001: undeclared instance 'nope'\n", .{sim_path});
+    defer std.testing.allocator.free(expected);
+    try std.testing.expect(std.mem.indexOf(u8, cli.stderr, expected) != null);
 }
 
 test "sim --mem preload prints the unchanged handshake" {

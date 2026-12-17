@@ -51,6 +51,15 @@ pub fn makeDiagnostic(code: DiagnosticCode, span: Span) Diagnostic {
     };
 }
 
+/// The path a diagnostic is reported under: the file its span names. The
+/// root (file 0) keeps `root_path`, the path the user typed; an imported
+/// file has the path the project loaded it by, the one a syntax error in
+/// it is reported under. A single-file compile has no `file_paths`.
+pub fn pathOf(root_path: []const u8, file_paths: []const []const u8, file_id: u32) []const u8 {
+    if (file_id == 0 or file_id >= file_paths.len) return root_path;
+    return file_paths[file_id];
+}
+
 pub fn formatDiagnosticLine(allocator: std.mem.Allocator, file_path: []const u8, diagnostic: Diagnostic) ![]u8 {
     const level_text = switch (diagnostic.level) {
         .err => "error",

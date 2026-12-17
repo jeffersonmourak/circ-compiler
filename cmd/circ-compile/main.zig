@@ -188,6 +188,7 @@ fn printDiagnosticSet(
     allocator: std.mem.Allocator,
     writer: anytype,
     input_path: []const u8,
+    file_paths: []const []const u8,
     diagnostic_list: []const diagnostics.Diagnostic,
 ) !struct { errors: usize, warnings: usize } {
     var errors: usize = 0;
@@ -198,14 +199,15 @@ fn printDiagnosticSet(
             .err => errors += 1,
             .warning => warnings += 1,
         }
-        const line = try diagnostics.formatDiagnosticLine(allocator, input_path, diagnostic);
+        const path = diagnostics.pathOf(input_path, file_paths, diagnostic.span.file_id);
+        const line = try diagnostics.formatDiagnosticLine(allocator, path, diagnostic);
         try writer.writeAll(line);
         try writer.writeByte('\n');
 
         for (diagnostic.notes) |note| {
             try writer.print(
                 "  note: {s}:{d}:{d}: {s}\n",
-                .{ input_path, note.span.start_line, note.span.start_col, note.message },
+                .{ diagnostics.pathOf(input_path, file_paths, note.span.file_id), note.span.start_line, note.span.start_col, note.message },
             );
         }
     }
@@ -302,7 +304,7 @@ pub fn run(
     // The import scan or the cycle check reported errors: they are printed
     // as they were found and nothing further runs.
     if (front.early_stop != null) {
-        _ = try printDiagnosticSet(allocator, stderr_writer, args.input_path, front.diagnostics.items);
+        _ = try printDiagnosticSet(allocator, stderr_writer, args.input_path, front.file_paths, front.diagnostics.items);
         return 1;
     }
 
@@ -320,7 +322,7 @@ pub fn run(
         for (syntax_errors) |e| {
             try stdout_writer.print("{s}:{d}:{d}: error: syntax: {s}\n", .{ e.path, e.line, e.col, e.message });
         }
-        _ = try printDiagnosticSet(allocator, stdout_writer, args.input_path, front.diagnostics.items);
+        _ = try printDiagnosticSet(allocator, stdout_writer, args.input_path, front.file_paths, front.diagnostics.items);
         if (front.diagnostics.items.len == 0 and syntax_errors.len == 0) try stdout_writer.writeByte('\n');
         const inspect_errors = counts.errors + syntax_errors.len;
         try stdout_writer.writeAll("\n=== Summary ===\n");
@@ -333,7 +335,7 @@ pub fn run(
     // human-readable stderr dump below.
     if (args.mode == .sim) {
         if (counts.errors > 0) {
-            try sim_loop.serveError(stdout_writer, args.input_path, front.diagnostics.items);
+            try sim_loop.serveError(stdout_writer, args.input_path, front.file_paths, front.diagnostics.items);
             return 1;
         }
         var topology = libcirc.modes.buildTopology(allocator, &front, &failure) catch |err| {
@@ -349,7 +351,7 @@ pub fn run(
         const sim_options = sim_loop.Options{ .engine = switch (args.sim_engine) {
             .event => .event,
             .compiled => .compiled,
-        }, .strict = args.sim_engine_strict };
+        }, .strict = args.sim_engine_strict, .file_paths = front.file_paths };
         sim_loop.serveWith(allocator, topology, args.input_path, front.diagnostics.items, preloads, stdin_reader, stdout_writer, sim_options) catch |err| {
             try stderr_writer.print("sim: {s}\n", .{@errorName(err)});
             return 1;
@@ -357,7 +359,7 @@ pub fn run(
         return 0;
     }
 
-    _ = try printDiagnosticSet(allocator, stderr_writer, args.input_path, front.diagnostics.items);
+    _ = try printDiagnosticSet(allocator, stderr_writer, args.input_path, front.file_paths, front.diagnostics.items);
 
     if (counts.errors > 0 or (args.warnings_as_errors and counts.warnings > 0)) {
         return 1;

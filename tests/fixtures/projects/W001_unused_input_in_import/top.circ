@@ -1,0 +1,6 @@
+// The root of this project. It is not named root.circ, so the preview
+// corpus does not enrol it.
+import child "child.circ"
+input x
+child u(a=x, spare=x)
+output z(in=u.q)

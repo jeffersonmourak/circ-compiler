@@ -39,6 +39,9 @@ pub const Options = struct {
     /// place and goes on with the affected values undefined (provisional;
     /// see DOCS/compiled-engine.md). `faults` lists what it met either way.
     strict: bool = true,
+    /// The project's files by id, so a warning inside an imported file is
+    /// reported under that file. Empty, every diagnostic takes `file_path`.
+    file_paths: []const []const u8 = &.{},
 };
 
 const Reading = struct { value: u64, defined: u64 };
@@ -227,13 +230,13 @@ fn writeErrFmt(writer: anytype, code: protocol.ErrorCode, comptime fmt: []const 
     try writer.writeByte('\n');
 }
 
-fn writeDiag(writer: anytype, file_path: []const u8, d: Diagnostic) !void {
+fn writeDiag(writer: anytype, file_path: []const u8, file_paths: []const []const u8, d: Diagnostic) !void {
     const sev = switch (d.level) {
         .err => "error",
         .warning => "warning",
     };
     try writer.print("diag {s} {s} {s}:{d}:{d} {s}\n", .{
-        sev,               @tagName(d.code), file_path,
+        sev,               @tagName(d.code), diagnostics.pathOf(file_path, file_paths, d.span.file_id),
         d.span.start_line, d.span.start_col, d.message,
     });
 }
@@ -254,14 +257,14 @@ fn readPin(session: *Backend, pin: engine_session.PinRef) Reading {
 
 /// Failure handshake: the circuit didn't compile, so there's no session to
 /// drive. Emit `error diags=<N>` then one `diag` line per hard error.
-pub fn serveError(writer: anytype, file_path: []const u8, diags: []const Diagnostic) !void {
+pub fn serveError(writer: anytype, file_path: []const u8, file_paths: []const []const u8, diags: []const Diagnostic) !void {
     var n: usize = 0;
     for (diags) |d| {
         if (d.level == .err) n += 1;
     }
     try writer.print("error diags={d}\n", .{n});
     for (diags) |d| {
-        if (d.level == .err) try writeDiag(writer, file_path, d);
+        if (d.level == .err) try writeDiag(writer, file_path, file_paths, d);
     }
 }
 
@@ -326,7 +329,7 @@ pub fn serveWith(
     try writer.writeByte('\n');
     try writePinList(writer, session);
     for (diags) |d| {
-        if (d.level == .warning) try writeDiag(writer, file_path, d);
+        if (d.level == .warning) try writeDiag(writer, file_path, options.file_paths, d);
     }
 
     var scratch = std.heap.ArenaAllocator.init(parent_alloc);
