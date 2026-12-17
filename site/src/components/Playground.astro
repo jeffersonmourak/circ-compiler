@@ -1777,6 +1777,28 @@ const groups = displayGroups(catalogue, []);
     /** The scratch project whose delete is armed, or null. */
     let confirmProject: string | null = null;
 
+    /** The Delete/Keep box under an armed row. */
+    function confirmBox(label: string, onDelete: () => void, onKeep: () => void): HTMLElement {
+      const box = document.createElement('div');
+      box.className = 'pg-switch-confirm';
+      box.setAttribute('role', 'group');
+      box.setAttribute('aria-label', `Delete ${label}?`);
+      const text = document.createElement('span');
+      text.textContent = `Delete ${label}? This cannot be undone.`;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'pg-switch-confirm-delete';
+      del.textContent = 'Delete';
+      del.addEventListener('click', (e) => { e.stopPropagation(); onDelete(); });
+      const keep = document.createElement('button');
+      keep.type = 'button';
+      keep.className = 'pg-switch-confirm-keep';
+      keep.textContent = 'Keep';
+      keep.addEventListener('click', (e) => { e.stopPropagation(); onKeep(); });
+      box.append(text, del, keep);
+      return box;
+    }
+
     /** What each join conflict means for the reader, in one line. */
     const CONFLICT_TEXT: Record<string, string> = {
       'blank-body': 'this file is empty, so the next file would merge into it',
@@ -2099,7 +2121,7 @@ const groups = displayGroups(catalogue, []);
             const del = iconButton('pg-switch-action', '×', `Delete ${label}`, () => armOrDeleteProject(id));
             if (confirmProject === id) {
               del.dataset.confirm = 'true';
-              del.setAttribute('aria-label', `Delete ${label}? Activate again to confirm`);
+              del.setAttribute('aria-label', `Delete ${label}? Confirm`);
             }
             actions.appendChild(del);
             row.appendChild(actions);
@@ -2176,13 +2198,28 @@ const groups = displayGroups(catalogue, []);
           });
           if (armed) {
             parts.length = 0;
-            parts.push(`Delete ${node.label}? Press Delete again to confirm`);
+            parts.push(`Delete ${node.label}? Choose Delete or Keep`);
           }
         }
 
         row.setAttribute('aria-label', parts.join(', '));
         row.addEventListener('click', () => activate(i));
         tree.appendChild(row);
+
+        // An armed delete asks in place, under the row it would remove. The
+        // row's own × and the Delete key still confirm; Keep and Escape back
+        // out.
+        if (node.kind === 'file' && confirmIndex === node.index) {
+          const index = node.index;
+          tree.appendChild(confirmBox(node.label, () => armOrDelete(index), disarm));
+        } else if (node.kind === 'project' && confirmProject === node.id) {
+          const id = node.id;
+          tree.appendChild(confirmBox(node.label, () => armOrDeleteProject(id), () => {
+            confirmProject = null;
+            status.textContent = '';
+            renderTree();
+          }));
+        }
 
         // An open folder with nothing in it says so, rather than looking like
         // a row that failed to render. Only "Yours" can be empty today.
@@ -2388,7 +2425,7 @@ const groups = displayGroups(catalogue, []);
       // Two presses, as for a file: a project is not undoable.
       if (confirmProject !== id) {
         confirmProject = id;
-        status.textContent = `Delete ${name}? Activate the × again to confirm.`;
+        status.textContent = `Delete ${name}? Choose Delete or Keep.`;
         renderTree();
         return;
       }
@@ -3843,10 +3880,8 @@ const groups = displayGroups(catalogue, []);
       }
       if (confirmIndex !== index) {
         confirmIndex = index;
-        if (confirmTimer !== null) window.clearTimeout(confirmTimer);
-        confirmTimer = window.setTimeout(disarm, 4000);
         renderTree();
-        status.textContent = `Delete ${state.tabs.files[index].name}? Press Delete again, or the ×, to confirm.`;
+        status.textContent = `Delete ${state.tabs.files[index].name}? Choose Delete or Keep.`;
         return;
       }
       const name = state.tabs.files[index].name;

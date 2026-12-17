@@ -1271,8 +1271,18 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     click(deleteOn('.pg-switch-file'));
     expect(fileRows()).toHaveLength(2);
     expect(doc.querySelector('.pg-switch-file[data-confirm="true"]')).not.toBeNull();
-    click(deleteOn('.pg-switch-file[data-confirm="true"]'));
+    // The question is asked in place, under the row, with both answers.
+    const box = () => doc.querySelector('.pg-switch-confirm');
+    expect(box()?.getAttribute('aria-label')).toMatch(/^Delete .+\?$/);
+    expect(Array.from(box()!.querySelectorAll('button'), (b) => b.textContent)).toEqual(['Delete', 'Keep']);
+    click(doc.querySelector('.pg-switch-confirm-keep'));
+    expect(fileRows()).toHaveLength(2);
+    expect(doc.querySelector('.pg-switch-file[data-confirm="true"]') === null).toBe(true);
+    expect(box() === null).toBe(true);
+    click(deleteOn('.pg-switch-file'));
+    click(doc.querySelector('.pg-switch-confirm-delete'));
     expect(fileRows()).toHaveLength(1);
+    expect(box() === null).toBe(true);
 
     // …and the last remaining file refuses to go, so a project always has one.
     click(deleteOn('.pg-switch-file'));
@@ -1370,6 +1380,7 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(current().querySelector('.pg-switch-label')?.textContent).toBe('Keyboard project 2');
     current().querySelector<HTMLButtonElement>('[aria-label^="Delete"]')!.click();
     expect(current().querySelector('[data-confirm="true"]')).not.toBeNull();
+    expect(doc.querySelector('.pg-switch-confirm-keep') === null).toBe(false);
     current().querySelector<HTMLButtonElement>('[aria-label^="Delete"]')!.click();
     expect(doc.querySelector(`.pg-switch-project[data-pick="${duplicateId}"]`)).toBeNull();
     click(`.pg-switch-project[data-pick="${id}"]`);
