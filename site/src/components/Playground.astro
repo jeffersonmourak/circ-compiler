@@ -82,17 +82,38 @@ const groups = displayGroups(catalogue, []);
         </svg>
         <span class="pg-action-label">Share</span>
       </button>
-      <button type="button" class="pg-action pg-connect-agent" title="Copy this project's Share link and instructions for an agent">
-        <svg class="pg-action-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M5 2v4m6-4v4M3 6h10v1a5 5 0 0 1-5 5v2M3 6v1a5 5 0 0 0 5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-        <span class="pg-action-label">Connect agent</span>
-      </button>
       <ThemeToggle />
     </div>
   </header>
-  <div class="pg-scrim" aria-hidden="true" hidden></div>
-    <nav class="pg-switch" id="pg-switch" aria-label="Workspace" hidden>
+  <div class="pg-body">
+    {/* The rail (64px) and the panel it opens beside the editor: the Library
+        (the project tree), the Agent hand-off and the Settings form, one at a
+        time. The panel pushes the editor; nothing floats. */}
+    <nav class="pg-rail" aria-label="Workbench">
+      <button type="button" class="pg-rail-btn" data-side="library" aria-pressed="false" aria-controls="pg-side">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+        <span>Library</span>
+      </button>
+      <button type="button" class="pg-rail-btn" data-side="agent" aria-pressed="false" aria-controls="pg-side">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 2v4m6-4v4M3 6h10v1a5 5 0 0 1-5 5v2M3 6v1a5 5 0 0 0 5 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <span>Agent</span>
+      </button>
+      <button type="button" class="pg-rail-btn" data-side="settings" aria-pressed="false" aria-controls="pg-side">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 4.5h6m3 0h2m-11 7h2m3 0h6M10 3v3M6 10v3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+        <span>Settings</span>
+      </button>
+      <span class="pg-rail-spacer"></span>
+      <a class="pg-rail-btn" href={url('/reference/getting-started')}>
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 2.5h7l2 2v9h-9zM6 6.5h4M6 9h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" /></svg>
+        <span>Docs</span>
+      </a>
+      <a class="pg-rail-btn" href={url('/gallery')}>
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5h-4.5zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5h-4.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+        <span>Gallery</span>
+      </a>
+    </nav>
+    <aside class="pg-side" id="pg-side" hidden>
+    <nav class="pg-switch" id="pg-switch" data-side-panel="library" aria-label="Library" hidden>
       <label class="pg-switch-search">
         <span aria-hidden="true">⌕</span>
         <input type="search" class="pg-switch-query" aria-label="Find a circuit" placeholder="Find a circuit…" autocomplete="off" spellcheck="false" />
@@ -129,7 +150,39 @@ const groups = displayGroups(catalogue, []);
         <input type="file" class="pg-switch-picker" accept=".circ" aria-label="Import a circuit" hidden />
       </div>
     </nav>
-  <div class="pg-body">
+      <section class="pg-side-panel" data-side-panel="agent" aria-label="Agent" tabindex="-1" hidden>
+        <h2 class="pg-side-title">Agent</h2>
+        <p>An agent in your browser can read this project, edit it, compile it and drive the simulation through the tools this page offers over WebMCP.</p>
+        <p>Connect copies this project's Share link with instructions the agent can follow.</p>
+      <button type="button" class="pg-action pg-connect-agent" title="Copy this project's Share link and instructions for an agent">
+        <svg class="pg-action-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M5 2v4m6-4v4M3 6h10v1a5 5 0 0 1-5 5v2M3 6v1a5 5 0 0 0 5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span class="pg-action-label">Connect agent</span>
+      </button>
+        <p class="pg-side-note">Requested tool inputs and results are shared with the agent. The status line says when one is working.</p>
+      </section>
+      <section class="pg-side-panel" data-side-panel="settings" aria-label="Settings" tabindex="-1" hidden>
+        <h2 class="pg-side-title">Settings</h2>
+          <div class="pg-settings">
+          <fieldset class="pg-settings-group">
+            <legend>Compile</legend>
+            <div><input id="pg-compiler-warn-as-error" type="checkbox" data-setting="warningsAsErrors" /></div>
+            <label for="pg-compiler-warn-as-error">Treat warnings as errors</label>
+          </fieldset>
+          <fieldset class="pg-settings-group">
+            <legend>Editor</legend>
+            <div><input id="pg-editor-wrap-lines" type="checkbox" data-editor-setting="wrapLines" /></div>
+            <label for="pg-editor-wrap-lines">Wrap lines</label>
+            <input id="pg-editor-font-size" type="number" min="10" max="24" step="1" data-editor-setting="fontSize" />
+            <label for="pg-editor-font-size">Font size (px)</label>
+            <input id="pg-editor-tab-size" type="number" min="1" max="8" step="1" data-editor-setting="tabSize" />
+            <label for="pg-editor-tab-size">Tab size</label>
+            <span class="pg-settings-hint">Tab indents with this many spaces.</span>
+          </fieldset>
+        </div>
+      </section>
+    </aside>
     <section class="pg-editor" id="pg-pane-editor">
       <div class="pg-banner" hidden></div>
       {/* Shown while a file is a Logisim project: Logisim saves XML under the
@@ -162,39 +215,6 @@ const groups = displayGroups(catalogue, []);
           aria-label="circ source"
           rows="18"
         >{initial.source}</textarea>
-      </div>
-      {/* The diagnostics footer (design file 3b: 30px). The bar says how many
-          errors and warnings the compiler found and what the source is made
-          of; the counts open the list, the gear opens the settings. Both are
-          about the SOURCE, which is why they sit under the editor. */}
-      <div class="pg-footer" data-open="false" data-tab="diagnostics">
-        <div class="pg-footer-bar">
-          <button type="button" class="pg-footer-counts" data-severity="none" aria-expanded="false" aria-controls="pg-footer-body">
-            <span class="pg-footer-counts-text">0 errors · 0 warnings</span><span class="pg-footer-caret" aria-hidden="true">▾</span>
-          </button>
-          <span class="pg-footer-stats"></span>
-          <button type="button" class="pg-footer-gear" aria-label="Settings" aria-expanded="false" aria-controls="pg-footer-body">⚙</button>
-        </div>
-        <div class="pg-footer-body" id="pg-footer-body" hidden>
-          <ul class="pg-diag" data-footer-panel="diagnostics"></ul>
-          <div class="pg-settings" data-footer-panel="settings" hidden>
-          <fieldset class="pg-settings-group">
-            <legend>Compile</legend>
-            <div><input id="pg-compiler-warn-as-error" type="checkbox" data-setting="warningsAsErrors" /></div>
-            <label for="pg-compiler-warn-as-error">Treat warnings as errors</label>
-          </fieldset>
-          <fieldset class="pg-settings-group">
-            <legend>Editor</legend>
-            <div><input id="pg-editor-wrap-lines" type="checkbox" data-editor-setting="wrapLines" /></div>
-            <label for="pg-editor-wrap-lines">Wrap lines</label>
-            <input id="pg-editor-font-size" type="number" min="10" max="24" step="1" data-editor-setting="fontSize" />
-            <label for="pg-editor-font-size">Font size (px)</label>
-            <input id="pg-editor-tab-size" type="number" min="1" max="8" step="1" data-editor-setting="tabSize" />
-            <label for="pg-editor-tab-size">Tab size</label>
-            <span class="pg-settings-hint">Tab indents with this many spaces.</span>
-          </fieldset>
-        </div>
-        </div>
       </div>
     </section>
     <div
@@ -371,19 +391,22 @@ const groups = displayGroups(catalogue, []);
       </div>
     </aside>
   </div>
-  {/* Row 3 of the frame: the session's drawer, folded to one line until asked
-      for. The line reads the console's transcript — the command title, the
-      last thing typed and the first reply — and opens the drawer on Console
-      or Memory. The drawer itself is the element it was under the output
-      pane; only its row changed. */}
+  {/* Row 3 of the frame: the bottom panel, folded to one line until asked
+      for. Folded, the line reads the console's transcript (the command
+      title, the last thing typed and the first reply) and counts the
+      problems; either end opens the panel on its tab. Open, the panel is two
+      tabs over one body: the session's console and the compiler's problems. */}
   <div class="pg-term" data-open="false">
-    <div class="pg-term-line" tabindex="0" role="group" aria-label="Session console and memory">
+    <div class="pg-term-line" tabindex="0" role="group" aria-label="Console and problems">
       <span class="pg-term-title">circ-compile main.circ --sim</span>
       <span class="pg-term-prompt" aria-hidden="true">&gt;</span>
       <span class="pg-term-cmd"></span>
       <span class="pg-term-sep" aria-hidden="true"></span>
       <span class="pg-term-reply">Compile a circuit first.</span>
       <span class="pg-term-spacer"></span>
+      <button type="button" class="pg-footer-counts" data-severity="none" aria-expanded="false" aria-controls="pg-drawer">
+        <span class="pg-footer-counts-text">0 errors · 0 warnings</span>
+      </button>
       <button type="button" class="pg-term-open" data-term="console" aria-controls="pg-drawer">Console <span aria-hidden="true">▴</span></button>
       <button type="button" class="pg-term-open pg-term-mem" data-term="memory" aria-controls="pg-bench-memory" aria-disabled="true">Memory</button>
     </div>
@@ -392,46 +415,51 @@ const groups = displayGroups(catalogue, []);
       role="separator"
       tabindex="0"
       aria-orientation="horizontal"
-      aria-label="Resize the output and the drawer"
+      aria-label="Resize the output and the panel"
       aria-controls="pg-pane-output pg-drawer"
       hidden
     ></div>
-    <div class="pg-drawer" id="pg-drawer" data-open="false">
-          {/* The --sim protocol at a prompt, dressed as an editor's terminal:
-              a bar with the command the terminal is "running" and its
-              actions, the log, the prompt line. Every line in the log is
-              the executor's reply, the echo of a line (`> …`) — typed, or
-              what another face did — or a comment (`# …`); Copy script
-              gives the lines --sim accepts. The note says why there is
-              nothing to drive. */}
-          <div class="pg-console">
-            <div class="pg-console-head">
-              <span class="pg-console-tab">Console</span>
-              <span class="pg-console-title">circ-compile main.circ --sim</span>
-              <span class="pg-console-actions">
-                <button type="button" class="pg-console-btn" data-console="clear" title="Clear the log (Ctrl+L)">Clear</button>
-                <button type="button" class="pg-console-btn" data-console="script" title="Copy the commands, as a --sim script">Copy script</button>
-                <button type="button" class="pg-console-btn" data-console="log" title="Copy the whole log">Copy log</button>
-              </span>
-              <button type="button" class="pg-drawer-close" aria-label="Close drawer">▾</button>
-            </div>
-            <p class="pg-console-note">Compile a circuit first.</p>
-            <pre class="pg-console-log" aria-live="polite" aria-label="Console transcript"></pre>
-            <form class="pg-console-form">
-              <span class="pg-console-prompt" aria-hidden="true">&gt;</span>
-              <span class="pg-console-caret" aria-hidden="true"></span>
-              <input
-                class="pg-console-in"
-                type="text"
-                spellcheck="false"
-                autocomplete="off"
-                autocapitalize="off"
-                aria-label="Protocol command; help lists them"
-                placeholder="help"
-                disabled
-              />
-            </form>
-          </div>
+    <div class="pg-drawer" id="pg-drawer" data-open="false" data-tab="console">
+      <div class="pg-console-head">
+        <div class="pg-drawer-tabs" role="tablist" aria-label="Panel">
+          <button type="button" role="tab" class="pg-drawer-tab pg-console-tab" data-drawer-tab="console" aria-selected="true" aria-controls="pg-panel-console" tabindex="0">Console</button>
+          <button type="button" role="tab" class="pg-drawer-tab" data-drawer-tab="problems" aria-selected="false" aria-controls="pg-panel-problems" tabindex="-1">Problems <span class="pg-problems-count"></span></button>
+        </div>
+        <span class="pg-console-title">circ-compile main.circ --sim</span>
+        <span class="pg-footer-stats"></span>
+        <span class="pg-console-actions">
+          <button type="button" class="pg-console-btn" data-console="clear" title="Clear the log (Ctrl+L)">Clear</button>
+          <button type="button" class="pg-console-btn" data-console="script" title="Copy the commands, as a --sim script">Copy script</button>
+          <button type="button" class="pg-console-btn" data-console="log" title="Copy the whole log">Copy log</button>
+        </span>
+        <button type="button" class="pg-drawer-close" aria-label="Close panel">▾</button>
+      </div>
+      {/* The --sim protocol at a prompt: the log, the prompt line. Every line
+          in the log is the executor's reply, the echo of a line (`> …`),
+          typed or what another face did, or a comment (`# …`); Copy script
+          gives the lines --sim accepts. The note says why there is nothing
+          to drive. */}
+      <div class="pg-console" id="pg-panel-console" role="tabpanel" data-drawer-panel="console">
+        <p class="pg-console-note">Compile a circuit first.</p>
+        <pre class="pg-console-log" aria-live="polite" aria-label="Console transcript"></pre>
+        <form class="pg-console-form">
+          <span class="pg-console-prompt" aria-hidden="true">&gt;</span>
+          <span class="pg-console-caret" aria-hidden="true"></span>
+          <input
+            class="pg-console-in"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            aria-label="Protocol command; help lists them"
+            placeholder="help"
+            disabled
+          />
+        </form>
+      </div>
+      <div class="pg-problems" id="pg-panel-problems" role="tabpanel" data-drawer-panel="problems" tabindex="-1" hidden>
+        <ul class="pg-diag"></ul>
+      </div>
     </div>
   </div>
   <footer class="pg-statusline">
@@ -567,7 +595,9 @@ const groups = displayGroups(catalogue, []);
     type CatalogueItem,
     type PlaygroundStore,
     type View as StoredView,
-    type FooterTab,
+    PANEL_TABS,
+    type PanelTab,
+    type SidePanel,
   } from '../utils/playground-store.ts';
   import {
     ANALYZE_DEBOUNCE_MS,
@@ -667,7 +697,6 @@ const groups = displayGroups(catalogue, []);
     const zoomPct = el.querySelector<HTMLButtonElement>('.pg-zoom-pct')!;
     const zoomFit = el.querySelector<HTMLButtonElement>('.pg-zoom-fit')!;
     const wsRoot = el.querySelector<HTMLElement>('.pg-switch')!;
-    const scrim = el.querySelector<HTMLElement>('.pg-scrim')!;
     const crumbChevron = el.querySelector<HTMLElement>('.pg-crumb-chevron')!;
     const switchQuery = el.querySelector<HTMLInputElement>('.pg-switch-query')!;
     const crumb = el.querySelector<HTMLButtonElement>('.pg-crumb')!;
@@ -687,13 +716,16 @@ const groups = displayGroups(catalogue, []);
     const viewPanels = Array.from(el.querySelectorAll<HTMLElement>('[data-view-panel]'));
     // The diagnostics footer under the editor: its bar, the two openers, and
     // the body the two panels share.
-    const footer = el.querySelector<HTMLElement>('.pg-footer')!;
     const footerCounts = el.querySelector<HTMLButtonElement>('.pg-footer-counts')!;
     const footerCountsText = el.querySelector<HTMLElement>('.pg-footer-counts-text')!;
     const footerStats = el.querySelector<HTMLElement>('.pg-footer-stats')!;
-    const footerGear = el.querySelector<HTMLButtonElement>('.pg-footer-gear')!;
-    const footerBody = el.querySelector<HTMLElement>('.pg-footer-body')!;
-    const footerPanels = Array.from(el.querySelectorAll<HTMLElement>('[data-footer-panel]'));
+    const drawerTabs = Array.from(el.querySelectorAll<HTMLButtonElement>('.pg-drawer-tab'));
+    const drawerPanels = Array.from(el.querySelectorAll<HTMLElement>('[data-drawer-panel]'));
+    const problemsPanel = el.querySelector<HTMLElement>('.pg-problems')!;
+    const problemsCount = el.querySelector<HTMLElement>('.pg-problems-count')!;
+    const sideEl = el.querySelector<HTMLElement>('.pg-side')!;
+    const sidePanels = Array.from(el.querySelectorAll<HTMLElement>('[data-side-panel]'));
+    const railButtons = Array.from(el.querySelectorAll<HTMLButtonElement>('.pg-rail-btn[data-side]'));
     // The drawer: the session's strip under the Simulate and Data panels,
     // with the same scoped [role=tab] query as the two strips above.
     const drawer = el.querySelector<HTMLElement>('.pg-drawer')!;
@@ -934,6 +966,8 @@ const groups = displayGroups(catalogue, []);
       restoreShareUi: null as null | ((value: string) => void),
       onEngineChange: null as null | (() => void),
       shareUi: null as null | (() => ShareUi),
+      /** The rail's panel opened or closed: the dividers re-clamp. */
+      onSideChange: null as null | (() => void),
       /** The Bench's Clock section; set once the clock is declared. */
       clockOpen: null as null | (() => boolean),
       setClockOpen: null as null | ((open: boolean) => void),
@@ -1214,86 +1248,85 @@ const groups = displayGroups(catalogue, []);
       applyPinFilter();
     });
 
-    // ---- the diagnostics footer ----
-    // The bar under the editor says how many errors and warnings there are and
-    // what the source is made of; its body opens on the diagnostics list or on
-    // the settings form. The gestures are the dock's: the counts open the body
-    // on diagnostics, or close it when it is already open there; the gear
-    // does the same for settings; the other button while open switches panel.
-    // Escape in the body closes it and hands focus back to whichever opened it.
-    let footerOpener: HTMLButtonElement | null = null;
-    function reflectFooter() {
-      const open = footer.dataset.open === 'true';
-      const tab = footer.dataset.tab;
-      footerCounts.setAttribute('aria-expanded', String(open && tab === 'diagnostics'));
-      footerGear.setAttribute('aria-expanded', String(open && tab === 'settings'));
+    // ---- the bottom panel's tabs ----
+    // Console and Problems share the panel. Folded, the line carries the
+    // counts as a button that opens the panel on Problems, or folds it when
+    // it is already there; the Console opener does the same for its tab.
+    let panelTab: PanelTab = 'console';
+    function reflectProblems() {
+      footerCounts.setAttribute('aria-expanded', String(drawer.dataset.open === 'true' && panelTab === 'problems'));
     }
-    function showFooterTab(tab: FooterTab, opts: { persist?: boolean } = {}) {
-      footer.dataset.tab = tab;
-      for (const p of footerPanels) p.hidden = p.dataset.footerPanel !== tab;
-      reflectFooter();
-      if (opts.persist !== false) store.update((draft) => { draft.footer.tab = tab; });
-    }
-    function setFooterOpen(open: boolean, opts: { persist?: boolean } = {}) {
-      footer.dataset.open = String(open);
-      footerBody.hidden = !open;
-      reflectFooter();
-      if (opts.persist !== false) store.update((draft) => { draft.footer.open = open; });
-    }
-    function toggleFooter(tab: FooterTab, opener: HTMLButtonElement) {
-      if (footer.dataset.open === 'true' && footer.dataset.tab === tab) {
-        setFooterOpen(false);
-        return;
+    function showPanelTab(tab: PanelTab, opts: { persist?: boolean } = {}) {
+      panelTab = tab;
+      drawer.dataset.tab = tab;
+      for (const b of drawerTabs) {
+        const on = b.dataset.drawerTab === tab;
+        b.setAttribute('aria-selected', String(on));
+        b.tabIndex = on ? 0 : -1;
       }
-      footerOpener = opener;
-      showFooterTab(tab);
-      setFooterOpen(true);
+      for (const p of drawerPanels) p.hidden = p.dataset.drawerPanel !== tab;
+      reflectProblems();
+      if (opts.persist !== false) store.update((draft) => { draft.panel = tab; });
     }
-    footerCounts.addEventListener('click', () => toggleFooter('diagnostics', footerCounts));
-    footerGear.addEventListener('click', () => toggleFooter('settings', footerGear));
-    footerBody.addEventListener('keydown', (e) => {
+    function openProblems() {
+      showPanelTab('problems');
+      setDrawerOpen(true);
+      problemsPanel.focus();
+    }
+    footerCounts.addEventListener('click', () => {
+      if (drawer.dataset.open === 'true' && panelTab === 'problems') setDrawerOpen(false);
+      else openProblems();
+    });
+    for (const b of drawerTabs) {
+      b.addEventListener('click', () => showPanelTab(b.dataset.drawerTab as PanelTab));
+      b.addEventListener('keydown', (e) => {
+        const at = PANEL_TABS.indexOf(panelTab);
+        const next = e.key === 'ArrowLeft' ? Math.max(0, at - 1) : e.key === 'ArrowRight' ? Math.min(PANEL_TABS.length - 1, at + 1) : null;
+        if (next === null) return;
+        e.preventDefault();
+        showPanelTab(PANEL_TABS[next]);
+        drawerTabs.find((t) => t.dataset.drawerTab === PANEL_TABS[next])?.focus();
+      });
+    }
+    problemsPanel.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
-      setFooterOpen(false);
-      (footerOpener ?? footerCounts).focus();
+      setDrawerOpen(false);
+      footerCounts.focus();
     });
 
     // ---- the drawer ----
-    // The drawer keeps its open state while Schematic hides the whole row.
+    // The panel is under every view: Problems are the source's, and the
+    // console drives the session whichever view shows it.
     /** The drawer's divider, created with the main one once the panes exist. */
     let drawerSplitter: ReturnType<typeof createSplitter> | null = null;
     const drawerClose = el.querySelector<HTMLButtonElement>('.pg-drawer-close')!;
     const termLine = el.querySelector<HTMLElement>('.pg-term-line')!;
 
-    /** A hidden or folded drawer has no divider to reach. */
+    /** A folded panel has no divider to reach. */
     function refreshDrawerSeparator() {
-      drawerSeparator.hidden = term.hidden || drawer.dataset.open !== 'true';
+      drawerSeparator.hidden = drawer.dataset.open !== 'true';
       drawerSplitter?.refresh();
     }
 
     function syncDrawerVisibility() {
-      const hidden = state.view === 'schematic';
-      const hadFocus = hidden && term.contains(document.activeElement);
-      term.hidden = hidden;
-      term.toggleAttribute('inert', hidden);
-      el.style.setProperty('--pg-term-h', hidden ? '0px' : drawer.dataset.open === 'true' ? 'var(--pg-drawer-h, 320px)' : '');
+      el.style.setProperty('--pg-term-h', drawer.dataset.open === 'true' ? 'var(--pg-drawer-h, 320px)' : '');
       refreshDrawerSeparator();
-      if (hadFocus) viewTabs.find((b) => b.dataset.view === 'schematic')?.focus();
     }
 
     /** Open state is the terminal row's: `data-open` on it, and the row's
      *  height on the frame, written together so the two cannot disagree. */
     function setDrawerOpen(open: boolean) {
-      if (open && state.view === 'schematic') return;
       term.dataset.open = String(open);
       drawer.dataset.open = String(open);
       for (const b of termOpeners) b.setAttribute('aria-expanded', String(open));
       syncDrawerVisibility();
+      reflectProblems();
       if (!open && (drawer.contains(document.activeElement) || document.activeElement === drawerSeparator)) termOpeners[0]?.focus();
     }
     drawerClose.addEventListener('click', () => setDrawerOpen(false));
     const openConsole = () => {
-      if (term.hidden) return;
+      showPanelTab('console');
       setDrawerOpen(true);
       (consoleIn.disabled ? drawerClose : consoleIn).focus();
     };
@@ -1315,11 +1348,10 @@ const groups = displayGroups(catalogue, []);
     }
     for (const b of termOpeners) {
       b.addEventListener('click', () => {
-        if (term.hidden) return;
         if (b.dataset.term === 'memory') {
           if (benchSections.memory.hidden) return;
           showBenchSection('memory', { focus: true });
-        } else if (drawer.dataset.open === 'true') setDrawerOpen(false);
+        } else if (drawer.dataset.open === 'true' && panelTab === 'console') setDrawerOpen(false);
         else openConsole();
       });
     }
@@ -2411,50 +2443,50 @@ const groups = displayGroups(catalogue, []);
       else focusNode(0);
     });
 
-    // ---- the workspace card ----
-    // The tree opens under the breadcrumb and closes on Escape, on a click
-    // outside it, or on the breadcrumb again; focus goes back to the button
-    // it came from. Nothing else on the bench moves when it opens.
+    // ---- the rail's panel ----
+    // One panel at a time beside the editor: the Library (the project tree),
+    // the Agent hand-off, the Settings form. It pushes the editor rather than
+    // covering it. The breadcrumb and the search shortcut open the Library;
+    // opening a project from it closes it again, so the editor has its room
+    // back, and Escape inside any panel closes it and gives the focus back
+    // to what opened it.
+    let side: SidePanel | null = null;
+    function setSide(next: SidePanel | null, opts: { persist?: boolean; focus?: boolean } = {}) {
+      if (next === side) return;
+      const was = side;
+      side = next;
+      sideEl.hidden = next === null;
+      for (const p of sidePanels) p.hidden = p.dataset.sidePanel !== next;
+      for (const b of railButtons) b.setAttribute('aria-pressed', String(b.dataset.side === next));
+      crumb.setAttribute('aria-expanded', String(next === 'library'));
+      crumbChevron.textContent = next === 'library' ? '▴' : '▾';
+      if (opts.persist !== false) store.update((draft) => { draft.side = next; });
+      if (was === 'library') { query = ''; switchQuery.value = ''; }
+      if (was === 'library' || next === 'library') renderTree();
+      hooks.onSideChange?.();
+      if (opts.focus === false) return;
+      if (next === null) (was === 'library' ? crumb : railButtons.find((b) => b.dataset.side === was))?.focus();
+      else if (next === 'library') { switchQuery.focus(); switchQuery.select(); }
+      else sidePanels.find((p) => p.dataset.sidePanel === next)?.focus();
+    }
     function openSwitcher() {
-      setSwitcherOpen(true);
+      if (side !== 'library') { setSide('library'); return; }
       switchQuery.focus();
       switchQuery.select();
     }
-    function closeSwitcher(opts: { focus?: boolean } = {}) { setSwitcherOpen(false, opts); }
-    function setSwitcherOpen(open: boolean, opts: { focus?: boolean } = {}) {
-      if (open === !wsRoot.hidden) return;
-      crumb.setAttribute('aria-expanded', String(open));
-      crumbChevron.textContent = open ? '▴' : '▾';
-      wsRoot.hidden = !open;
-      scrim.hidden = !open;
-      if (open) {
-        renderTree();
-        document.addEventListener('pointerdown', onOutsidePointer, true);
-        document.addEventListener('keydown', onSwitcherKey, true);
-      } else {
-        document.removeEventListener('pointerdown', onOutsidePointer, true);
-        document.removeEventListener('keydown', onSwitcherKey, true);
-        query = '';
-        switchQuery.value = '';
-        renderTree();
-        if (opts.focus !== false) crumb.focus();
-      }
+    function closeSwitcher(opts: { focus?: boolean } = {}) { if (side === 'library') setSide(null, opts); }
+    for (const b of railButtons) {
+      b.addEventListener('click', () => setSide(side === b.dataset.side ? null : (b.dataset.side as SidePanel)));
     }
-    function onOutsidePointer(e: Event) {
-      const t = e.target as Node | null;
-      if (t && (wsRoot.contains(t) || crumb.contains(t))) return;
-      closeSwitcher({ focus: t === scrim || wsRoot.contains(document.activeElement) });
-    }
-    function onSwitcherKey(e: KeyboardEvent) {
-      if (e.key !== 'Escape') return;
-      // A rename input owns its own Escape; the card closes on the next one.
+    sideEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // A rename input owns its own Escape; the panel closes on the next one.
       if ((e.target as HTMLElement | null)?.classList.contains('pg-switch-input')) return;
       e.preventDefault();
       e.stopPropagation();
-      closeSwitcher();
-    }
-    crumb.addEventListener('click', () => wsRoot.hidden ? openSwitcher() : closeSwitcher());
-    scrim.addEventListener('click', () => closeSwitcher());
+      setSide(null);
+    });
+    crumb.addEventListener('click', () => (side === 'library' ? closeSwitcher() : openSwitcher()));
     const nav = el.querySelector<HTMLElement>('.pg-nav')!;
     new ResizeObserver(() => {
       const height = nav.getBoundingClientRect().height;
@@ -2466,12 +2498,6 @@ const groups = displayGroups(catalogue, []);
       if (target?.closest('input, textarea') && target !== switchQuery && !target.closest('.pg-cm')) return;
       e.preventDefault();
       openSwitcher();
-    });
-    // The popover is non-modal. Leaving it by Tab closes it without stealing
-    // focus from the next bench control.
-    wsRoot.addEventListener('focusout', (e) => {
-      const next = e.relatedTarget as Node | null;
-      if (next && !wsRoot.contains(next) && !crumb.contains(next)) closeSwitcher({ focus: false });
     });
     wsBody.addEventListener('focusin', (e) => {
       const row = (e.target as HTMLElement).closest<HTMLElement>('.pg-switch-row');
@@ -3619,8 +3645,8 @@ const groups = displayGroups(catalogue, []);
       // After the rest of this script has run: the Clock panel is declared
       // below, and a link with no source reaches here without an await.
       if (restorePanels && intent.ui !== undefined) { const panels = intent.ui; queueMicrotask(() => hooks.restoreShareUi?.(panels)); }
-      showFooterTab(store.envelope.footer.tab, { persist: false });
-      setFooterOpen(store.envelope.footer.open, { persist: false });
+      showPanelTab(store.envelope.panel, { persist: false });
+      setSide(store.envelope.side, { persist: false, focus: false });
       renderFooterBar();
       applyTruthGate();
       renderWorkspace();
@@ -3639,6 +3665,7 @@ const groups = displayGroups(catalogue, []);
     // minmax(0, 1fr)`), the envelope's `layout.sourceWidth`.
     const body = el.querySelector<HTMLElement>('.pg-body')!;
     const separator = el.querySelector<HTMLElement>('.pg-splitter')!;
+    const editorPane = el.querySelector<HTMLElement>('.pg-editor')!;
     const splitter = createSplitter({
       container: body,
       separator,
@@ -3646,10 +3673,16 @@ const groups = displayGroups(catalogue, []);
       property: '--pg-source-w',
       initial: store.envelope.layout.sourceWidth,
       minPx: 320,
-      maxReservePx: 480,
+      maxReservePx: 320,
       stepPx: 16,
       coarseStepPx: 64,
       labels: ['source', 'canvas'],
+      // The rail and its panel sit before the source column, and the Bench
+      // after the canvas: the divider shares out what is between them.
+      measure: () => {
+        const from = editorPane.getBoundingClientRect().left;
+        return { start: from, size: Math.max(0, outputPane.getBoundingClientRect().right - from) };
+      },
       // Only a drag, a key or a double-click persists; a window resize
       // re-clamps what is rendered and never commits.
       onCommit: (px) => store.update((draft) => { draft.layout.sourceWidth = px; }),
@@ -3688,6 +3721,7 @@ const groups = displayGroups(catalogue, []);
       benchSplitter.refresh();
     };
     narrow.addEventListener('change', applyBreakpoint);
+    hooks.onSideChange = () => { splitter.refresh(); benchSplitter.refresh(); };
     applyBreakpoint();
 
     // The drawer's divider: the output panels' share of the pane, so the
@@ -4714,6 +4748,8 @@ const groups = displayGroups(catalogue, []);
       footerCountsText.textContent = left;
       footerStats.textContent = right;
       footerCounts.dataset.severity = summary.errors > 0 ? 'error' : summary.warnings > 0 ? 'warning' : 'none';
+      const problems = summary.errors + summary.warnings;
+      problemsCount.textContent = problems > 0 ? String(problems) : '';
     }
 
     /** The Logisim notice above the file strip: up while the compiler calls
@@ -5796,7 +5832,7 @@ const groups = displayGroups(catalogue, []);
         ...(state.dataOpen ? { base: settings().valueFormat } : {}),
         clock: clock.open,
         ...(clock.open ? { hz: clock.hz, ...(clock.pin !== null ? { pin: clock.pin } : {}) } : {}),
-        drawer: state.view !== 'schematic' && drawer.dataset.open === 'true',
+        drawer: drawer.dataset.open === 'true',
         // The event engine is every reader's default; a link says nothing of it.
         ...(engineInUse() === 'compiled' ? { engine: 'compiled' as const } : {}),
       };

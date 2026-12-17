@@ -48,19 +48,20 @@ export function restoreStoreLimits(): void {
 
 /**
  * The canvas region's three views. Data is not among them: it is a panel that
- * can be open over any view (Phase 5), and diagnostics belong to the source,
- * in the footer under the editor.
+ * section of the Bench beside every view, and diagnostics are the bottom
+ * panel's Problems tab.
  */
 export type View = 'schematic' | 'live' | 'truth';
 export const VIEWS: readonly View[] = ['schematic', 'live', 'truth'];
 
-/** The footer under the editor: open or not, and which panel it was left on.
- *  Remembered separately, as the dock's were. */
-export interface FooterState {
-  open: boolean;
-  tab: 'diagnostics' | 'settings';
-}
-export type FooterTab = FooterState['tab'];
+/** The bottom panel's two tabs. Whether the panel is open is not stored: it
+ *  starts folded on every visit, as the drawer always has. */
+export const PANEL_TABS = ['console', 'problems'] as const;
+export type PanelTab = (typeof PANEL_TABS)[number];
+
+/** The rail's panels: one at a time beside the editor, or none. */
+export const SIDE_PANELS = ['library', 'agent', 'settings'] as const;
+export type SidePanel = (typeof SIDE_PANELS)[number];
 
 /** Which rows of the workspace explorer the reader has open. Ids, not
  *  indices: a group or project keeps its expansion across a content change
@@ -148,7 +149,10 @@ export interface PlaygroundEnvelope {
   bench: BenchState;
   /** Open drawer height in CSS pixels; clamped on render, not on read. */
   drawerHeight: number;
-  footer: FooterState;
+  /** The bottom panel's tab. */
+  panel: PanelTab;
+  /** The rail's open panel, if any. */
+  side: SidePanel | null;
   ws: WorkspaceState;
 }
 
@@ -173,10 +177,6 @@ export interface TimerLike {
   clearTimeout(id: number): void;
 }
 
-const FOOTER_TABS: readonly FooterTab[] = ['diagnostics', 'settings'];
-// Shut. The footer's bar already says how many errors and warnings there are,
-// so opening it is for reading the messages, which is a deliberate act.
-export const DEFAULT_FOOTER: FooterState = { open: false, tab: 'diagnostics' };
 /** All three display groups start open; project files are revealed at load. */
 export const DEFAULT_WS: WorkspaceState = { expanded: ['tour', 'examples', 'yours'] };
 /** Enough for every group plus every project; past this the envelope is being
@@ -219,7 +219,8 @@ export function defaultEnvelope(): PlaygroundEnvelope {
     dataOpen: true,
     bench: { collapsed: [] },
     drawerHeight: 320,
-    footer: { ...DEFAULT_FOOTER },
+    panel: 'console',
+    side: null,
     ws: { expanded: [...DEFAULT_WS.expanded] },
   };
 }
@@ -228,16 +229,6 @@ const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** Field by field, as the dock's state was: a version-1 envelope from before
- *  the dock existed migrates with neither field, and each falls back alone. */
-function normalizeFooter(raw: unknown): FooterState {
-  const out: FooterState = { ...DEFAULT_FOOTER };
-  if (!isObject(raw)) return out;
-  if (typeof raw.open === 'boolean') out.open = raw.open;
-  if (FOOTER_TABS.includes(raw.tab as FooterTab)) out.tab = raw.tab as FooterTab;
-  return out;
-}
 
 /** A whole number of pixels the bench can show; anything else is the default. */
 function normalizeSourceWidth(raw: unknown): number {
@@ -313,12 +304,20 @@ function normalizeBench(raw: unknown): BenchState {
  * A version-2 envelope reshaped for version 3. The floating Data card became
  * the Bench's Pins section: its per-project positions have nothing left to
  * place, and a reader who had the card closed still finds the section open,
- * because the Bench is a column and not an overlay. Everything else rides
- * through, and the Bench's own fields are absent, so `normalize` defaults them.
+ * because the Bench is a column and not an overlay. The footer's state is
+ * mapped below. Everything else rides through, and the fields version 3 adds
+ * are absent, so `normalize` defaults them.
  */
 export function migrateV2(raw: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...raw, version: 3, dataOpen: true };
   delete out.dataPanel;
+  // The footer under the editor is gone: its diagnostics list is the bottom
+  // panel's Problems tab and its settings form is the rail's Settings panel.
+  // A reader who left it open on one finds that one where it went.
+  const footer = isObject(raw.footer) ? raw.footer : {};
+  delete out.footer;
+  if (footer.open === true && footer.tab === 'settings') out.side = 'settings';
+  if (footer.open === true && footer.tab !== 'settings') out.panel = 'problems';
   return out;
 }
 
@@ -418,7 +417,8 @@ export function normalize(raw: unknown): { envelope: PlaygroundEnvelope; note: S
       dataOpen: body.dataOpen !== false,
       bench: normalizeBench(body.bench),
       drawerHeight: typeof body.drawerHeight === 'number' && Number.isFinite(body.drawerHeight) && body.drawerHeight > 0 ? body.drawerHeight : 320,
-      footer: normalizeFooter(body.footer),
+      panel: PANEL_TABS.includes(body.panel as PanelTab) ? (body.panel as PanelTab) : 'console',
+      side: SIDE_PANELS.includes(body.side as SidePanel) ? (body.side as SidePanel) : null,
       ws: normalizeWorkspace(body.ws),
     },
     note: null,

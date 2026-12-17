@@ -90,7 +90,7 @@ describe('playground store', () => {
   test('defaults and round-trip', () => {
     const env = defaultEnvelope();
     expect(Object.keys(env).sort()).toEqual(
-      ['activeFile', 'activeId', 'bench', 'dataOpen', 'drawerHeight', 'editor', 'footer', 'layout', 'moduleFaces', 'scratch', 'settings', 'sourceImages', 'version', 'view', 'ws'].sort(),
+      ['activeFile', 'activeId', 'bench', 'dataOpen', 'drawerHeight', 'editor', 'layout', 'moduleFaces', 'panel', 'scratch', 'settings', 'side', 'sourceImages', 'version', 'view', 'ws'].sort(),
     );
     expect(env.version).toBe(3);
     expect(env.settings.truthTableCap).toBe(12);
@@ -101,7 +101,8 @@ describe('playground store', () => {
     expect(env.dataOpen).toBe(true);
     expect(env.bench).toEqual({ collapsed: [] });
     expect(env.drawerHeight).toBe(320);
-    expect(env.footer).toEqual({ open: false, tab: 'diagnostics' });
+    expect(env.panel).toBe('console');
+    expect(env.side).toBeNull();
     expect(env.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288 });
     // The reader's own projects open; every catalogue group starts shut, and
     // whichever one holds the open project is revealed at load.
@@ -193,7 +194,9 @@ describe('playground store', () => {
     expect(envelope.view).toBe('live');
     expect(envelope.dataOpen).toBe(true);
     expect(normalize({ ...raw, tab: 'simulate' }).envelope.dataOpen).toBe(true);
-    expect(envelope.footer).toEqual({ open: true, tab: 'settings' });
+    // The dock was open on its settings: the rail's Settings panel is.
+    expect(envelope.side).toBe('settings');
+    expect(envelope.panel).toBe('console');
     // The main splitter's share is gone; the drawer's rides through.
     expect(envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288 });
     expect(envelope.drawerHeight).toBe(320);
@@ -279,24 +282,17 @@ describe('playground store', () => {
     expect(normalize({ ...defaultEnvelope(), dataOpen: false }).envelope.dataOpen).toBe(false);
     expect(normalize({ ...defaultEnvelope(), dataOpen: true }).envelope.dataOpen).toBe(true);
 
-    // The footer defaults field by field.
-    const noFooter = { ...defaultEnvelope() } as Record<string, unknown>;
-    delete noFooter.footer;
-    expect(normalize(noFooter).envelope.footer).toEqual({ open: false, tab: 'diagnostics' });
-    expect(normalize({ ...defaultEnvelope(), footer: 'nope' }).envelope.footer).toEqual({ open: false, tab: 'diagnostics' });
-    expect(normalize({ ...defaultEnvelope(), footer: { open: true } }).envelope.footer).toEqual({
-      open: true,
-      tab: 'diagnostics',
-    });
-    expect(normalize({ ...defaultEnvelope(), footer: { tab: 'settings' } }).envelope.footer).toEqual({
-      open: false,
-      tab: 'settings',
-    });
-    // A panel the footer does not have falls back without touching `open`.
-    expect(normalize({ ...defaultEnvelope(), footer: { open: true, tab: 'memory' } }).envelope.footer).toEqual({
-      open: true,
-      tab: 'diagnostics',
-    });
+    // The panel's tab and the rail's panel are one of their names or the default.
+    expect(normalize({ ...defaultEnvelope(), panel: 'problems' }).envelope.panel).toBe('problems');
+    expect(normalize({ ...defaultEnvelope(), panel: 'memory' }).envelope.panel).toBe('console');
+    for (const side of ['library', 'agent', 'settings']) expect(normalize({ ...defaultEnvelope(), side }).envelope.side).toBe(side as never);
+    expect(normalize({ ...defaultEnvelope(), side: 'nope' }).envelope.side).toBeNull();
+    // The footer's open panel lands where it went.
+    const v2 = (footer: unknown) => normalize({ ...defaultEnvelope(), version: 2, footer }).envelope;
+    expect(v2({ open: true, tab: 'diagnostics' })).toMatchObject({ panel: 'problems', side: null });
+    expect(v2({ open: true, tab: 'settings' })).toMatchObject({ panel: 'console', side: 'settings' });
+    expect(v2({ open: false, tab: 'settings' })).toMatchObject({ panel: 'console', side: null });
+    expect('footer' in v2({ open: true })).toBe(false);
 
     // The source column: whole pixels the bench can show, else the default.
     const width = (v: unknown) => normalize({ ...defaultEnvelope(), layout: { sourceWidth: v, ratios: {} } }).envelope.layout.sourceWidth;

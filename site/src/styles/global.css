@@ -997,7 +997,7 @@ hr {
   white-space: nowrap;
   z-index: 5;
 }
-.pg-hint { left: 16px; }
+.pg-hint { left: 16px; max-width: calc(100% - 190px); overflow: hidden; text-overflow: ellipsis; }
 .pg-hint:empty { display: none; }
 .pg-zoom { right: 16px; display: inline-flex; align-items: center; gap: 6px; }
 .pg-zoom button {
@@ -1059,26 +1059,6 @@ hr {
    counts in --fg with a caret when either is non-zero). Its body opens on the
    label surface: the diagnostics as a grid of glyph · position · code ·
    message, or the settings form behind the gear. */
-.pg-footer {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  max-height: 45%;
-  border-top: 1px solid var(--border);
-  font-family: var(--font-mono);
-}
-.pg-footer-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 30px;
-  flex: none;
-  padding: 0 12px 0 16px;
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-}
 .pg-footer-counts {
   display: inline-flex;
   align-items: center;
@@ -1091,32 +1071,11 @@ hr {
   cursor: pointer;
 }
 .pg-footer-counts[data-severity='none'] { color: var(--muted); }
-.pg-footer-counts[data-severity='none'] .pg-footer-caret { display: none; }
-.pg-footer-caret { color: var(--muted); font-size: 10px; transition: transform 120ms ease; }
-.pg-footer-counts[aria-expanded='true'] .pg-footer-caret { transform: rotate(180deg); }
-.pg-footer-stats { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
-.pg-footer-gear {
-  font: inherit;
-  font-size: 13px;
-  line-height: 1;
-  color: var(--muted);
-  background: transparent;
-  border: 0;
-  padding: 0 2px;
-  cursor: pointer;
-}
-.pg-footer-counts:hover,
-.pg-footer-gear:hover { color: var(--fg); }
-.pg-footer-gear[aria-expanded='true'] { color: var(--accent); }
-.pg-footer-counts:focus-visible,
-.pg-footer-gear:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pg-footer-body {
-  overflow: auto;
-  min-height: 0;
-  background: var(--pane-label-bg);
-  border-top: 1px solid var(--border);
-}
-.pg-footer-body[hidden] { display: none; }
+.pg-footer-stats { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--font-mono); color: var(--muted); min-width: 0; }
+.pg-footer-counts:hover { color: var(--fg); }
+.pg-footer-counts[data-severity='error'] { color: var(--danger); }
+.pg-footer-counts[aria-expanded='true'] { color: var(--accent); }
+.pg-footer-counts:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pg-diag {
   list-style: none;
   margin: 0;
@@ -1358,7 +1317,7 @@ span.pg-diag-pos { color: var(--muted); cursor: default; }
 /* The count beside the tab label, so a collapsed dock still says how many. */
 
 /* The console and declared memories share the open terminal row. */
-[data-layout='app'] .pg-drawer { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; overflow: hidden; background: var(--pane-bg); }
+[data-layout='app'] .pg-drawer { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--code-bg); }
 [data-layout='app'] .pg-drawer-mem { min-width: 0; }
 [data-layout='app'] .pg-drawer-mem[hidden],
 [data-layout='app'] .pg-drawer[hidden],
@@ -1401,7 +1360,7 @@ span.pg-diag-pos { color: var(--muted); cursor: default; }
 [data-layout='app'] .pg-console {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
@@ -1415,6 +1374,7 @@ span.pg-diag-pos { color: var(--muted); cursor: default; }
   cursor: text;
 }
 [data-layout='app'] .pg-console-head {
+  font-family: var(--font-mono);
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1424,7 +1384,33 @@ span.pg-diag-pos { color: var(--muted); cursor: default; }
   border-bottom: 1px solid var(--border);
   cursor: default;
 }
-[data-layout='app'] .pg-console-tab { align-self: stretch; display: flex; align-items: center; border-bottom: 2px solid var(--accent); color: var(--fg); font: 11px var(--font-mono); }
+[data-layout='app'] .pg-drawer-tabs { align-self: stretch; display: flex; gap: 14px; flex: none; }
+[data-layout='app'] .pg-drawer-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: 11px var(--font-mono);
+  cursor: pointer;
+}
+[data-layout='app'] .pg-drawer-tab:hover { color: var(--fg); }
+[data-layout='app'] .pg-drawer-tab[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--fg); }
+[data-layout='app'] .pg-drawer-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+[data-layout='app'] .pg-problems-count { color: var(--danger); }
+[data-layout='app'] .pg-problems-count:empty { display: none; }
+[data-layout='app'] .pg-drawer[data-tab='problems'] .pg-console-title,
+[data-layout='app'] .pg-drawer[data-tab='problems'] .pg-console-actions { display: none; }
+[data-layout='app'] .pg-drawer[data-tab='console'] .pg-footer-stats { display: none; }
+[data-layout='app'] .pg-drawer[data-tab='problems'] .pg-footer-stats { margin-left: auto; }
+[data-layout='app'] .pg-console-head .pg-drawer-close { margin-left: 4px; }
+[data-layout='app'] .pg-console[hidden],
+[data-layout='app'] .pg-problems[hidden] { display: none; }
+[data-layout='app'] .pg-problems { flex: 1; min-height: 0; overflow: auto; background: var(--code-bg); }
+[data-layout='app'] .pg-problems:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 [data-layout='app'] .pg-console-title {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -2206,42 +2192,81 @@ a.install-line:hover {
      disagree; the banner now lives inside the source pane, and `island-smoke`
      counts the rendered children against the tracks so it cannot recur. */
   display: grid;
-  grid-template-rows: 48px minmax(0, 1fr) var(--pg-term-h, 40px) 24px;
+  grid-template-rows: 48px minmax(0, 1fr) var(--pg-term-h, 36px) 24px;
 }
 /* The last good outputs stay on screen while the source is broken, dimmed
    rather than blanked — cleared only when the file set itself changes. */
 .pg-output[data-stale] { opacity: 0.55; transition: opacity 120ms ease; }
 
-/* Board 3a. Both overlays are out of flow; the bench keeps its tracks. */
+/* ---------- the rail and its panel ----------
+   A 64px column of the workbench's panels and its two ways out, and beside
+   it the one panel that is open. */
 [data-layout='app'] .pg { position: relative; }
-[data-layout='app'] .pg-scrim {
-  position: absolute;
-  inset: var(--pg-nav-h, 48px) 0 0;
-  z-index: 30;
-  background: color-mix(in srgb, var(--fg) 18%, transparent);
+[data-layout='app'] .pg-rail { grid-column: 1; }
+[data-layout='app'] .pg-side { grid-column: 2; }
+[data-layout='app'] .pg-editor { grid-column: 3; }
+[data-layout='app'] .pg-splitter { grid-column: 4; }
+[data-layout='app'] .pg-output { grid-column: 5; }
+[data-layout='app'] .pg-bench-splitter { grid-column: 6; }
+[data-layout='app'] .pg-bench { grid-column: 7; }
+[data-layout='app'] .pg-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 8px 6px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-right: 1px solid var(--border);
+  background: var(--pane-label-bg);
 }
-[data-layout='app']:where([data-theme='dark'] *) .pg-scrim,
-[data-layout='app'][data-theme='dark'] .pg-scrim { background: color-mix(in srgb, var(--bg) 45%, transparent); }
-[data-layout='app'] .pg-switch {
-  position: absolute;
-  top: calc(var(--pg-nav-h, 48px) + 8px);
-  left: 82px;
-  z-index: 40;
-  width: 340px;
-  max-width: calc(100% - 16px);
-  max-height: calc(100dvh - var(--pg-nav-h, 48px) - 16px);
+[data-layout='app'] .pg-rail-spacer { flex: 1; }
+[data-layout='app'] .pg-rail-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 10px var(--font-mono);
+  text-decoration: none;
+  cursor: pointer;
+}
+[data-layout='app'] .pg-rail-btn svg { width: 18px; height: 18px; }
+[data-layout='app'] .pg-rail-btn:hover { color: var(--fg); background: var(--pane-bg); }
+[data-layout='app'] .pg-rail-btn[aria-pressed='true'] { color: var(--accent); background: var(--pane-bg); box-shadow: inset 2px 0 0 var(--accent); }
+[data-layout='app'] .pg-rail-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+[data-layout='app'] .pg-side {
+  width: 280px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
   background: var(--pane-bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  font-family: var(--font-mono);
+}
+[data-layout='app'] .pg-side[hidden],
+[data-layout='app'] .pg-side-panel[hidden] { display: none; }
+[data-layout='app'] .pg-side-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; font-size: 12px; line-height: 1.55; }
+[data-layout='app'] .pg-side-panel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+[data-layout='app'] .pg-side-panel p { margin: 0 0 10px; max-width: none; color: var(--fg); }
+[data-layout='app'] .pg-side-panel .pg-side-note { color: var(--muted); font-size: 11px; margin-top: 12px; }
+[data-layout='app'] .pg-side-title { margin: 0 0 10px; font: 600 11px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); max-width: none; }
+[data-layout='app'] .pg-side-panel .pg-settings { padding: 0; }
+[data-layout='app'] .pg-switch {
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-[data-layout='app'] .pg-switch[hidden],
-[data-layout='app'] .pg-scrim[hidden] { display: none; }
-[data-layout='app'] .pg-switch-body { overflow-y: auto; padding: 2px 0 6px; flex: 1; min-height: 0; max-height: 460px; }
+[data-layout='app'] .pg-switch[hidden] { display: none; }
+[data-layout='app'] .pg-switch-body { overflow-y: auto; padding: 2px 0 6px; flex: 1; min-height: 0; }
 [data-layout='app'] .pg-switch-search,
 [data-layout='app'] .pg-switch-footer { flex: none; }
 [data-layout='app'] .pg-switch-tree { display: flex; flex-direction: column; }
@@ -2481,7 +2506,7 @@ a.install-line:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 40px;
+  height: 36px;
   padding: 0 16px;
   font-family: var(--font-mono-strict);
   font-size: 12.5px;
@@ -2595,10 +2620,13 @@ a.install-line:hover {
   min-height: 0;
   /* The card under the breadcrumb is positioned against this. */
   position: relative;
-  /* Source · hairline · canvas · hairline · Bench. The source column and the
-     Bench are the reader's two splitters, each in pixels; the canvas takes
-     what is left. */
-  grid-template-columns: var(--pg-source-w, 480px) 1px minmax(0, 1fr) 1px var(--pg-bench-w, 288px);
+  /* Rail · its panel · source · hairline · canvas · hairline · Bench. The
+     source column and the Bench are the reader's two splitters, each in
+     pixels; the panel's track is `auto`, so it is nothing while the panel is
+     closed; the canvas takes what is left. Every child names its column,
+     because a closed panel is `display: none` and would otherwise hand its
+     track to the editor. */
+  grid-template-columns: 64px auto var(--pg-source-w, 480px) 1px minmax(0, 1fr) 1px var(--pg-bench-w, 288px);
   gap: 0;
 }
 /* The hairline is the divider. One pixel wide in the grid; its hit target is
@@ -2761,7 +2789,7 @@ a.install-line:hover {
   }
   /* Stacked: the regions become bands, and the card spans the width. */
   [data-layout='app'] .pg-body { grid-template-columns: 1fr; }
-  [data-layout='app'] .pg { flex: none; min-height: 100dvh; grid-template-rows: auto auto var(--pg-term-h, 40px) auto; }
+  [data-layout='app'] .pg { flex: none; min-height: 100dvh; grid-template-rows: auto auto var(--pg-term-h, 36px) auto; }
   [data-layout='app'] .pg-editor { height: 60vh; }
   [data-layout='app'] .pg-output { padding: 60px 16px 40px; }
   [data-layout='app'] .pg-output .pg-view-panel { position: relative; inset: auto; order: 2; flex: 1 0 50vh; min-height: 50vh; }
@@ -2769,7 +2797,6 @@ a.install-line:hover {
   [data-layout='app'] .pg-bench-tabs { position: sticky; top: 0; z-index: 3; background: var(--pane-bg); }
   [data-layout='app'] .pg-nav { height: auto; min-height: 48px; flex-wrap: wrap; padding: 8px 12px; }
   [data-layout='app'] .pg-nav-left { gap: 12px; max-width: 100%; flex-wrap: wrap; }
-  [data-layout='app'] .pg-switch { left: 0; right: 0; width: auto; max-width: 100%; }
 }
 
 /* "Open in playground" — a plain link, no script, on the gallery
