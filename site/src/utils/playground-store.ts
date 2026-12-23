@@ -59,8 +59,9 @@ export const VIEWS: readonly View[] = ['schematic', 'live', 'truth'];
 export const PANEL_TABS = ['console', 'problems'] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 
-/** The rail's panels: one at a time beside the editor, or none. */
-export const SIDE_PANELS = ['library', 'agent', 'settings'] as const;
+/** The rail's panels: one at a time beside the stage, or none. The source
+ *  is one of them. */
+export const SIDE_PANELS = ['code', 'library', 'agent', 'settings'] as const;
 export type SidePanel = (typeof SIDE_PANELS)[number];
 
 /** Which rows of the workspace explorer the reader has open. Ids, not
@@ -94,8 +95,28 @@ export interface LayoutState {
   /** The Bench column, in CSS pixels. Intent, like the source column's:
    *  clamped on render, never on commit. */
   benchWidth: number;
-  /** True while the reader has put the source column away (wide layout only). */
+  /** True while the source is not the open side panel (wide layout only).
+   *  Kept beside `side` so an envelope from before the source was a panel
+   *  still says whether its source was showing. */
   sourceHidden: boolean;
+  /** The Library, Agent and Settings panels' shared width, in CSS pixels.
+   *  The source keeps its own, `sourceWidth`. */
+  sideWidth: number;
+}
+export const DEFAULT_SIDE_WIDTH = 320;
+export const MIN_SIDE_WIDTH = 240;
+const MAX_SIDE_WIDTH = 4096;
+function normalizeSideWidth(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_SIDE_WIDTH;
+  const px = Math.round(raw);
+  return px < MIN_SIDE_WIDTH || px > MAX_SIDE_WIDTH ? DEFAULT_SIDE_WIDTH : px;
+}
+/** The open panel of a stored envelope. One written before the source was a
+ *  panel has `side` and `sourceHidden` apart: another panel wins, and with
+ *  none open the source is the panel unless it was hidden. */
+function normalizeSide(side: unknown, sourceHidden: boolean): SidePanel | null {
+  if (SIDE_PANELS.includes(side as SidePanel)) return side as SidePanel;
+  return sourceHidden ? null : 'code';
 }
 export const DEFAULT_SOURCE_WIDTH = 480;
 export const DEFAULT_BENCH_WIDTH = 288;
@@ -216,7 +237,7 @@ export function defaultEnvelope(): PlaygroundEnvelope {
     scratch: [],
     activeId: null,
     activeFile: null,
-    layout: { sourceWidth: DEFAULT_SOURCE_WIDTH, ratios: {}, benchWidth: DEFAULT_BENCH_WIDTH, sourceHidden: false },
+    layout: { sourceWidth: DEFAULT_SOURCE_WIDTH, ratios: {}, benchWidth: DEFAULT_BENCH_WIDTH, sourceHidden: false, sideWidth: DEFAULT_SIDE_WIDTH },
     settings: defaultSettings(),
     editor: normalizeEditorPreferences(undefined),
     view: 'live',
@@ -224,7 +245,7 @@ export function defaultEnvelope(): PlaygroundEnvelope {
     bench: { collapsed: [], hidden: false },
     drawerHeight: 320,
     panel: 'console',
-    side: null,
+    side: 'code',
     ws: { expanded: [...DEFAULT_WS.expanded] },
   };
 }
@@ -412,7 +433,8 @@ export function normalize(raw: unknown): { envelope: PlaygroundEnvelope; note: S
         sourceWidth: normalizeSourceWidth(isObject(body.layout) ? body.layout.sourceWidth : null),
         ratios: normalizeRatios(isObject(body.layout) ? body.layout.ratios : null),
         benchWidth: normalizeBenchWidth(isObject(body.layout) ? body.layout.benchWidth : null),
-        sourceHidden: isObject(body.layout) && body.layout.sourceHidden === true,
+        sourceHidden: normalizeSide(body.side, isObject(body.layout) && body.layout.sourceHidden === true) !== 'code',
+        sideWidth: normalizeSideWidth(isObject(body.layout) ? body.layout.sideWidth : null),
       },
       settings: normalizeSettings(body.settings),
       editor: normalizeEditorPreferences(body.editor),
@@ -423,7 +445,7 @@ export function normalize(raw: unknown): { envelope: PlaygroundEnvelope; note: S
       bench: normalizeBench(body.bench),
       drawerHeight: typeof body.drawerHeight === 'number' && Number.isFinite(body.drawerHeight) && body.drawerHeight > 0 ? body.drawerHeight : 320,
       panel: PANEL_TABS.includes(body.panel as PanelTab) ? (body.panel as PanelTab) : 'console',
-      side: SIDE_PANELS.includes(body.side as SidePanel) ? (body.side as SidePanel) : null,
+      side: normalizeSide(body.side, isObject(body.layout) && body.layout.sourceHidden === true),
       ws: normalizeWorkspace(body.ws),
     },
     note: null,
