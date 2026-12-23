@@ -144,6 +144,7 @@ export class AgentChat {
   note: string | null = null;
   private noteAsked = false;
   private limit: number;
+  private closeAfterChange = false;
 
   constructor(private readonly deps: LoopDeps, private readonly options: LoopOptions = {}) {
     this.byName = new Map(deps.tools.map((tool) => [tool.name, tool]));
@@ -183,12 +184,14 @@ export class AgentChat {
     return this.run(signal);
   }
 
-  /** End the chat where it stands, as if it had reached its limit: now, or on
-   *  the next model call, whatever its size. The eval harness uses it to put a
+  /** End the chat where it stands, as if it had reached its limit: now, on
+   *  the next model call whatever its size, or on the first model call after
+   *  a tool has changed the project (a request closed on when partly done). The eval harness uses it to put a
    *  hand-over at a chosen message. */
-  close(when: 'now' | 'next_call'): void {
+  close(when: 'now' | 'next_call' | 'after_change'): void {
     if (when === 'now') this.overPrompt = true;
-    else this.limit = -1;
+    else if (when === 'next_call') this.limit = -1;
+    else this.closeAfterChange = true;
   }
 
   /** Ask, once, for the note the next chat starts from. The exchange is not
@@ -354,6 +357,7 @@ export class AgentChat {
       try { outcome = strip(await this.deps.callTool(call.name, (read?.data ?? filled.data) as Record<string, unknown>)); } catch (thrown) { outcome = failure('TOOL_FAILED', thrown instanceof Error ? thrown.message : 'The tool failed.'); }
       if (read) this.noteRead(read.data as Record<string, unknown>, outcome);
       outcome = trimForModel(call.name, outcome);
+      if (outcome.ok && writes && this.closeAfterChange) this.limit = -1;
       if (outcome.ok && COMPILE_AFTER.has(call.name)) {
         const check = await this.compileCheck();
         this.emit({ type: 'check', check });
