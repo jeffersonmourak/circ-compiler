@@ -11,6 +11,7 @@ import type { Confirmation } from './confirm.ts';
 import type { TranscriptNode } from './chat-store.ts';
 import type { DevAgent, HandoverEvent, PanelView } from './dev-entry.ts';
 import { COMPILE_AFTER, type EndReason, type LoopEvent } from './loop.ts';
+import { describeCheck, describeWork } from './steps.ts';
 import { COLD_START, describeError, describeRoundCap, describeStopped, isBlock, retryWait, sendAgainIn, type PanelState, type Standing } from './states.ts';
 
 const STYLE = `
@@ -20,6 +21,10 @@ const STYLE = `
 .pg-chat-msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pg-chat-msg[data-from='reader'] { align-self: flex-end; max-width: 92%; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; }
 .pg-chat-step { margin: 0; color: var(--muted); font: 11px var(--font-mono); overflow-wrap: anywhere; }
+.pg-chat-step[data-result]::after { content: attr(data-result); float: right; padding-left: 10px; }
+.pg-chat-work { margin: 0; color: var(--fg); font: 600 11px var(--font-mono); }
+.pg-chat-card strong { font-weight: 600; }
+.pg-chat-wait { margin: 0; color: var(--muted); font: 11px var(--font-mono); }
 .pg-chat-step[data-state='failed'], .pg-chat-step[data-state='declined'], .pg-chat-note[data-kind='error'] { color: var(--error, #c0392b); }
 .pg-chat-note { margin: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); }
 .pg-chat-divider { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--muted); font: 11px var(--font-mono); }
@@ -117,10 +122,24 @@ export function describeChanges(summary: CheckpointSummary): string {
   return parts.length ? `The agent ${parts.join(', ')}.` : 'The agent made changes.';
 }
 
-export function describeConfirmation(confirmation: Confirmation): string {
-  return confirmation.kind === 'delete_files'
-    ? `The agent wants to delete ${list(confirmation.files)}.`
-    : `The agent wants to create a new project, "${confirmation.name}"${confirmation.files.length ? `, with ${list(confirmation.files)}` : ''}.`;
+const and = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** A confirmation in the boards' words: exactly what will happen, and what each answer does. */
+export function describeConfirmation(confirmation: Confirmation): { title: string; body: string; yes: string; no: string; waiting: string } {
+  const waiting = 'Waiting for your answer…';
+  if (confirmation.kind === 'delete_files') {
+    const many = confirmation.files.length !== 1;
+    return {
+      title: `Delete ${and(confirmation.files)}?`,
+      body: many ? 'The agent wants to delete these files. Revert brings them back until you keep the change.' : 'The agent wants to delete this file. Revert brings it back until you keep the change.',
+      yes: many ? 'Delete files' : 'Delete file', no: 'Don’t delete', waiting,
+    };
+  }
+  return {
+    title: `Create a new project “${confirmation.finalName ?? confirmation.name}”?`,
+    body: `${confirmation.stays ?? 'This project'} stays as it is. The agent then works only in the new project.`,
+    yes: 'Create project', no: 'Use this project', waiting,
+  };
 }
 
 /** A tool call as one short line: what it was, on what. */
@@ -183,6 +202,15 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   let priced = true;
   let rounds = 0;
   const steps = new Map<string, HTMLElement>();
+  /** The line above the steps of the current message, and what it counts. */
+  let work: { node: HTMLElement; tools: number } | null = null;
+  let turnStarted = 0;
+  const counted = (line: HTMLElement): HTMLElement => {
+    if (!work) { const node = make('p', 'pg-chat-work'); node.dataset.work = 'working'; log.insertBefore(node, line); work = { node, tools: 0 }; }
+    work.tools += 1;
+    work.node.textContent = describeWork('working', work.tools);
+    return line;
+  };
   // What the current message has come to, for the words of a turn that ends short.
   let answered = 0;
   let unchecked = 0;
@@ -286,17 +314,20 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       streaming = null;
       // A change counts as unchecked from the moment it starts: its build check arrives before the call is reported done.
       if (event.state === 'running' && COMPILE_AFTER.has(event.name)) unchecked += 1;
-      if (event.state === 'running') { const line = make('p', 'pg-chat-step', describeTool(event.name, event.input)); line.dataset.state = 'running'; steps.set(event.id, add(line)); }
+      if (event.state === 'running') { const line = make('p', 'pg-chat-step', describeTool(event.name, event.input)); line.dataset.state = 'running'; steps.set(event.id, counted(add(line))); }
       else {
-        const line = steps.get(event.id) ?? add(make('p', 'pg-chat-step', event.name.replace(/^circ_/, '').replace(/_/g, ' ')));
+        const line = steps.get(event.id) ?? counted(add(make('p', 'pg-chat-step', event.name.replace(/^circ_/, '').replace(/_/g, ' '))));
         line.dataset.state = event.state;
+        if (event.result) line.dataset.result = event.result;
         if (event.state !== 'done' && steps.has(event.id) && COMPILE_AFTER.has(event.name)) unchecked = Math.max(0, unchecked - 1);
         if (event.state !== 'done') line.textContent += event.state === 'declined' ? ' · you said no' : event.state === 'not_run' ? ' · not run' : ` · failed${event.code ? ` (${event.code})` : ''}`;
       }
     } else if (event.type === 'check') {
-      const line = make('p', 'pg-chat-step', event.check.unavailable ? `not checked: ${event.check.unavailable}` : event.check.built ? `builds${event.check.warnings ? `, ${event.check.warnings} warning${event.check.warnings === 1 ? '' : 's'}` : ''}` : `${event.check.errors} error${event.check.errors === 1 ? '' : 's'}`);
+      const said = describeCheck(event.check);
+      const line = make('p', 'pg-chat-step', said.name);
       line.dataset.state = event.check.built ? 'done' : 'failed';
-      add(line);
+      if (said.result) line.dataset.result = said.result;
+      counted(add(line));
       if (!event.check.unavailable) { lastCheck = { built: event.check.built, errors: event.check.errors }; unchecked = 0; }
     } else if (event.type === 'prompt_limit') {
       streaming = null;
@@ -324,6 +355,12 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     const event = ended;
     if (!event || agent.state().busy) return;
     ended = null;
+    if (work) {
+      const short = event.reason === 'stopped' || event.reason === 'error';
+      work.node.dataset.work = short ? 'stopped' : 'worked';
+      work.node.textContent = describeWork(short ? 'stopped' : 'worked', work.tools, (Date.now() - turnStarted) / 1000);
+      work = null;
+    }
     {
       if (event.reason === 'error') {
         const error = event.error ?? { code: 'INTERNAL_ERROR' as const, message: 'The agent service failed.', retryable: false };
@@ -366,13 +403,15 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   });
 
   agent.confirmWith((confirmation) => new Promise<boolean>((resolve) => {
-    const allow = button('Allow', 'pg-btn pg-btn-primary');
-    const deny = button("Don't allow");
+    const said = describeConfirmation(confirmation);
+    const allow = button(said.yes, 'pg-btn pg-btn-primary');
+    const deny = button(said.no);
     allow.dataset.action = 'allow';
     deny.dataset.action = 'deny';
     const row = make('div', 'pg-chat-row');
     row.append(deny, allow);
-    ask.replaceChildren(make('p', '', describeConfirmation(confirmation)), row);
+    ask.replaceChildren(make('strong', '', said.title), make('p', '', said.body), row, make('p', 'pg-chat-wait', said.waiting));
+    ask.dataset.kind = confirmation.kind;
     ask.hidden = false;
     const answer = (value: boolean) => { ask.hidden = true; ask.replaceChildren(); resolve(value); };
     allow.addEventListener('click', () => answer(true));
@@ -393,6 +432,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     mine.dataset.from = 'reader';
     add(mine);
     pending = { text, bubble: mine };
+    work = null;
+    turnStarted = Date.now();
     answered = 0;
     unchecked = 0;
     lastCheck = null;
@@ -407,16 +448,18 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   send.addEventListener('click', () => { void submit(); });
   input.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit(); } });
   stop.addEventListener('click', () => { agent.stop(); if (!ask.hidden) { ask.querySelector<HTMLButtonElement>('[data-action="deny"]')?.click(); } });
-  retry.addEventListener('click', () => { retry.hidden = true; answered = 0; const running = agent.retry(); refresh(); void running.catch(() => undefined).then(() => { settle(); refresh(); }); });
-  fresh.addEventListener('click', () => { log.replaceChildren(); agent.newChat(); awake(); endWait(); pending = null; steps.clear(); streaming = null; writing = null; cost = 0; rounds = 0; priced = true; retry.hidden = true; refresh(); });
+  retry.addEventListener('click', () => { retry.hidden = true; answered = 0; work = null; turnStarted = Date.now(); const running = agent.retry(); refresh(); void running.catch(() => undefined).then(() => { settle(); refresh(); }); });
+  fresh.addEventListener('click', () => { log.replaceChildren(); agent.newChat(); awake(); endWait(); pending = null; work = null; steps.clear(); streaming = null; writing = null; cost = 0; rounds = 0; priced = true; retry.hidden = true; refresh(); });
   // The reader's own edits change what the review card must say; look again when they return to the panel.
   // ---- the chat of one project put away, and another brought out ----
-  const reset = () => { awake(); endWait(); ended = null; pending = null; leaving = false; steps.clear(); streaming = null; writing = null; answered = 0; unchecked = 0; lastCheck = null; retry.hidden = true; ask.hidden = true; leave.hidden = true; leave.replaceChildren(); };
+  const reset = () => { awake(); endWait(); ended = null; pending = null; work = null; leaving = false; steps.clear(); streaming = null; writing = null; answered = 0; unchecked = 0; lastCheck = null; retry.hidden = true; ask.hidden = true; leave.hidden = true; leave.replaceChildren(); };
   agent.attachPanel({
     take: () => { settle(); return { transcript: toNodes(log), meta: { rounds, cost, priced } }; },
     show: (view: PanelView) => {
       reset();
       log.replaceChildren(...fromNodes(doc, view.transcript));
+      // Steps a reload cut short are not still going.
+      for (const left of log.querySelectorAll<HTMLElement>('.pg-chat-work[data-work="working"]')) { left.dataset.work = 'stopped'; left.textContent = (left.textContent ?? '').replace(/^Working/, 'Stopped'); }
       ({ rounds, cost, priced } = view.meta);
       if (view.trimmed) { const first = make('p', 'pg-chat-note', KEEPING_TEXT.trimmed); first.dataset.transient = ''; log.prepend(first); }
       if (view.checkpointDropped) note(KEEPING_TEXT.checkpointDropped);

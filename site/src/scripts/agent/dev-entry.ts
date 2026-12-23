@@ -10,6 +10,8 @@ import type { Confirmation } from './confirm.ts';
 import type { EndReason, LoopEvent, ToolOutcome } from './loop.ts';
 import { AgentSession, type Handover } from './session.ts';
 import { pinnedDescriptors } from './model-tools.ts';
+import { describeResult, lineDelta, touchedFiles } from './steps.ts';
+import { uniqueName } from '../../utils/playground-store.ts';
 import { browserLocks, chatLockName, type Held, type TabLocks } from './tab-lock.ts';
 import { mountPanel } from './panel.ts';
 import { fetchTurn } from './transport.ts';
@@ -169,23 +171,75 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
   let epoch = 0;
   let loaded: Promise<void> = Promise.resolve();
 
+  /** What the tool call just made came to, for the step list: attached to its `done` event. */
+  let lastResult: string | null = null;
+  /** The tool a step was just drawn for, until its call is made. */
+  let awaiting: string | null = null;
+  /** The length of a page of each file read in parts, so the last part can say how many there were. */
+  const pageSizes = new Map<string, number>();
   /** Projects the agent's own tool calls made in this page. */
   const born = new Set<string>();
+  const readWhole = async (name: string): Promise<string | null> => {
+    let text = '';
+    let offset = 0;
+    // A read from an offset names the revision its first page was read at.
+    let revision: string | undefined;
+    for (let pages = 0; pages < 64; pages += 1) {
+      const read = await (page.callTool('circ_read_file', { name, offset, ...(revision ? { expectedSourceRevision: revision } : {}) }) as Promise<ToolOutcome>);
+      if (!read.ok) return null;
+      const chunk = read.data as { text: string; nextOffset: number | null; sourceRevision: string };
+      text += chunk.text;
+      if (chunk.nextOffset === null) return text;
+      offset = chunk.nextOffset;
+      revision = chunk.sourceRevision;
+    }
+    return null;
+  };
   const deps = {
-    callTool: async (name: string, input: Record<string, unknown>) => {
+    callTool: async (name: string, input: Record<string, unknown>): Promise<ToolOutcome> => {
+      // The loop makes calls of its own after a change, to check the build: only the call a step stands for gives the step its result.
+      const stepped = awaiting === name;
+      if (stepped) awaiting = null;
       const known = new Set(host.read().scratch.map((project) => project.id));
+      // The step list says how many lines a change added and took away, so the files are read before and after. Only a panel shows it.
+      const touched = panel && stepped && name === 'circ_update_project' ? touchedFiles(input) : [];
+      const before = await Promise.all(touched.map((file) => readWhole(file.before)));
       toolsRunning += 1;
-      try { return await (page.callTool(name, input) as Promise<ToolOutcome>); } finally {
-        toolsRunning -= 1;
-        // A project that was not there before the call is one the agent just made.
-        for (const project of host.read().scratch) if (!known.has(project.id)) born.add(project.id);
+      let outcome: ToolOutcome;
+      try { outcome = await (page.callTool(name, input) as Promise<ToolOutcome>); } finally { toolsRunning -= 1; }
+      // A project that was not there before the call is one the agent just made.
+      for (const project of host.read().scratch) if (!known.has(project.id)) born.add(project.id);
+      if (!outcome.ok || !panel || !stepped) return outcome;
+      const delta = touched.length ? { added: 0, removed: 0 } : null;
+      for (const [index, file] of touched.entries()) {
+        const one = lineDelta(before[index] ?? null, file.after === null ? null : await readWhole(file.after));
+        if (delta) { delta.added += one.added; delta.removed += one.removed; }
       }
+      let pageSize: number | undefined;
+      if (name === 'circ_read_file' && typeof input.name === 'string') {
+        const chunk = outcome.data as { offset: number; endOffset: number; eof: boolean };
+        pageSize = pageSizes.get(input.name);
+        if (!chunk.eof) pageSizes.set(input.name, chunk.endOffset - chunk.offset);
+      }
+      lastResult = describeResult(name, outcome.data, { delta, pageSize });
+      return outcome;
     },
     turn,
     tools: pinnedDescriptors(toolDescriptors),
     get checkpoint() { return checkpoint; },
-    confirm: (confirmation: Confirmation) => ask(confirmation),
-    emit: (event: LoopEvent) => { events.push(event); for (const listener of listeners) listener(event); if (event.type !== 'text') save(); },
+    // The reader is told what will happen: the name the project will really have, and which project is left as it is.
+    confirm: async (confirmation: Confirmation) => {
+      if (confirmation.kind !== 'create_project') return ask(confirmation);
+      const status = await (page.callTool('circ_get_status', {}) as Promise<ToolOutcome>);
+      const stays = status.ok ? (status.data as { project?: { name?: string } }).project?.name : undefined;
+      return ask({ ...confirmation, finalName: uniqueName(confirmation.name, host.read().scratch.map((project) => project.name)), ...(stays ? { stays } : {}) });
+    },
+    emit: (given: LoopEvent) => {
+      let event = given;
+      if (event.type === 'tool' && event.state === 'done' && lastResult) event = { ...event, result: lastResult };
+      if (event.type === 'tool') { lastResult = null; awaiting = event.state === 'running' ? event.name : null; }
+      events.push(event); for (const listener of listeners) listener(event); if (event.type !== 'text') save();
+    },
   };
   const handovers: Handover[] = [];
   const handoverListeners = new Set<(event: HandoverEvent) => void>();

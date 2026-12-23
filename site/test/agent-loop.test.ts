@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import { toolDescriptors } from '../src/scripts/agent-tools/catalogue.ts';
 import { CheckpointLog, type Checkpointed } from '../src/scripts/agent/checkpoint.ts';
 import type { Confirmation } from '../src/scripts/agent/confirm.ts';
-import { AgentChat, FILLED_ARGUMENTS, type LoopEvent, type ToolOutcome } from '../src/scripts/agent/loop.ts';
+import { AgentChat, FILLED_ARGUMENTS, type LoopEvent, type ToolOutcome, DECLINED } from '../src/scripts/agent/loop.ts';
 import { isHostFilled, pinnedDescriptors } from '../src/scripts/agent/model-tools.ts';
 import { AgentSession, type Handover } from '../src/scripts/agent/session.ts';
 import { seedText } from '../src/scripts/agent/handover.ts';
@@ -248,6 +248,17 @@ describe('what the reader is asked', () => {
     expect(t.page.log.map((call) => call.name)).toContain('circ_update_project');
   });
 
+  test('a no to a new project tells the model the reader chose the open project', async () => {
+    const make = use(['t1', 'circ_create_project', { name: 'Counter', files: [{ name: 'main.circ', body: 'input a\n' }] }]);
+    const t = chat([make, say('Working here instead.')], world(), { confirm: async () => false });
+    await t.send('Build a counter.');
+    expect(t.page.log).toEqual([]);
+    const [result] = resultsOf(t.requests[1]);
+    expect((result as { content: { error: { code: string; message: string } } }).content.error).toMatchObject({ code: 'DECLINED_BY_READER', message: DECLINED.create_project });
+    expect(DECLINED.create_project).toContain('use the open project');
+    expect(DECLINED.create_project).not.toBe(DECLINED.delete_files);
+  });
+
   test('on a no the tool does not run and the model is told not to try another way', async () => {
     const t = chat([del, say('Left it.')], world(), { confirm: async () => false });
     await t.send('Remove old.circ.');
@@ -255,6 +266,7 @@ describe('what the reader is asked', () => {
     const [result] = resultsOf(t.requests[1]);
     expect(result).toMatchObject({ is_error: true, content: { ok: false, error: { code: 'DECLINED_BY_READER' } } });
     expect(t.events).toContainEqual({ type: 'tool', id: 't1', name: 'circ_update_project', state: 'declined', code: 'DECLINED_BY_READER' });
+    expect((result as { content: { error: { message: string } } }).content.error.message).toBe(DECLINED.delete_files);
     expect(t.checkpoint.open).toBe(false);
   });
 

@@ -15,11 +15,30 @@ describe('what a revert would undo', () => {
 });
 
 describe('what the agent asks before doing', () => {
-  test('a deletion names the files', () => {
-    expect(describeConfirmation({ kind: 'delete_files', files: ['a.circ', 'b.circ'] })).toBe('The agent wants to delete a.circ, b.circ.');
+  test('a deletion says which file, that Revert brings it back, and what each answer does', () => {
+    expect(describeConfirmation({ kind: 'delete_files', files: ['carry.circ'] })).toEqual({
+      title: 'Delete carry.circ?',
+      body: 'The agent wants to delete this file. Revert brings it back until you keep the change.',
+      yes: 'Delete file', no: 'Don’t delete', waiting: 'Waiting for your answer…',
+    });
   });
-  test('a new project names itself and its files', () => {
-    expect(describeConfirmation({ kind: 'create_project', name: 'Adder', files: ['main.circ'] })).toBe('The agent wants to create a new project, "Adder", with main.circ.');
+  test('several files are each named', () => {
+    const said = describeConfirmation({ kind: 'delete_files', files: ['a.circ', 'b.circ', 'c.circ'] });
+    expect(said.title).toBe('Delete a.circ, b.circ and c.circ?');
+    expect(said.body).toBe('The agent wants to delete these files. Revert brings them back until you keep the change.');
+    expect(said.yes).toBe('Delete files');
+  });
+  test('a new project is asked about by the name it will have, and the open project is named as staying', () => {
+    expect(describeConfirmation({ kind: 'create_project', name: 'Counter', files: ['main.circ'], finalName: 'Counter 2', stays: 'Half-adder' })).toEqual({
+      title: 'Create a new project “Counter 2”?',
+      body: 'Half-adder stays as it is. The agent then works only in the new project.',
+      yes: 'Create project', no: 'Use this project', waiting: 'Waiting for your answer…',
+    });
+  });
+  test('without the page\'s word on either, the asked name and a plain phrase stand in', () => {
+    const said = describeConfirmation({ kind: 'create_project', name: 'Counter', files: [] });
+    expect(said.title).toBe('Create a new project “Counter”?');
+    expect(said.body.startsWith('This project stays as it is.')).toBe(true);
   });
 });
 
