@@ -13,6 +13,7 @@ import { pinnedDescriptors } from './model-tools.ts';
 import { describeResult, lineDelta, touchedFiles } from './steps.ts';
 import { uniqueName } from '../../utils/playground-store.ts';
 import { browserLocks, chatLockName, type Held, type TabLocks } from './tab-lock.ts';
+import { createStandInAuth, type StandInAuth } from './auth.ts';
 import { mountPanel } from './panel.ts';
 import { fetchTurn } from './transport.ts';
 import type { TurnError, TurnErrorCode, TurnEvent, TurnMessage, TurnRequest } from './turn-protocol.ts';
@@ -96,6 +97,8 @@ export interface DevAgent {
   closedChats(): unknown[][];
   /** The panel's side of storing and switching chats. */
   attachPanel(hooks: PanelHooks): void;
+  /** Sign-in. A stand-in until the service has one: off unless `auth.enable()` is called, and it never reaches the service. */
+  readonly auth?: StandInAuth;
   /** Resolves when the open project's stored chat, if any, has been loaded. */
   ready(): Promise<void>;
   /** Told when anything `state()` reports about the chat's place changes: the project, its owner, where it is kept. */
@@ -443,6 +446,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     onHandover: (listener) => { handoverListeners.add(listener); return () => handoverListeners.delete(listener); },
     closedChats: () => chat.closed,
     attachPanel: (hooks) => { panel = hooks; },
+    auth: createStandInAuth({ storage: (() => { try { return window.localStorage; } catch { return null; } })() }),
     ready: () => loaded.then(() => writes).then(() => undefined),
     onChange: (listener) => { changeListeners.add(listener); return () => changeListeners.delete(listener); },
     state: () => ({ busy: chat.busy, full: chat.full, handover: how.handover === true, showNotes, project: projectId, readOnly, loading, kept, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: !readOnly && checkpoint.open, readerChanges: !readOnly && checkpoint.userChanged, summary: readOnly ? null : checkpoint.summary() } }),
