@@ -43,10 +43,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function matchesSchema(schema: unknown, value: unknown): boolean {
   if (!isPlainObject(schema)) return false;
-  if (schema.nullable === true && value === null) return true;
+  if (Array.isArray(schema.anyOf)) return schema.anyOf.some((option) => matchesSchema(option, value));
   if (Array.isArray(schema.oneOf)) return schema.oneOf.filter((option) => matchesSchema(option, value)).length === 1;
   if ('const' in schema && value !== schema.const) return false;
   switch (schema.type) {
+    case undefined: return 'const' in schema;
+    case 'null': return value === null;
     case 'string': return typeof value === 'string';
     case 'number': return typeof value === 'number' && Number.isFinite(value);
     case 'boolean': return typeof value === 'boolean';
