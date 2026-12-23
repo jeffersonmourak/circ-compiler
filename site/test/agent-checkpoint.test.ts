@@ -2,7 +2,7 @@
 // the stored envelope. Each test makes one kind of change with the store's own
 // functions, the ones the page's agent handlers call, and checks that a revert
 // puts the envelope back. The same changes are driven through the real page
-// handlers by tools/agent/checks/checkpoint-page.mjs.
+// handlers by evals/checks/checkpoint-page.mjs of the circ-services repository.
 import { describe, expect, test } from 'bun:test';
 import { CheckpointLog, restoreInto, sameState, snapshot, summarize, summaryIsEmpty, type Checkpointed } from '../src/scripts/agent/checkpoint.ts';
 import { WORKSPACE_WRITERS, confirmationFor } from '../src/scripts/agent/confirm.ts';
