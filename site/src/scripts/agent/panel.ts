@@ -21,14 +21,18 @@ const STYLE = `
 [data-theme='dark'] .pg-chat { --chat-warn: #e0a45c; }
 .pg-chat [hidden] { display: none !important; }
 .pg-chat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.pg-chat :is(.pg-chat-send, .pg-chat-stop, .pg-chat-new, .pg-chat-step, .pg-chat-state, .pg-chat-wait, [data-action='keep'], [data-action='continue'], .pg-chat-retry, .pg-chat-starter)::before { content: ''; flex: none; background: currentColor; -webkit-mask: var(--chat-icon) center / contain no-repeat; mask: var(--chat-icon) center / contain no-repeat; }
+.pg-chat :is(.pg-chat-send, .pg-chat-stop, .pg-chat-kept, .pg-chat-step, .pg-chat-state, .pg-chat-wait, [data-action='keep'], [data-action='continue'], .pg-chat-retry, .pg-chat-starter)::before { content: ''; flex: none; background: currentColor; -webkit-mask: var(--chat-icon) center / contain no-repeat; mask: var(--chat-icon) center / contain no-repeat; }
 
-/* the head: what this is, and a new chat */
-.pg-chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
-.pg-chat-head .pg-side-title { margin: 0; }
-.pg-chat .pg-chat-new { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14'/%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E"); width: 26px; height: 26px; padding: 0; border-color: transparent; background: transparent; color: var(--chat-ink2); }
-.pg-chat-new::before { width: 16px; height: 16px; }
-.pg-chat .pg-chat-new:hover:not(:disabled) { background: var(--pane-label-bg); border-color: transparent; color: var(--fg); }
+/* the head: what this is. New chat sits in the panel's own header, beside Close. */
+.pg-chat-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex: none; margin: -4px 0 0; border-bottom: 1px solid var(--border); }
+.pg-chat-head .pg-side-title { margin: 0 0 -1px; padding: 0 2px 7px; border-bottom: 2px solid var(--accent); color: var(--accent); font: 600 12.5px/1.4 var(--font-mono); letter-spacing: 0; text-transform: none; }
+.pg-chat-head span { color: var(--chat-ink2); font-size: 11.5px; }
+.pg-chat-new { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14'/%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E"); display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; margin-left: auto; padding: 0; border: 0; border-radius: 6px; background: transparent; color: color-mix(in srgb, var(--fg) 80%, var(--bg)); cursor: pointer; }
+.pg-chat-new::before { content: ''; width: 17px; height: 17px; background: currentColor; -webkit-mask: var(--chat-icon) center / contain no-repeat; mask: var(--chat-icon) center / contain no-repeat; }
+.pg-chat-new:hover:not(:disabled) { background: var(--pane-label-bg); color: var(--fg); }
+.pg-chat-new:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pg-chat-new:disabled { opacity: 0.45; cursor: not-allowed; }
+.pg-chat-new .pg-chat-sr, .pg-chat-kept .pg-chat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* the transcript: newest at the bottom, the composer under it */
 .pg-chat-log { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
@@ -51,8 +55,8 @@ const STYLE = `
 .pg-chat-starter { display: grid; grid-template-columns: 16px 1fr; column-gap: 10px; align-items: start; width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--chat-line); border-radius: 8px; background: var(--bg); color: var(--fg); font: 13px/1.4 var(--font-mono); text-align: left; cursor: pointer; }
 .pg-chat-starter::before { width: 16px; height: 16px; margin-top: 1px; color: var(--accent); grid-row: span 2; }
 .pg-chat-starter[data-starter='explain'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'/%3E%3Cpath d='M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'/%3E%3C/svg%3E"); }
-.pg-chat-starter[data-starter='build'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14'/%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E"); }
-.pg-chat-starter[data-starter='table'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h16v14H4z'/%3E%3Cpath d='M4 10h16'/%3E%3Cpath d='M10 5v14'/%3E%3C/svg%3E"); }
+.pg-chat-starter[data-starter='build'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'/%3E%3Cpath d='M18 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'/%3E%3Cpath d='M9 12h6'/%3E%3C/svg%3E"); }
+.pg-chat-starter[data-starter='table'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E"); }
 .pg-chat-starter span { grid-column: 2; font-size: 12px; color: var(--chat-ink2); }
 .pg-chat-starter:hover { border-color: var(--accent); }
 .pg-chat-starter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -78,6 +82,10 @@ const STYLE = `
 /* notes and states: what happened, what stands, at most one thing to do */
 .pg-chat-note { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--chat-ink2); font-size: 12px; }
 .pg-chat-note[data-kind='error'] { border-color: var(--danger); color: var(--fg); }
+.pg-chat-kept { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E"); display: flex; align-items: center; gap: 8px; color: var(--fg); overflow-wrap: anywhere; }
+.pg-chat-kept::before { width: 14px; height: 14px; color: var(--term-ok); }
+.pg-chat-kept[data-kept='reverted'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14L4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 0 12h-3'/%3E%3C/svg%3E"); }
+.pg-chat-kept[data-kept='reverted']::before { color: var(--chat-ink2); }
 .pg-chat-state { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4l9 16H3z'/%3E%3Cpath d='M12 10v4'/%3E%3Cpath d='M12 17v.5'/%3E%3C/svg%3E"); position: relative; display: block; padding: 12px 12px 12px 37px; border-color: var(--chat-line); font-size: 13px; line-height: 1.45; color: var(--fg); }
 .pg-chat-state::before { position: absolute; left: 12px; top: 13px; width: 17px; height: 17px; color: var(--chat-line); }
 .pg-chat-state[data-kind='error'] { border-color: var(--danger); }
@@ -115,6 +123,9 @@ const STYLE = `
 .pg-chat .pg-chat-card p { margin: 0; color: var(--chat-ink2); font-size: 12px; }
 .pg-chat-card strong { font-weight: 600; font-size: 12.5px; overflow-wrap: anywhere; }
 .pg-chat-card[data-card='review'][data-warned='true'] { border-color: var(--chat-warn); }
+/* Deleting is the one answer that removes something: the card and its button say so in colour. */
+.pg-chat-card[data-card='ask'][data-kind='delete_files'] { border-color: var(--danger); }
+.pg-chat .pg-chat-card[data-kind='delete_files'] [data-action='allow'] { background: var(--danger); border-color: var(--danger); color: var(--bg); }
 .pg-chat-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: none; }
 .pg-chat-row:not(:has(> :not([hidden]))) { display: none; }
 .pg-chat :is(.pg-chat-card, .pg-chat-state, .pg-chat-row) .pg-btn { height: 26px; padding: 0 10px; gap: 6px; font-size: 12.5px; }
@@ -152,13 +163,16 @@ const END_NOTE: Partial<Record<EndReason, string>> = {
 /** Before the first message: what the agent does, and three ways to begin. */
 export const EMPTY_TEXT = {
   title: 'Describe a circuit. Watch it get built.',
-  body: 'The agent writes circ, compiles it, and reads the diagnostics. Every change comes with a checkpoint you can revert to.',
+  body: 'The agent writes circ, compiles it, and checks it on the Bench. Every change comes with a checkpoint you can revert to.',
   starters: [
     { key: 'explain', title: 'Explain this circuit', hint: 'Walk the signal from the inputs to the outputs', prompt: 'Explain this circuit: walk the signal from the inputs to the outputs.' },
     { key: 'build', title: 'Build a 4-bit counter', hint: 'A new project. It asks before creating one', prompt: 'Build a 4-bit counter in a new project.' },
     { key: 'table', title: 'Check it against a truth table', hint: 'Paste or describe the table you expect', prompt: 'Check this circuit against this truth table: ' },
   ],
 };
+
+/** In the empty composer. */
+export const PLACEHOLDER = 'Ask, or describe a circuit…';
 
 /** Under the composer. */
 export const FOOT_TEXT = 'Keep or revert every change';
@@ -244,6 +258,12 @@ export function describeChanges(summary: CheckpointSummary): string {
   return parts.length ? `The agent ${parts.join(', ')}.` : 'The agent made changes.';
 }
 
+/** The line left where the Keep and Revert card was: "Kept · edited Half-adder". */
+export function describeSettled(how: 'kept' | 'reverted', changes: string): string {
+  const what = changes.replace(/^The agent /, '').replace(/\.$/, '');
+  return `${how === 'kept' ? 'Kept' : 'Reverted'} · ${what}`;
+}
+
 const and = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /** A confirmation in the boards' words: exactly what will happen, and what each answer does. */
@@ -287,7 +307,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   /** A control drawn as an icon: its name stays in the page for a screen reader and for the checks. */
   const hidden = (label: string) => make('span', 'pg-chat-sr', label);
   const head = make('div', 'pg-chat-head');
-  const title = make('h3', 'pg-side-title', 'Chat (prototype)');
+  const title = make('h3', 'pg-side-title', 'Chat');
+  title.setAttribute('aria-label', 'Chat (prototype)');
   const empty = make('div', 'pg-chat-empty');
   const pitch = make('div', '');
   pitch.append(make('h4', '', EMPTY_TEXT.title), make('p', '', EMPTY_TEXT.body));
@@ -319,7 +340,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   review.dataset.card = 'review';
   const input = make('textarea', 'pg-chat-input');
   input.setAttribute('aria-label', 'Message to the agent');
-  input.placeholder = 'Ask, or describe a circuit…';
+  input.placeholder = PLACEHOLDER;
   input.rows = 2;
   const send = button('', 'pg-btn pg-btn-primary pg-chat-send');
   send.dataset.action = 'send';
@@ -334,10 +355,13 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   stop.hidden = true;
   const retry = button('Try again', 'pg-btn pg-chat-retry');
   retry.hidden = true;
-  const fresh = button('', 'pg-btn pg-chat-new');
+  const fresh = button('', 'pg-chat-new');
   fresh.append(hidden('New chat'));
   fresh.title = 'New chat';
-  head.append(title, fresh);
+  head.append(title, make('span', '', 'prototype'));
+  // New chat belongs with the panel's own controls, beside Close; a panel without that header keeps it here.
+  const close = root.closest('[data-side-panel]')?.querySelector('.pg-side-head .pg-side-close');
+  if (close) close.before(fresh); else head.append(fresh);
   const controls = make('div', 'pg-chat-row');
   controls.append(retry);
   const composer = make('div', 'pg-chat-composer');
@@ -423,6 +447,14 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     renderReview(state.busy, state.checkpoint);
   }
 
+  /** One line where the card was, saying which way the change went. It is shown and not stored. */
+  function settled(how: 'kept' | 'reverted', changes: string): void {
+    const line = make('p', 'pg-chat-note pg-chat-kept', describeSettled(how, changes));
+    line.dataset.kept = how;
+    line.dataset.transient = '';
+    add(line);
+  }
+
   function renderReview(busy: boolean, checkpoint: ReturnType<DevAgent['state']>['checkpoint']): void {
     // Keep and Revert are offered once the agent has stopped: reverting under a running turn would race it.
     if (busy || !checkpoint.open || !checkpoint.summary) { review.hidden = true; review.replaceChildren(); delete review.dataset.warned; shown = ''; return; }
@@ -439,10 +471,10 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     const row = make('div', 'pg-chat-row');
     row.append(keep, revert);
     review.replaceChildren(make('strong', '', REVIEW_TEXT.title), make('p', '', `${text} ${REVIEW_TEXT.body}`), row);
-    keep.addEventListener('click', () => { agent.keep(); refresh(); });
+    keep.addEventListener('click', () => { agent.keep(); settled('kept', text); refresh(); });
     revert.addEventListener('click', () => {
       const outcome = agent.revert();
-      if (outcome.reverted || !outcome.readerChanges) { refresh(); return; }
+      if (outcome.reverted || !outcome.readerChanges) { if (outcome.reverted) settled('reverted', text); refresh(); return; }
       // The reader edited too. Nothing was undone; say what a revert costs, and ask.
       review.dataset.warned = 'true';
       shown = '';
@@ -453,7 +485,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       const choices = make('div', 'pg-chat-row');
       choices.append(cancel, anyway);
       review.replaceChildren(make('strong', '', REVIEW_TEXT.warnTitle), make('p', '', REVIEW_TEXT.warnBody), choices);
-      anyway.addEventListener('click', () => { agent.revert({ discardReaderChanges: true }); delete review.dataset.warned; refresh(); });
+      anyway.addEventListener('click', () => { const undone = agent.revert({ discardReaderChanges: true }); if (undone.reverted) settled('reverted', text); delete review.dataset.warned; refresh(); });
       cancel.addEventListener('click', () => { delete review.dataset.warned; review.hidden = true; refresh(); });
     });
   }
@@ -563,11 +595,13 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     allow.dataset.action = 'allow';
     deny.dataset.action = 'deny';
     const row = make('div', 'pg-chat-row');
-    row.append(deny, allow);
-    ask.replaceChildren(make('strong', '', said.title), make('p', '', said.body), row, make('p', 'pg-chat-wait', said.waiting));
+    row.append(allow, deny);
+    // The composer says the agent is waiting; the card keeps the words for a screen reader.
+    ask.replaceChildren(make('strong', '', said.title), make('p', '', said.body), row, make('p', 'pg-chat-wait pg-chat-sr', said.waiting));
+    input.placeholder = said.waiting;
     ask.dataset.kind = confirmation.kind;
     ask.hidden = false;
-    const answer = (value: boolean) => { ask.hidden = true; ask.replaceChildren(); resolve(value); };
+    const answer = (value: boolean) => { ask.hidden = true; ask.replaceChildren(); input.placeholder = PLACEHOLDER; resolve(value); };
     allow.addEventListener('click', () => answer(true));
     deny.addEventListener('click', () => answer(false));
     deny.focus();
@@ -649,5 +683,5 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   block.addEventListener('pointerenter', onFocus);
   refresh();
 
-  return { destroy: () => { off(); offHandover(); offChange(); awake(); endWait(); block.remove(); } };
+  return { destroy: () => { off(); offHandover(); offChange(); awake(); endWait(); fresh.remove(); block.remove(); } };
 }

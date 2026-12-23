@@ -1,6 +1,6 @@
 // The words the chat panel puts in front of the reader.
 import { describe, expect, test } from 'bun:test';
-import { EMPTY_TEXT, FOOT_TEXT, REVIEW_TEXT, HANDOVER_TEXT, KEEPING_TEXT, describeChanges, describeLeaving, describeConfirmation, describeHandover, describeTool } from '../src/scripts/agent/panel.ts';
+import { EMPTY_TEXT, FOOT_TEXT, REVIEW_TEXT, describeSettled, HANDOVER_TEXT, KEEPING_TEXT, describeChanges, describeLeaving, describeConfirmation, describeHandover, describeTool } from '../src/scripts/agent/panel.ts';
 
 const none = { projectsAdded: [], projectsRemoved: [], projectsChanged: [], projectSwitched: false, entryChanged: false, preloadsChanged: false, facesChanged: false };
 
@@ -100,5 +100,10 @@ describe('the words around the transcript', () => {
   test('the revert warning says the reader\'s own edits go too', () => {
     expect(REVIEW_TEXT.warnBody).toContain('your own edits since then are lost too');
     expect(REVIEW_TEXT.body).toBe('Revert restores the project as it was.');
+  });
+
+  test('the line left after Keep or Revert names what the change was', () => {
+    expect(describeSettled('kept', 'The agent edited Half-adder.')).toBe('Kept · edited Half-adder');
+    expect(describeSettled('reverted', 'The agent made changes.')).toBe('Reverted · made changes');
   });
 });
