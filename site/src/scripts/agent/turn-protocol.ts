@@ -85,7 +85,10 @@ export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
   INTERNAL_ERROR: 500,
 };
 
-export type Validation = { ok: true; request: TurnRequest; rounds: number } | { ok: false; error: TurnError };
+/** `closing` marks the one call a message gets after its tool rounds are
+ *  spent: the service makes it with tools switched off, so the model can only
+ *  tell the reader where things stand. */
+export type Validation = { ok: true; request: TurnRequest; rounds: number; closing: boolean } | { ok: false; error: TurnError };
 
 const encoder = new TextEncoder();
 const bytes = (value: unknown): number => encoder.encode(typeof value === 'string' ? value : JSON.stringify(value)).byteLength;
@@ -167,8 +170,9 @@ export function validateTurnRequest(body: unknown, tools: ReadonlySet<string>, r
     }
   }
   if (messages.length % 2 === 0) return invalid('The conversation must end with a user message.');
-  if (rounds >= MAX_TOOL_ROUNDS) return fail('TOOL_ROUND_CAP', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds.`);
-  return { ok: true, request: body as unknown as TurnRequest, rounds };
+  // After the last tool round one more call is allowed, without tools.
+  if (rounds > MAX_TOOL_ROUNDS) return fail('TOOL_ROUND_CAP', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds and its closing reply.`);
+  return { ok: true, request: body as unknown as TurnRequest, rounds, closing: rounds === MAX_TOOL_ROUNDS };
 }
 
 /** One server-sent event, framed. */

@@ -239,17 +239,38 @@ describe('limits', () => {
     const replies = Array.from({ length: MAX_TOOL_ROUNDS + 3 }, (_, i) => use([`t${i}`, 'circ_read_file', { name: 'main.circ' }]));
     const t = chat(replies);
     expect(await t.send('Loop forever.')).toBe('round_cap');
-    expect(t.requests).toHaveLength(MAX_TOOL_ROUNDS);
+    // The tool rounds, then one closing call. This model asks for a tool even there, and it does not run.
+    expect(t.requests).toHaveLength(MAX_TOOL_ROUNDS + 1);
     expect(t.page.log.filter((call) => call.name === 'circ_read_file')).toHaveLength(MAX_TOOL_ROUNDS - 1);
     const last = JSON.parse((t.agent.messages.at(-1)!.content[0] as { content: string }).content);
     expect(last.error.code).toBe('TOOL_ROUND_LIMIT');
+    // The last tool round's refusal tells the model what the closing call is for.
+    const refused = resultsOf(t.requests[MAX_TOOL_ROUNDS])[0].content;
+    expect(refused.error.code).toBe('TOOL_ROUND_LIMIT');
+    expect(refused.error.message).toContain('Tell them where things stand');
+    // The service sees the closing request as closing, and would refuse one more.
+    expect(validateTurnRequest(t.requests[MAX_TOOL_ROUNDS], names)).toMatchObject({ ok: true, closing: true });
+    expect(validateTurnRequest(t.requests[MAX_TOOL_ROUNDS - 1], names)).toMatchObject({ ok: true, closing: false });
     // The round before the last carries the warning, inside a result.
     expect(resultsOf(t.requests[MAX_TOOL_ROUNDS - 1])[0].content.notice).toContain('One tool round is left');
     expect(resultsOf(t.requests[MAX_TOOL_ROUNDS - 2])[0].content.notice).toBeUndefined();
   });
 
+  test('a message that spends its tool rounds still ends with an answer', async () => {
+    const replies = [...Array.from({ length: MAX_TOOL_ROUNDS }, (_, i) => use([`t${i}`, 'circ_read_file', { name: 'main.circ' }])), say('The adder builds. I did not check the carry.')];
+    const t = chat(replies);
+    expect(await t.send('Loop, then answer.')).toBe('round_cap');
+    expect(t.requests).toHaveLength(MAX_TOOL_ROUNDS + 1);
+    // The answer is the last thing in the conversation, so the next message needs no owed results.
+    const last = t.agent.messages.at(-1)!;
+    expect(last.role).toBe('assistant');
+    expect(last.content).toEqual([{ type: 'text', text: 'The adder builds. I did not check the carry.' }]);
+    expect(t.events.filter((event) => event.type === 'text').map((event) => (event as { text: string }).text).join('')).toContain('I did not check the carry.');
+    expect(t.events.at(-1)).toEqual({ type: 'end', reason: 'round_cap' });
+  });
+
   test('the next message carries the owed results, is accepted, and starts a new count', async () => {
-    const replies = [...Array.from({ length: MAX_TOOL_ROUNDS }, (_, i) => use([`t${i}`, 'circ_read_file', { name: 'main.circ' }])), say('Here is where things stand.')];
+    const replies = [...Array.from({ length: MAX_TOOL_ROUNDS + 1 }, (_, i) => use([`t${i}`, 'circ_read_file', { name: 'main.circ' }])), say('Here is where things stand.')];
     const t = chat(replies);
     await t.send('Loop.');
     expect(await t.send('Carry on.')).toBe('done');

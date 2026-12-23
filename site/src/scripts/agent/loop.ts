@@ -198,6 +198,12 @@ export class AgentChat {
         this.messages.push({ role: 'assistant', content });
 
         const calls = content.filter((block): block is ToolUseBlock => block.type === 'tool_use');
+        // The closing call: the tool rounds are spent and the service asked
+        // for an answer only. Whatever came back ends the message as capped.
+        if (round > MAX_TOOL_ROUNDS) {
+          if (calls.length) this.messages.push({ role: 'user', content: calls.map((call) => toResultBlock(call.id, failure('TOOL_ROUND_LIMIT', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds, so the call did not run.`))) } as UserMessage);
+          return this.end('round_cap');
+        }
         if (calls.length === 0) {
           if (reply.stopReason === 'model_context_window_exceeded') return this.end('chat_full');
           return this.end(reply.stopReason === 'max_tokens' ? 'output_cap' : 'done');
@@ -212,7 +218,7 @@ export class AgentChat {
           let state: 'done' | 'failed' | 'declined' | 'not_run';
           if (signal.aborted) { stopped = true; outcome = failure('STOPPED', 'The reader stopped this turn before the call ran.'); state = 'not_run'; }
           else if (reply.stopReason !== 'tool_use') { outcome = failure('REPLY_CUT_OFF', 'The reply ended before its tool calls were complete, so none of them ran. Make the call again, smaller.'); state = 'not_run'; }
-          else if (lastRound) { outcome = failure('TOOL_ROUND_LIMIT', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds, so the call did not run.`); state = 'not_run'; }
+          else if (lastRound) { outcome = failure('TOOL_ROUND_LIMIT', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds, so the call did not run. No tool can run until the reader writes again. Tell them where things stand: what is done, what is not, and what you did not check.`); state = 'not_run'; }
           else if (index >= MAX_TOOL_CALLS_PER_MESSAGE) { outcome = failure('TOO_MANY_CALLS', `At most ${MAX_TOOL_CALLS_PER_MESSAGE} tool calls run from one reply.`); state = 'not_run'; }
           else {
             this.emit({ type: 'tool', id: call.id, name: call.name, input: call.input, state: 'running' });
@@ -226,7 +232,7 @@ export class AgentChat {
         }
         this.messages.push({ role: 'user', content: results } as UserMessage);
         if (stopped || signal.aborted) return this.end('stopped');
-        if (lastRound) return this.end('round_cap');
+        // One more call follows the last round, for the closing reply.
       }
     } finally {
       this.running = false;

@@ -164,8 +164,14 @@ describe('tool rounds per message', () => {
   const rounds = (count: number): TurnMessage[] => [user('go'), ...Array.from({ length: count }, (_, i) => [calls(`t${i}`), results(`t${i}`)]).flat()];
 
   test('the cap is counted from the conversation, so the service needs no memory', () => {
-    expect(check(body(rounds(MAX_TOOL_ROUNDS - 1)))).toMatchObject({ ok: true, rounds: MAX_TOOL_ROUNDS - 1 });
-    expect(code(body(rounds(MAX_TOOL_ROUNDS)))).toBe('TOOL_ROUND_CAP');
+    expect(check(body(rounds(MAX_TOOL_ROUNDS - 1)))).toMatchObject({ ok: true, rounds: MAX_TOOL_ROUNDS - 1, closing: false });
+    expect(code(body(rounds(MAX_TOOL_ROUNDS + 1)))).toBe('TOOL_ROUND_CAP');
+  });
+
+  test('after the last tool round one closing call is allowed, and no more', () => {
+    expect(check(body(rounds(MAX_TOOL_ROUNDS)))).toMatchObject({ ok: true, rounds: MAX_TOOL_ROUNDS, closing: true });
+    expect(check(body([user('go')]))).toMatchObject({ ok: true, closing: false });
+    expect(code(body(rounds(MAX_TOOL_ROUNDS + 1)))).toBe('TOOL_ROUND_CAP');
   });
 
   test('a new message from the reader starts the count again', () => {
@@ -175,8 +181,8 @@ describe('tool rounds per message', () => {
   });
 
   test('results alone never reset it; a typed message that carries owed results does', () => {
-    expect(code(body(rounds(MAX_TOOL_ROUNDS)))).toBe('TOOL_ROUND_CAP');
-    const messages = rounds(MAX_TOOL_ROUNDS);
+    expect(code(body(rounds(MAX_TOOL_ROUNDS + 1)))).toBe('TOOL_ROUND_CAP');
+    const messages = rounds(MAX_TOOL_ROUNDS + 1);
     (messages.at(-1)!.content as unknown[]).push({ type: 'text', text: 'Carry on.' });
     expect(check(body(messages))).toMatchObject({ ok: true, rounds: 0 });
   });
