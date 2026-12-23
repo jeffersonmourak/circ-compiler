@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { canonical, imageBytes, parseHex, validateDrive } from '../src/scripts/playground-simulation.ts';
+import { canonical, imageBytes, parseDriveValue, parseHex, validateDrive } from '../src/scripts/playground-simulation.ts';
 import { SimSession } from '../src/scripts/sim-session.ts';
 import { AND_GATE, evaluateAnd, stubRuntime } from './sim-stub.ts';
 
@@ -18,6 +18,56 @@ describe('simulation scalar and drive validation', () => {
     const session = await SimSession.build({ bytes: new Uint8Array([0]), load: async () => runtime });
     const result = validateDrive(session, [{ pin: 'a', value: '0x1' }, { pin: 'b', value: '0x2' }], ['out']);
     expect(result.ok).toBe(false);
+    expect(runtime.calls).toEqual([]);
+  });
+
+  test('a_driven_value_may_be_decimal_binary_or_hex', () => {
+    expect(parseDriveValue('5')).toBe(5n);
+    expect(parseDriveValue('0')).toBe(0n);
+    expect(parseDriveValue('007')).toBe(7n);
+    expect(parseDriveValue('0b101')).toBe(5n);
+    expect(parseDriveValue('0B0001')).toBe(1n);
+    expect(parseDriveValue('0x5')).toBe(5n);
+    expect(parseDriveValue('0xFF')).toBe(255n);
+    expect(parseDriveValue('0x0f')).toBe(15n);
+    expect(parseDriveValue('18446744073709551615')).toBe(0xffffffffffffffffn);
+    for (const bad of ['', '-1', '+1', '1.0', '1e3', '0x', '0b', '0b12', '0o7', 'high', 'true', ' 1', '1 ', '1_000', 1, true, null, undefined, '9'.repeat(81)]) expect(parseDriveValue(bad)).toBeNull();
+  });
+
+  test('drive_accepts_each_notation_and_drives_the_same_value', async () => {
+    for (const one of ['1', '0b1', '0x1', '0X1', '01']) {
+      const runtime = stubRuntime(AND_GATE, evaluateAnd);
+      const session = await SimSession.build({ bytes: new Uint8Array([0]), load: async () => runtime });
+      const checked = validateDrive(session, [{ pin: 'a', value: one }, { pin: 'b', value: one, defined: one }], ['out']);
+      expect(checked.ok).toBe(true);
+      if (!checked.ok) return;
+      expect(checked.assignments).toEqual([{ pin: 'a', value: 1n, defined: undefined }, { pin: 'b', value: 1n, defined: 1n }]);
+      const result = session.eval(checked.assignments, ['out']);
+      expect(result.ok && result.values[0]?.value).toMatchObject({ value: 1n, defined: 1n });
+    }
+  });
+
+  test('a_refused_value_says_what_it_received_and_how_to_write_one', async () => {
+    const runtime = stubRuntime(AND_GATE, evaluateAnd);
+    const session = await SimSession.build({ bytes: new Uint8Array([0]), load: async () => runtime });
+    const format = 'Write a value as decimal (5), binary (0b101) or hexadecimal (0x5).';
+
+    const word = validateDrive(session, [{ pin: 'a', value: 'high' }], ['out']);
+    expect(word).toMatchObject({ ok: false, failure: { code: 'E_WIDTH', arg: 'a' } });
+    expect(!word.ok && word.message).toBe(`Pin a: the value "high" is not a number. ${format}`);
+
+    const wide = validateDrive(session, [{ pin: 'a', value: '1' }, { pin: 'b', value: '2' }], ['out']);
+    expect(wide).toMatchObject({ ok: false, failure: { code: 'E_WIDTH', arg: 'b' } });
+    expect(!wide.ok && wide.message).toBe(`Pin b is 1 bit wide and takes 0 to 1 (0x1); the value "2" does not fit. ${format}`);
+
+    const mask = validateDrive(session, [{ pin: 'a', value: '1', defined: '0b11' }], ['out']);
+    expect(!mask.ok && mask.message).toBe(`Pin a is 1 bit wide and takes 0 to 1 (0x1); the defined "0b11" does not fit. ${format}`);
+
+    // Not text at all: a caller that skipped the schema still gets the value back.
+    const number = validateDrive(session, [{ pin: 'a', value: 1 as unknown as string }], ['out']);
+    expect(!number.ok && number.message).toBe(`Pin a: the value 1 must be a string. ${format}`);
+    const long = validateDrive(session, [{ pin: 'a', value: 'z'.repeat(200) }], ['out']);
+    expect(!long.ok && long.message).toContain(`"${'z'.repeat(44)}...`);
     expect(runtime.calls).toEqual([]);
   });
 

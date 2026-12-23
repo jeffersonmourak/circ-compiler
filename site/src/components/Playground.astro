@@ -6888,7 +6888,7 @@ const groups = displayGroups(catalogue, []);
       const checked = validateDrive(session, input.assignments, queries);
       if (!checked.ok) {
         const failure = checked.failure;
-        return failure ? simulationError('SIMULATION_REFUSED', 'Simulation refused a pin operation.', false, { simCode: failure.code, arg: failure.arg }) : simulationError('INVALID_ARGUMENT', checked.message ?? 'Drive input is invalid.');
+        return failure ? simulationError('SIMULATION_REFUSED', checked.message ?? 'Simulation refused a pin operation.', false, { simCode: failure.code, arg: failure.arg }) : simulationError('INVALID_ARGUMENT', checked.message ?? 'Drive input is invalid.');
       }
       try {
         const result = session.eval(checked.assignments, queries);
