@@ -502,4 +502,81 @@ describe('a checkpoint belongs to its project', () => {
     again.load(stored);
     expect(again.userChanged).toBe(true);
   });
+  test('an earlier chat\'s open checkpoint is taken in when the agent comes to its project, so both changes are undone', () => {
+    const { env, a, b } = two();
+    const original = snapshot(env);
+    // An earlier chat, in the second project, left a change neither kept nor reverted.
+    env.activeId = b;
+    const earlier = new CheckpointLog(() => env);
+    earlier.beginTurn();
+    byAgent(earlier, () => edit(env, b, '// earlier chat\n'));
+    const stored = earlier.store()!;
+    env.activeId = a;
+    // This chat starts in the first project, opens the second, and changes it again.
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    byAgent(log, () => edit(env, a, '// this chat\n', 3000));
+    byAgent(log, () => { env.activeId = b; });
+    log.absorb(stored);
+    byAgent(log, () => edit(env, b, '// this chat too\n', 4000));
+    expect(log.projects.sort()).toEqual([a, b].sort());
+    expect(log.userChanged).toBe(false);
+    restoreInto(env, log.revert()!);
+    expect(project(env, a)!.source).toBe(original.scratch.find((p) => p.id === a)!.source);
+    expect(project(env, b)!.source).toBe(OTHER);
+    expect(env.activeId).toBe(a);
+  });
+
+  test('taken in after this chat already changed that project, the earlier state still wins', () => {
+    const { env, a, b } = two();
+    env.activeId = b;
+    const earlier = new CheckpointLog(() => env);
+    earlier.beginTurn();
+    byAgent(earlier, () => edit(env, b, '// earlier chat\n'));
+    const stored = earlier.store()!;
+    env.activeId = a;
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    byAgent(log, () => { env.activeId = b; edit(env, b, '// this chat\n', 3000); });
+    log.absorb(stored);
+    restoreInto(env, log.revert()!);
+    expect(project(env, b)!.source).toBe(OTHER);
+  });
+
+  test('with no checkpoint open, taking one in opens it as it was', () => {
+    const { env, b } = two();
+    env.activeId = b;
+    const earlier = new CheckpointLog(() => env);
+    earlier.beginTurn();
+    byAgent(earlier, () => edit(env, b, '// earlier chat\n'));
+    const log = new CheckpointLog(() => env);
+    log.absorb(earlier.store()!);
+    expect(log.open).toBe(true);
+    restoreInto(env, log.revert()!);
+    expect(project(env, b)!.source).toBe(OTHER);
+  });
+  test('a message the agent changed nothing for leaves no checkpoint, so the reader\'s next edit is their own', () => {
+    const { env, a } = two();
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    byAgent(log, () => undefined);
+    log.endTurn();
+    edit(env, a, '// the reader, afterwards\n');
+    expect(log.open).toBe(false);
+    expect(log.summary()).toBeNull();
+    expect(log.revert()).toBeNull();
+  });
+
+  test('a message the agent did change something for keeps its checkpoint past the end of the turn', () => {
+    const { env, a } = two();
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    byAgent(log, () => edit(env, a, '// agent\n'));
+    log.endTurn();
+    expect(log.open).toBe(true);
+    // And so does one that was open before a message that changed nothing.
+    log.beginTurn();
+    log.endTurn();
+    expect(log.open).toBe(true);
+  });
 });

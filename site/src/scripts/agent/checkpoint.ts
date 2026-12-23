@@ -170,6 +170,8 @@ export class CheckpointLog {
   /** Where each owned project stood in the list, so a revert puts it back there. */
   private places = new Map<string, number>();
   private userEdited = false;
+  /** A tool call of the agent's changed something since the checkpoint opened. */
+  private touched = false;
   private toolRunning = false;
   /** The whole workspace as it was when a tool call began, or failing that when the checkpoint last looked:
    *  what a tool call changed is found by comparing with it. Never stored. */
@@ -206,7 +208,12 @@ export class CheckpointLog {
     this.agentLeft = this.part(live);
     this.seen = snapshot(live);
     this.userEdited = false;
+    this.touched = false;
   }
+
+  /** The message is answered. A checkpoint the agent changed nothing under is
+   *  closed, so the reader's next edit is not offered back as the agent's. */
+  endTurn(): void { if (this.before && !this.touched && !this.toolRunning) this.keep(); }
 
   /** Called before a tool runs: anything that changed since the last tool
    *  call was not the agent. */
@@ -221,6 +228,7 @@ export class CheckpointLog {
     const pre = this.preTool ?? this.seen ?? live;
     this.preTool = null;
     this.seen = snapshot(live);
+    if (!sameState(pre, live)) this.touched = true;
     const was = new Map(pre.scratch.map((project) => [project.id, project]));
     const now = new Map(live.scratch.map((project) => [project.id, project]));
     for (const id of new Set([...was.keys(), ...now.keys()])) {
@@ -280,7 +288,7 @@ export class CheckpointLog {
   summary(): CheckpointSummary | null { return this.before ? summarize(this.before, this.view()) : null; }
 
   /** Accept everything since the checkpoint opened. */
-  keep(): void { this.before = null; this.agentLeft = null; this.owned = new Set(); this.places = new Map(); this.userEdited = false; this.preTool = null; this.seen = null; }
+  keep(): void { this.before = null; this.agentLeft = null; this.owned = new Set(); this.places = new Map(); this.userEdited = false; this.touched = false; this.preTool = null; this.seen = null; }
 
   /** The state to put back, and the checkpoint is closed: the live state with
    *  the checkpoint's own projects as they were, and every other project as
@@ -303,6 +311,24 @@ export class CheckpointLog {
     return { before: snapshot(this.before), agentLeft: snapshot(this.agentLeft), owned: [...this.owned], places: [...this.places], userEdited: this.userEdited };
   }
 
+  /** Take in the checkpoint an earlier chat left open on a project this chat
+   *  now works in. Its projects go back to how that chat found them, which is
+   *  further back than this one saw them. */
+  absorb(stored: StoredCheckpoint): void {
+    if (!this.before || !this.agentLeft) { this.load(stored); return; }
+    const theirs = new Set(stored.owned);
+    const fresh = new Set(stored.owned.filter((id) => !this.owned.has(id)));
+    for (const [id, at] of stored.places) if (!this.places.has(id)) this.places.set(id, at);
+    for (const id of theirs) this.owned.add(id);
+    this.before = overlay(this.before, stored.before, theirs, { takeActive: false, places: this.places });
+    this.agentLeft = overlay(this.agentLeft, stored.agentLeft, fresh, { takeActive: false, places: this.places });
+    // The agent is in that project now: its being open is the agent's doing, not an edit of the reader's.
+    const live = this.read();
+    if (live.activeId !== null && this.owned.has(live.activeId)) { this.agentLeft.activeId = live.activeId; this.agentLeft.activeFile = live.activeFile; }
+    this.userEdited = this.userEdited || stored.userEdited;
+    this.touched = true;
+  }
+
   /** Open the checkpoint a stored chat had. */
   load(stored: StoredCheckpoint): void {
     this.before = snapshot(stored.before);
@@ -310,6 +336,7 @@ export class CheckpointLog {
     this.owned = new Set(stored.owned);
     this.places = new Map(stored.places);
     this.userEdited = stored.userEdited;
+    this.touched = true;
     this.toolRunning = false;
     this.preTool = null;
     this.seen = snapshot(this.read());

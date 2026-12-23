@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { CHAT_STORE_BYTES, ChatStore, chatBytes, fit, memoryBackend, resumable, type ChatBackend, type StoredChat, type TranscriptNode } from '../src/scripts/agent/chat-store.ts';
 import { chatLockName, fakeLocks } from '../src/scripts/agent/tab-lock.ts';
+import { createScratch, newScratchId } from '../src/utils/playground-store.ts';
 import type { TurnMessage } from '../src/scripts/agent/turn-protocol.ts';
 
 const msg = (text: string): TranscriptNode => ({ tag: 'p', cls: 'pg-chat-msg', text });
@@ -187,5 +188,22 @@ describe('one tab owns a project\'s chat', () => {
     held!.release();
     expect(granted).toBe(false);
     expect(await first.take('n')).not.toBeNull();
+  });
+});
+
+describe('a project the agent just made has no stored chat', () => {
+  test('its id is new: made from the time and a random part, and never one a stored chat is under', async () => {
+    const store = new ChatStore(memoryBackend());
+    let list: ReturnType<typeof createScratch>['list'] = [];
+    for (let i = 0; i < 16; i += 1) {
+      const made = createScratch(list, { name: 'Counter', source: 'input a\n', now: 1000 + i });
+      list = made.list;
+      await store.save(chat(made.created!.id, i));
+    }
+    const next = createScratch(list, { name: 'Counter', source: 'input a\n', now: 1016 });
+    expect(await store.load(next.created!.id)).toBeNull();
+    // Even at the same instant the random part tells two apart.
+    expect(newScratchId(5, () => 0.25)).not.toBe(newScratchId(5, () => 0.75));
+    expect(newScratchId(5)).toMatch(/^scratch:/);
   });
 });

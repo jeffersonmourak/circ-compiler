@@ -53,6 +53,7 @@ export const KEEPING_TEXT = {
   checkpointDropped: 'The undo point for this project was dropped to make room. The change stands.',
   interrupted: { key: 'interrupted', title: 'The reply was interrupted.', lines: ['The page was reloaded part-way through a reply.', 'Retry continues the same message.'] },
   leaving: 'You opened another project.',
+  joined: 'An earlier chat in this project ends here',
 };
 
 export function describeLeaving(name: string): string { return `The agent is still working. Stop it and open ${name}?`; }
@@ -422,6 +423,12 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       if (view.interrupted) { showState(KEEPING_TEXT.interrupted, 'error'); retry.textContent = 'Retry'; retry.hidden = false; }
       log.scrollTop = log.scrollHeight;
       refresh();
+    },
+    earlier: (transcript) => {
+      const divider = make('div', 'pg-chat-divider', KEEPING_TEXT.joined);
+      divider.setAttribute('role', 'separator');
+      divider.dataset.joined = '';
+      log.prepend(...fromNodes(doc, transcript), divider);
     },
     askSwitch: (name) => new Promise<boolean>((resolve) => {
       const go = button('Stop and switch');
