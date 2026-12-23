@@ -301,10 +301,19 @@ describe('limits', () => {
     expect(t.agent.messages).toHaveLength(2);
   });
 
-  test('the cap is 160 KiB, and the prompt count adds the cache to the fresh input', () => {
-    expect(MAX_CONVERSATION_BYTES).toBe(160 * 1024);
+  test('the cap is 224 KiB, and the prompt count adds the cache to the fresh input', () => {
+    expect(MAX_CONVERSATION_BYTES).toBe(224 * 1024);
     expect(PROMPT_TOKEN_LIMIT).toBe(80_000);
     expect(promptTokens({ inputTokens: 12, outputTokens: 900, cacheReadTokens: 70_000, cacheWriteTokens: 9_000 })).toBe(79_012);
+  });
+
+  test('a chat is not refused for its bytes until the service would refuse it too', async () => {
+    // The two chats the hard tier closed early were about 121,000 bytes, at 72,000 prompt tokens.
+    const t = chat([say('Done.')]);
+    t.agent.messages.push({ role: 'user', content: [{ type: 'text', text: 'x' }] }, { role: 'assistant', content: [{ type: 'text', text: 'y'.repeat(200_000) }] });
+    expect(t.agent.full).toBe(false);
+    expect(await t.send('One more.')).toBe('done');
+    expect(t.requests).toHaveLength(1);
   });
 
   test('an answer whose prompt passed the token limit stands, warns, and closes the chat', async () => {

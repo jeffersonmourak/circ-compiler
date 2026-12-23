@@ -15,11 +15,13 @@ import { AGENT_API_VERSION, MAX_TOOL_RESULT_BYTES } from '../playground-contract
 export const MAX_TOOL_ROUNDS = 12;
 /** Output tokens one model call may produce, thinking included. */
 export const MAX_OUTPUT_TOKENS = 8192;
-/** The hard limit on a conversation. The eval runs measured about three
- *  bytes a conversation token on top of a fixed prompt of about 25,000
- *  tokens, so 160 KiB keeps a prompt under the 100,000 tokens where Haiku
- *  starts charging five times as much, even for a chat denser than measured. */
-export const MAX_CONVERSATION_BYTES = 160 * 1024;
+/** The hard limit on a conversation, and only a backstop: what ends a chat
+ *  is the token count below. It is set where the token rule always fires
+ *  first. The hard tier of the eval measured 2.64 bytes a conversation token
+ *  on average and 3.03 in its densest chat, on top of a fixed prompt of about
+ *  25,000 tokens. At 3.03 the 80,000-token line is 166,000 bytes, and the
+ *  largest single call added 33,000 more; 224 KiB is above their sum. */
+export const MAX_CONVERSATION_BYTES = 224 * 1024;
 /** The prompt size, in tokens as the model counts them, at which a chat ends
  *  and the reader is offered a new one. It leaves room under 100,000 for the
  *  call that crosses it. */

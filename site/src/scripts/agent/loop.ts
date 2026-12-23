@@ -133,10 +133,12 @@ export class AgentChat {
 
   get busy(): boolean { return this.running; }
 
-  /** True when the next message has to start a new chat. A margin is kept for
-   *  the rounds that message will add. */
+  /** True when the next message has to start a new chat. What decides is the
+   *  model's own count of the prompt. The byte limit is only the service's
+   *  backstop, so no margin is kept under it: a chat is refused here for its
+   *  size only once the service would refuse it too. */
   get full(): boolean {
-    return this.overPrompt || this.messages.length > MAX_CONVERSATION_MESSAGES - 2 * MAX_TOOL_ROUNDS - 1 || bytes(this.request()) > MAX_CONVERSATION_BYTES * 0.75;
+    return this.overPrompt || this.messages.length > MAX_CONVERSATION_MESSAGES - 2 * MAX_TOOL_ROUNDS - 1 || bytes(this.request()) > MAX_CONVERSATION_BYTES;
   }
 
   private request(closing = false): TurnRequest { return closing ? { apiVersion: AGENT_API_VERSION, messages: this.messages, closing: true } : { apiVersion: AGENT_API_VERSION, messages: this.messages }; }
