@@ -59,6 +59,7 @@ export const KEEPING_TEXT = {
   interrupted: { key: 'interrupted', title: 'The reply was interrupted.', lines: ['The page was reloaded part-way through a reply.', 'Retry continues the same message.'] },
   leaving: 'You opened another project.',
   joined: 'An earlier chat in this project ends here',
+  notKept: 'The chat you had here could not be kept. This project’s chat is open in another tab, and a project has one chat.',
 };
 
 export function describeLeaving(name: string): string { return `The agent is still working. Stop it and open ${name}?`; }
@@ -463,6 +464,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       ({ rounds, cost, priced } = view.meta);
       if (view.trimmed) { const first = make('p', 'pg-chat-note', KEEPING_TEXT.trimmed); first.dataset.transient = ''; log.prepend(first); }
       if (view.checkpointDropped) note(KEEPING_TEXT.checkpointDropped);
+      if (view.notKept) { const lost = note(KEEPING_TEXT.notKept, 'error'); lost.dataset.keeping = 'not-kept'; lost.dataset.transient = ''; }
       if (view.interrupted) { showState(KEEPING_TEXT.interrupted, 'error'); retry.textContent = 'Retry'; retry.hidden = false; }
       log.scrollTop = log.scrollHeight;
       refresh();

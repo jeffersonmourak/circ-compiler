@@ -39,6 +39,8 @@ export interface PanelView {
   checkpointDropped: boolean;
   /** A reload found the chat in the middle of a reply, and the message is still owed an answer. */
   interrupted: boolean;
+  /** The chat that was on screen came here with a Revert and could not stay: another tab has this project's chat. */
+  notKept?: boolean;
 }
 
 /** What the panel does for the agent: hand over its transcript to be stored,
@@ -168,6 +170,8 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
   let loading = false;
   /** Set by New chat while a stored chat is still loading: what was stored is not brought back. */
   let discard = false;
+  /** Set when a chat arrives at a project whose chat another tab holds, until the panel has said so. */
+  let notKept = false;
   let epoch = 0;
   let loaded: Promise<void> = Promise.resolve();
 
@@ -290,7 +294,8 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     // A project that is gone takes its chat with it. Examples and tours are not in the list and always exist.
     const live = new Set(host.read().scratch.map((project) => project.id));
     void store.prune((id) => !id.startsWith('scratch:') || live.has(id) || id === projectId);
-    panel?.show({ transcript: record?.transcript ?? [], meta: record?.meta ?? EMPTY_META, trimmed: record?.trimmed === true, checkpointDropped: record?.checkpointDropped === true, interrupted: record?.running === true && resume.retry && !readOnly });
+    panel?.show({ transcript: record?.transcript ?? [], meta: record?.meta ?? EMPTY_META, trimmed: record?.trimmed === true, checkpointDropped: record?.checkpointDropped === true, interrupted: record?.running === true && resume.retry && !readOnly, notKept });
+    notKept = false;
     changed();
   }
   /** Make `id` the project whose chat is on screen, taking its lock or waiting for it. */
@@ -318,6 +323,8 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
             owner = later;
             readOnly = false;
             loading = true;
+            // What this tab was reading is put down, so the chat is loaded again as it now stands.
+            chat = open();
             changed();
             void bring(mine);
           });
@@ -343,6 +350,8 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
       if (mine !== epoch) { held?.release(); return; }
       if (held) { owner = held; return; }
       // Another tab has that project's chat: this tab reads it, as it would had the reader opened the project.
+      // The chat that came here has nowhere to be stored, and the panel says so.
+      notKept = true;
       void enter(id);
     });
     const target = store;
