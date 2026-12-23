@@ -1,0 +1,192 @@
+// The wire shape of one agent turn: `POST /v1/agent/turn`.
+//
+// The page sends the conversation so far and nothing else. The service that
+// answers (a local process in the prototype, the hosted backend later) adds
+// the system prompt, the tool definitions, the model and the output limit,
+// calls the model once, and streams the reply back as server-sent events.
+//
+// The conversation is forwarded unedited: the model's own blocks, thinking
+// included, must come back to it exactly as it produced them. Unedited is not
+// unchecked. `validateTurnRequest` holds the request to a size and a structure
+// before a byte reaches the model, and never changes it.
+import { AGENT_API_VERSION, MAX_TOOL_RESULT_BYTES } from '../playground-contract.ts';
+
+/** Tool rounds one user message may take: model calls since the reader last typed. */
+export const MAX_TOOL_ROUNDS = 12;
+/** Output tokens one model call may produce, thinking included. */
+export const MAX_OUTPUT_TOKENS = 8192;
+/** Provisional until the eval data says what a chat needs; see tools/agent/README.md. */
+export const MAX_CONVERSATION_BYTES = 768 * 1024;
+export const MAX_CONVERSATION_MESSAGES = 200;
+export const MAX_USER_TEXT_BYTES = 16 * 1024;
+/** A tool result as the registry bounds it, plus the envelope around it. */
+export const MAX_TOOL_RESULT_BLOCK_BYTES = MAX_TOOL_RESULT_BYTES + 4 * 1024;
+export const MAX_TOOL_CALLS_PER_MESSAGE = 16;
+
+export type TextBlock = { type: 'text'; text: string };
+export type ToolResultBlock = { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean };
+export type ToolUseBlock = { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> };
+/** A block the model produced. Opaque past its type: it goes back as it came. */
+export type AssistantBlock = TextBlock | ToolUseBlock | { type: 'thinking' | 'redacted_thinking'; [key: string]: unknown };
+export type UserMessage = { role: 'user'; content: (TextBlock | ToolResultBlock)[] };
+export type AssistantMessage = { role: 'assistant'; content: AssistantBlock[] };
+export type TurnMessage = UserMessage | AssistantMessage;
+
+export interface TurnRequest {
+  /** `AGENT_API_VERSION` of the page. The tool definitions the service pins
+   *  are for one version; a page on another is told to reload. */
+  apiVersion: number;
+  messages: TurnMessage[];
+}
+
+export interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
+/** The server-sent events of a turn, in order: any number of `text`, then one
+ *  `message` or one `error`. */
+export type TurnEvent =
+  | { event: 'text'; data: { text: string } }
+  | { event: 'message'; data: { message: AssistantMessage; stopReason: string; usage: TurnUsage; model: string; costUsd: number | null } }
+  | { event: 'error'; data: TurnError };
+
+/** Why a turn did not run or did not finish. One code per state the panel shows. */
+export type TurnErrorCode =
+  | 'INVALID_REQUEST'
+  | 'VERSION_MISMATCH'
+  | 'CONVERSATION_TOO_LONG'
+  | 'TOOL_ROUND_CAP'
+  | 'UNAUTHENTICATED'
+  | 'DAILY_LIMIT'
+  | 'MONTHLY_CEILING'
+  | 'FREE_TIER_EXHAUSTED'
+  | 'RATE_LIMITED'
+  | 'REFUSED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INTERNAL_ERROR';
+
+export interface TurnError { code: TurnErrorCode; message: string; retryable: boolean }
+
+export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
+  INVALID_REQUEST: 400,
+  VERSION_MISMATCH: 409,
+  CONVERSATION_TOO_LONG: 413,
+  TOOL_ROUND_CAP: 422,
+  UNAUTHENTICATED: 401,
+  DAILY_LIMIT: 429,
+  MONTHLY_CEILING: 429,
+  FREE_TIER_EXHAUSTED: 429,
+  RATE_LIMITED: 429,
+  REFUSED: 422,
+  UPSTREAM_UNAVAILABLE: 503,
+  INTERNAL_ERROR: 500,
+};
+
+export type Validation = { ok: true; request: TurnRequest; rounds: number } | { ok: false; error: TurnError };
+
+const encoder = new TextEncoder();
+const bytes = (value: unknown): number => encoder.encode(typeof value === 'string' ? value : JSON.stringify(value)).byteLength;
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const onlyKeys = (value: Record<string, unknown>, allowed: readonly string[]) => Object.keys(value).every((key) => allowed.includes(key));
+const fail = (code: TurnErrorCode, message: string): Validation => ({ ok: false, error: { code, message, retryable: false } });
+const invalid = (message: string): Validation => fail('INVALID_REQUEST', message);
+
+const ASSISTANT_TYPES = new Set(['text', 'tool_use', 'thinking', 'redacted_thinking']);
+
+/**
+ * Check a request body. `tools` is the set of tool names the service pins;
+ * a call to anything else was not made by the model it serves.
+ *
+ * What is checked: the version; that nothing but the conversation is sent (a
+ * client cannot supply a system prompt, tools, a model or a limit); sizes;
+ * that turns alternate and begin and end with the user; the type and fields of
+ * every block the page writes, and the type of every block the model wrote;
+ * that every tool call has exactly one result, in the next message, ahead of
+ * any text; and the tool rounds taken since the reader last typed.
+ */
+export function validateTurnRequest(body: unknown, tools: ReadonlySet<string>, rawBytes?: number): Validation {
+  if (!isRecord(body)) return invalid('The request body must be a JSON object.');
+  if (body.apiVersion !== AGENT_API_VERSION) return fail('VERSION_MISMATCH', `This service speaks agent API version ${AGENT_API_VERSION}. Reload the page.`);
+  if (!onlyKeys(body, ['apiVersion', 'messages'])) return invalid('Only apiVersion and messages are accepted. The system prompt, tools, model and limits are set by the service.');
+  const messages = body.messages;
+  if (!Array.isArray(messages) || messages.length === 0) return invalid('messages must be a nonempty array.');
+  if (messages.length > MAX_CONVERSATION_MESSAGES) return fail('CONVERSATION_TOO_LONG', `A conversation may hold at most ${MAX_CONVERSATION_MESSAGES} messages. Continue in a new chat.`);
+  if ((rawBytes ?? bytes(body)) > MAX_CONVERSATION_BYTES) return fail('CONVERSATION_TOO_LONG', `A conversation may be at most ${MAX_CONVERSATION_BYTES} bytes. Continue in a new chat.`);
+
+  /** Tool calls of the previous assistant message still owed a result. */
+  let owed: string[] = [];
+  let rounds = 0;
+  const seenIds = new Set<string>();
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
+    const at = `messages[${index}]`;
+    if (!isRecord(message) || !onlyKeys(message, ['role', 'content'])) return invalid(`${at} must be an object with role and content.`);
+    const expected = index % 2 === 0 ? 'user' : 'assistant';
+    if (message.role !== expected) return invalid(`${at} must have role ${expected}: turns alternate, starting with the user.`);
+    if (!Array.isArray(message.content) || message.content.length === 0) return invalid(`${at}.content must be a nonempty array of blocks.`);
+
+    if (message.role === 'user') {
+      const results: string[] = [];
+      let textSeen = false;
+      for (const block of message.content) {
+        if (!isRecord(block)) return invalid(`${at} holds a block that is not an object.`);
+        if (block.type === 'tool_result') {
+          if (textSeen) return invalid(`${at}: tool results must come before any text.`);
+          if (!onlyKeys(block, ['type', 'tool_use_id', 'content', 'is_error']) || typeof block.tool_use_id !== 'string' || typeof block.content !== 'string' || (block.is_error !== undefined && typeof block.is_error !== 'boolean')) return invalid(`${at} holds a malformed tool_result.`);
+          if (bytes(block.content) > MAX_TOOL_RESULT_BLOCK_BYTES) return invalid(`${at} holds a tool result over ${MAX_TOOL_RESULT_BLOCK_BYTES} bytes.`);
+          results.push(block.tool_use_id);
+        } else if (block.type === 'text') {
+          if (!onlyKeys(block, ['type', 'text']) || typeof block.text !== 'string' || block.text.length === 0) return invalid(`${at} holds a malformed text block.`);
+          if (bytes(block.text) > MAX_USER_TEXT_BYTES) return invalid(`${at} holds a message over ${MAX_USER_TEXT_BYTES} bytes.`);
+          textSeen = true;
+        } else return invalid(`${at} holds a block of a type the page may not send.`);
+      }
+      if (results.length !== owed.length || new Set(results).size !== results.length || results.some((id) => !owed.includes(id))) return invalid(`${at} must answer each tool call of the message before it exactly once.`);
+      // The reader typed: a message with text and no tool results starts a new count.
+      if (results.length === 0) rounds = 0;
+      owed = [];
+    } else {
+      rounds += 1;
+      for (const block of message.content) {
+        if (!isRecord(block) || typeof block.type !== 'string' || !ASSISTANT_TYPES.has(block.type)) return invalid(`${at} holds a block of a type the model does not produce here.`);
+        if (block.type === 'tool_use') {
+          if (typeof block.id !== 'string' || block.id.length === 0 || typeof block.name !== 'string' || !isRecord(block.input)) return invalid(`${at} holds a malformed tool_use.`);
+          if (!tools.has(block.name)) return invalid(`${at} calls ${block.name.slice(0, 64)}, which is not a tool of this service.`);
+          if (seenIds.has(block.id)) return invalid(`${at} reuses a tool call id.`);
+          seenIds.add(block.id);
+          owed.push(block.id);
+        } else if (block.type === 'text' && typeof block.text !== 'string') return invalid(`${at} holds a malformed text block.`);
+      }
+      if (owed.length > MAX_TOOL_CALLS_PER_MESSAGE) return invalid(`${at} makes more than ${MAX_TOOL_CALLS_PER_MESSAGE} tool calls.`);
+    }
+  }
+  if (messages.length % 2 === 0) return invalid('The conversation must end with a user message.');
+  if (rounds >= MAX_TOOL_ROUNDS) return fail('TOOL_ROUND_CAP', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds.`);
+  return { ok: true, request: body as unknown as TurnRequest, rounds };
+}
+
+/** One server-sent event, framed. */
+export function encodeTurnEvent(event: TurnEvent): string {
+  return `event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`;
+}
+
+/** The events in a chunk of stream text, and the incomplete tail to carry over. */
+export function decodeTurnEvents(buffer: string): { events: TurnEvent[]; rest: string } {
+  const events: TurnEvent[] = [];
+  const frames = buffer.split('\n\n');
+  const rest = frames.pop() ?? '';
+  for (const frame of frames) {
+    let name = '';
+    let data = '';
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('event: ')) name = line.slice(7);
+      else if (line.startsWith('data: ')) data += line.slice(6);
+    }
+    if (name !== 'text' && name !== 'message' && name !== 'error') continue;
+    try { events.push({ event: name, data: JSON.parse(data) } as TurnEvent); } catch { /* a frame that is not JSON is not an event */ }
+  }
+  return { events, rest };
+}
