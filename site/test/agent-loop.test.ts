@@ -1,0 +1,345 @@
+// The agent loop against a fake page and a scripted model. Every request the
+// loop makes is put through the real request check, so a conversation the
+// turn service would refuse fails here.
+import { describe, expect, test } from 'bun:test';
+import { toolDescriptors } from '../src/scripts/agent-tools/catalogue.ts';
+import { CheckpointLog, type Checkpointed } from '../src/scripts/agent/checkpoint.ts';
+import type { Confirmation } from '../src/scripts/agent/confirm.ts';
+import { AgentChat, FILLED_ARGUMENTS, type LoopEvent, type ToolOutcome } from '../src/scripts/agent/loop.ts';
+import { isHostFilled, pinnedDescriptors } from '../src/scripts/agent/model-tools.ts';
+import { MAX_CONVERSATION_BYTES, MAX_TOOL_RESULT_BLOCK_BYTES, MAX_TOOL_ROUNDS, validateTurnRequest, type AssistantBlock, type TurnError, type TurnEvent, type TurnRequest } from '../src/scripts/agent/turn-protocol.ts';
+
+const pinned = pinnedDescriptors(toolDescriptors);
+const names = new Set(pinned.map((tool) => tool.name));
+const usage = { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+type Reply = { content: AssistantBlock[]; stopReason?: string } | { error: TurnError } | { hang: true };
+const say = (text: string): Reply => ({ content: [{ type: 'text', text }], stopReason: 'end_turn' });
+const use = (...calls: [string, string, Record<string, unknown>?][]): Reply => ({ content: [{ type: 'thinking', thinking: '', signature: 's' }, ...calls.map(([id, name, input]) => ({ type: 'tool_use' as const, id, name, input: input ?? {} }))], stopReason: 'tool_use' });
+
+/** A page with one project. `source` is what the compile check reads. */
+function world(options: { session?: boolean; onCall?: (name: string) => void; huge?: boolean } = {}) {
+  const log: { name: string; input: Record<string, unknown> }[] = [];
+  const state: Checkpointed = { scratch: [{ id: 'scratch:a', name: 'Adder', source: '// main.circ\ninput a\n', createdAt: 1, updatedAt: 1 }], activeId: 'scratch:a', activeFile: 'main.circ', sourceImages: {}, moduleFaces: {} } as unknown as Checkpointed;
+  let revision = 1;
+  let operation = 0;
+  const status = () => ({
+    project: { id: 'scratch:a', entryFile: 'main.circ', fileCount: 1 },
+    currentTarget: { sourceRevision: `source:${revision}`, targetEpoch: 'target:1' },
+    projectVersion: { revision: `project:${revision}`, imageRevision: 'image:1' },
+    workspaceRevision: `workspace:${revision}`,
+    outputs: { artifact: { id: 'artifact:1' } },
+    simulation: options.session === false ? { state: 'absent', id: null, liveStateRevision: null } : { id: 'session:1', liveStateRevision: 'live:1' },
+    configuration: { compile: { revision: 'options:1' }, workbench: { revision: 'wb:1', previewOptionsRevision: 'pv:1', truthOptionsRevision: 'tt:1', faces: { revision: 'faces:1' } }, presentationRevision: 'pres:1' },
+  });
+  const broken = () => (state.scratch[0] as { source: string }).source.includes('nope');
+  const callTool = async (name: string, input: Record<string, unknown>): Promise<ToolOutcome> => {
+    log.push({ name, input });
+    options.onCall?.(name);
+    const ok = (data: unknown) => ({ apiVersion: 1, pageId: 'p', ok: true, data }) as ToolOutcome;
+    switch (name) {
+      case 'circ_get_status': return ok(status());
+      case 'circ_update_project': {
+        if (input.expectedSourceRevision !== `source:${revision}`) return { ok: false, error: { code: 'STALE_REVISION', message: 'The source changed.' } };
+        const ops = input.operations as { kind: string; text?: string }[];
+        (state.scratch[0] as { source: string }).source += ops.map((op) => op.text ?? `// ${op.kind}\n`).join('');
+        revision += 1;
+        return ok({ disposition: 'updated' });
+      }
+      case 'circ_create_project': revision += 1; return ok({ disposition: 'created' });
+      case 'circ_compile': operation += 2; return ok({ analysis: { operationId: `op:${operation - 1}` }, compile: { operationId: `op:${operation}` } });
+      case 'circ_wait_for_operation': return ok({ wait: 'terminal', operation: { state: broken() ? 'diagnostics' : 'succeeded', counts: broken() ? { errors: 1, warnings: 0 } : null } });
+      case 'circ_get_diagnostics': return ok({ counts: { errors: broken() ? 1 : 0, warnings: 0 }, diagnostics: broken() ? [{ severity: 'error', code: 'E001', message: "undeclared instance 'nope'", location: { fileName: 'main.circ', sourceRange: { startLine: 3, startColumn: 13 } } }] : [] });
+      case 'circ_read_file': return ok({ text: options.huge ? 'x'.repeat(MAX_TOOL_RESULT_BLOCK_BYTES) : 'input a\n' });
+      default: return ok({ called: name });
+    }
+  };
+  return { log, state, callTool, edit: (text: string) => { (state.scratch[0] as { source: string }).source += text; } };
+}
+
+function chat(replies: Reply[], page = world(), extra: { confirm?: (c: Confirmation) => Promise<boolean>; stop?: AbortController } = {}) {
+  const requests: TurnRequest[] = [];
+  const events: LoopEvent[] = [];
+  const asked: Confirmation[] = [];
+  const checkpoint = new CheckpointLog(() => page.state);
+  const turn = async function* (request: TurnRequest, signal: AbortSignal): AsyncIterable<TurnEvent> {
+    const checked = validateTurnRequest(JSON.parse(JSON.stringify(request)), names);
+    if (!checked.ok) { yield { event: 'error', data: checked.error }; return; }
+    requests.push(JSON.parse(JSON.stringify(request)));
+    const reply = replies.shift();
+    if (!reply) throw new Error('The script ran out of replies.');
+    if ('hang' in reply) { await new Promise<void>((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))); return; }
+    if ('error' in reply) { yield { event: 'error', data: reply.error }; return; }
+    for (const block of reply.content) if (block.type === 'text') yield { event: 'text', data: { text: block.text as string } };
+    yield { event: 'message', data: { message: { role: 'assistant', content: reply.content }, stopReason: reply.stopReason ?? 'end_turn', usage, model: 'm', costUsd: 0.001 } };
+  };
+  const agent = new AgentChat({ callTool: page.callTool, turn, tools: pinned, checkpoint, confirm: extra.confirm ?? (async (c) => { asked.push(c); return true; }), emit: (event) => events.push(event) });
+  const stop = extra.stop ?? new AbortController();
+  return { agent, requests, events, asked, checkpoint, page, stop, send: (text: string) => agent.send(text, stop.signal) };
+}
+const resultsOf = (request: TurnRequest) => request.messages.at(-1)!.content.filter((block) => block.type === 'tool_result').map((block) => ({ ...block, content: JSON.parse((block as { content: string }).content) }));
+const valid = (agent: AgentChat) => validateTurnRequest({ apiVersion: 1, messages: JSON.parse(JSON.stringify(agent.messages)) }, names);
+
+describe('a message with no tools', () => {
+  test('is one model call, and the reply joins the conversation as it came', async () => {
+    const t = chat([say('A half adder adds two bits.')]);
+    expect(await t.send('  What is a half adder?  ')).toBe('done');
+    expect(t.requests).toHaveLength(1);
+    expect(t.requests[0]).toEqual({ apiVersion: 1, messages: [{ role: 'user', content: [{ type: 'text', text: 'What is a half adder?' }] }] });
+    expect(t.agent.messages).toHaveLength(2);
+    expect(t.events.map((event) => event.type)).toEqual(['text', 'round', 'end']);
+    expect(t.page.log).toEqual([]);
+    expect(t.checkpoint.open).toBe(false);
+  });
+});
+
+describe('a tool call', () => {
+  test('gets its revisions from a status read just before it, whatever the model put there', async () => {
+    const t = chat([use(['t1', 'circ_update_project', { operations: [{ kind: 'edit', name: 'main.circ', edits: [{ from: 0, to: 0, text: 'input b\n' }] }], projectId: 'scratch:other', expectedSourceRevision: 'made-up' }]), say('Added.')]);
+    expect(await t.send('Add an input b.')).toBe('done');
+    const [status, update] = t.page.log;
+    expect(status.name).toBe('circ_get_status');
+    expect(update).toEqual({ name: 'circ_update_project', input: { operations: [{ kind: 'edit', name: 'main.circ', edits: [{ from: 0, to: 0, text: 'input b\n' }] }], projectId: 'scratch:a', expectedSourceRevision: 'source:1', expectedTargetEpoch: 'target:1' } });
+  });
+
+  test('every precondition a pinned tool requires has a place in status to come from', () => {
+    for (const tool of pinned) for (const name of tool.inputSchema.required.filter(isHostFilled)) expect({ tool: tool.name, name, known: FILLED_ARGUMENTS.includes(name) }).toEqual({ tool: tool.name, name, known: true });
+  });
+
+  test('a read-only tool with nothing to fill costs no status read', async () => {
+    const t = chat([use(['t1', 'circ_read_file', { name: 'main.circ' }]), say('Read.')]);
+    await t.send('Read it.');
+    expect(t.page.log.map((call) => call.name)).toEqual(['circ_read_file']);
+    expect(resultsOf(t.requests[1])).toEqual([{ type: 'tool_result', tool_use_id: 't1', content: { ok: true, data: { text: 'input a\n' } } }]);
+  });
+
+  test('a tool the model was not given is refused without reaching the page', async () => {
+    const t = chat([use(['t1', 'circ_read_file', { name: 'main.circ' }]), say('ok')]);
+    // The request check would refuse a reply naming an unpinned tool, so the loop is asked directly.
+    const outcome = await (t.agent as unknown as { runTool(call: unknown): Promise<{ outcome: ToolOutcome }> }).runTool({ type: 'tool_use', id: 'x', name: 'circ_open_project', input: { projectId: 'example:sap1' } });
+    expect(outcome.outcome).toMatchObject({ ok: false, error: { code: 'UNKNOWN_TOOL' } });
+    expect(t.page.log).toEqual([]);
+  });
+
+  test('a tool that needs a session says so when there is none, and does not run', async () => {
+    const t = chat([use(['t1', 'circ_drive', { assignments: [] }]), say('ok')], world({ session: false }));
+    await t.send('Drive a high.');
+    expect(t.page.log.map((call) => call.name)).toEqual(['circ_get_status']);
+    const [result] = resultsOf(t.requests[1]);
+    expect(result).toMatchObject({ is_error: true, content: { ok: false, error: { code: 'PRECONDITION_UNAVAILABLE' } } });
+    expect(result.content.error.message).toContain('circ_prepare_simulation');
+  });
+
+  test('a result too large for the conversation is replaced by an error the model can act on', async () => {
+    const t = chat([use(['t1', 'circ_read_file', { name: 'main.circ' }]), say('ok')], world({ huge: true }));
+    await t.send('Read it.');
+    expect(resultsOf(t.requests[1])[0]).toMatchObject({ is_error: true, content: { error: { code: 'RESULT_TOO_LARGE' } } });
+  });
+
+  test('a tool that throws is an error result, not a broken turn', async () => {
+    const page = world();
+    const real = page.callTool;
+    page.callTool = async (name, input) => { if (name === 'circ_read_file') throw new Error('boom'); return real(name, input); };
+    const t = chat([use(['t1', 'circ_read_file', { name: 'main.circ' }]), say('ok')], page);
+    expect(await t.send('Read it.')).toBe('done');
+    expect(resultsOf(t.requests[1])[0].content).toEqual({ ok: false, error: { code: 'TOOL_FAILED', message: 'boom' } });
+  });
+});
+
+describe('after every change the loop compiles and reports', () => {
+  test('an edit that builds', async () => {
+    const t = chat([use(['t1', 'circ_update_project', { operations: [{ kind: 'edit', name: 'main.circ', text: 'input b\n' }] }]), say('Done.')]);
+    await t.send('Add b.');
+    expect(t.page.log.map((call) => call.name)).toEqual(['circ_get_status', 'circ_update_project', 'circ_get_status', 'circ_compile', 'circ_wait_for_operation', 'circ_wait_for_operation', 'circ_get_diagnostics']);
+    // The compile is asked for the revision the edit produced, not the one before it.
+    expect(t.page.log[3].input).toMatchObject({ expectedSourceRevision: 'source:2', expectedOptionsRevision: 'options:1' });
+    expect(resultsOf(t.requests[1])[0].content).toEqual({ ok: true, data: { result: { disposition: 'updated' }, check: { built: true, errors: 0, warnings: 0, diagnostics: [] } } });
+    expect(t.events.find((event) => event.type === 'check')).toEqual({ type: 'check', check: { built: true, errors: 0, warnings: 0, diagnostics: [] } });
+  });
+
+  test('an edit that breaks the build comes back with where and why', async () => {
+    const t = chat([use(['t1', 'circ_update_project', { operations: [{ kind: 'edit', name: 'main.circ', text: 'output z(in=nope.out)\n' }] }]), say('It has an error.')]);
+    await t.send('Add z.');
+    expect(resultsOf(t.requests[1])[0].content.data.check).toEqual({ built: false, errors: 1, warnings: 0, diagnostics: [{ severity: 'error', code: 'E001', message: "undeclared instance 'nope'", file: 'main.circ', line: 3, column: 13 }] });
+  });
+
+  test('a read is not followed by a compile, and a failed edit is not either', async () => {
+    const page = world();
+    const real = page.callTool;
+    page.callTool = async (name, input) => (name === 'circ_update_project' ? { ok: false, error: { code: 'INVALID_ARGUMENT', message: 'bad' } } : real(name, input));
+    const t = chat([use(['t1', 'circ_update_project', { operations: [] }], ['t2', 'circ_read_file', { name: 'main.circ' }]), say('ok')], page);
+    await t.send('Go.');
+    expect(t.page.log.map((call) => call.name)).not.toContain('circ_compile');
+  });
+
+  test('a compile that cannot start is reported as unchecked, never as built', async () => {
+    const page = world();
+    const real = page.callTool;
+    page.callTool = async (name, input) => (name === 'circ_compile' ? { ok: false, error: { code: 'COMPILER_UNAVAILABLE', message: 'The compiler is loading.' } } : real(name, input));
+    const t = chat([use(['t1', 'circ_update_project', { operations: [{ kind: 'edit', name: 'main.circ', text: 'input b\n' }] }]), say('ok')], page);
+    await t.send('Go.');
+    expect(resultsOf(t.requests[1])[0].content.data.check).toEqual({ built: false, errors: 0, warnings: 0, diagnostics: [], unavailable: 'The compiler is loading.' });
+  });
+});
+
+describe('what the reader is asked', () => {
+  const del = use(['t1', 'circ_update_project', { operations: [{ kind: 'delete', name: 'old.circ' }] }]);
+
+  test('a deletion runs only on a yes', async () => {
+    const t = chat([del, say('Deleted.')]);
+    await t.send('Remove old.circ.');
+    expect(t.asked).toEqual([{ kind: 'delete_files', files: ['old.circ'] }]);
+    expect(t.page.log.map((call) => call.name)).toContain('circ_update_project');
+  });
+
+  test('on a no the tool does not run and the model is told not to try another way', async () => {
+    const t = chat([del, say('Left it.')], world(), { confirm: async () => false });
+    await t.send('Remove old.circ.');
+    expect(t.page.log).toEqual([]);
+    const [result] = resultsOf(t.requests[1]);
+    expect(result).toMatchObject({ is_error: true, content: { ok: false, error: { code: 'DECLINED_BY_READER' } } });
+    expect(t.events).toContainEqual({ type: 'tool', id: 't1', name: 'circ_update_project', state: 'declined', code: 'DECLINED_BY_READER' });
+    expect(t.checkpoint.open).toBe(false);
+  });
+
+  test('a new project is asked for, an ordinary edit is not', async () => {
+    const t = chat([use(['t1', 'circ_create_project', { name: 'Counter', files: [{ name: 'main.circ', body: 'input a\n' }] }], ['t2', 'circ_update_project', { operations: [{ kind: 'edit', name: 'main.circ', text: 'input c\n' }] }]), say('ok')]);
+    await t.send('Start a counter.');
+    expect(t.asked).toEqual([{ kind: 'create_project', name: 'Counter', files: ['main.circ'] }]);
+  });
+});
+
+describe('the checkpoint', () => {
+  test('opens with the message and holds what the tools changed', async () => {
+    const t = chat([use(['t1', 'circ_update_project', { operations: [{ kind: 'edit', name: 'main.circ', text: 'input b\n' }] }]), say('ok')]);
+    const before = JSON.stringify(t.page.state);
+    await t.send('Add b.');
+    expect(t.checkpoint.open).toBe(true);
+    expect(t.checkpoint.userChanged).toBe(false);
+    expect(JSON.stringify(t.checkpoint.revert())).toBe(before);
+  });
+
+  test('an edit the reader makes while a turn runs is known as theirs before a revert', async () => {
+    const page = world();
+    let typed = false;
+    const real = page.callTool;
+    // The reader types after the agent's edit, while the next model call is out.
+    page.callTool = async (name, input) => { const out = await real(name, input); if (name === 'circ_get_diagnostics' && !typed) { typed = true; setTimeout(() => page.edit('// mine\n'), 0); } return out; };
+    const t = chat([use(['t1', 'circ_update_project', { operations: [{ kind: 'edit', name: 'main.circ', text: 'input b\n' }] }]), say('ok')], page);
+    await t.send('Add b.');
+    expect(t.checkpoint.userChanged).toBe(false);
+    await new Promise((done) => setTimeout(done, 5));
+    expect(typed).toBe(true);
+    expect(t.checkpoint.userChanged).toBe(true);
+  });
+});
+
+describe('limits', () => {
+  test('a message gets its tool rounds and no more; the last calls do not run and say why', async () => {
+    const replies = Array.from({ length: MAX_TOOL_ROUNDS + 3 }, (_, i) => use([`t${i}`, 'circ_read_file', { name: 'main.circ' }]));
+    const t = chat(replies);
+    expect(await t.send('Loop forever.')).toBe('round_cap');
+    expect(t.requests).toHaveLength(MAX_TOOL_ROUNDS);
+    expect(t.page.log.filter((call) => call.name === 'circ_read_file')).toHaveLength(MAX_TOOL_ROUNDS - 1);
+    const last = JSON.parse((t.agent.messages.at(-1)!.content[0] as { content: string }).content);
+    expect(last.error.code).toBe('TOOL_ROUND_LIMIT');
+    // The round before the last carries the warning, inside a result.
+    expect(resultsOf(t.requests[MAX_TOOL_ROUNDS - 1])[0].content.notice).toContain('One tool round is left');
+    expect(resultsOf(t.requests[MAX_TOOL_ROUNDS - 2])[0].content.notice).toBeUndefined();
+  });
+
+  test('the next message carries the owed results, is accepted, and starts a new count', async () => {
+    const replies = [...Array.from({ length: MAX_TOOL_ROUNDS }, (_, i) => use([`t${i}`, 'circ_read_file', { name: 'main.circ' }])), say('Here is where things stand.')];
+    const t = chat(replies);
+    await t.send('Loop.');
+    expect(await t.send('Carry on.')).toBe('done');
+    const sent = t.requests.at(-1)!.messages.at(-1)!;
+    expect(sent.content.map((block) => block.type)).toEqual(['tool_result', 'text']);
+    expect(t.agent.messages.at(-1)!.role).toBe('assistant');
+  });
+
+  test('a reply cut off at the output limit runs none of its calls and lets the model try again', async () => {
+    const cut: Reply = { content: [{ type: 'tool_use', id: 't1', name: 'circ_update_project', input: { operations: [] } }], stopReason: 'max_tokens' };
+    const t = chat([cut, say('Smaller this time.')]);
+    expect(await t.send('Write a big file.')).toBe('done');
+    expect(t.page.log).toEqual([]);
+    expect(resultsOf(t.requests[1])[0].content.error.code).toBe('REPLY_CUT_OFF');
+  });
+
+  test('a text reply cut off at the output limit ends the message as cut off', async () => {
+    const t = chat([{ content: [{ type: 'text', text: 'A long expl' }], stopReason: 'max_tokens' }]);
+    expect(await t.send('Explain.')).toBe('output_cap');
+  });
+
+  test('a chat near the size cap asks for a new one instead of sending', async () => {
+    const t = chat([]);
+    t.agent.messages.push({ role: 'user', content: [{ type: 'text', text: 'x' }] }, { role: 'assistant', content: [{ type: 'text', text: 'y'.repeat(MAX_CONVERSATION_BYTES) }] });
+    expect(t.agent.full).toBe(true);
+    expect(await t.send('One more.')).toBe('chat_full');
+    expect(t.requests).toHaveLength(0);
+    expect(t.agent.messages).toHaveLength(2);
+  });
+
+  test('the service saying the conversation is too long ends the same way', async () => {
+    const t = chat([{ error: { code: 'CONVERSATION_TOO_LONG', message: 'Continue in a new chat.', retryable: false } }]);
+    expect(await t.send('Hi.')).toBe('chat_full');
+  });
+
+  test('a message over the size limit, an empty one, and a second one while busy are refused', async () => {
+    const t = chat([{ hang: true }]);
+    await expect(t.send('   ')).rejects.toThrow('needs text');
+    await expect(t.send('x'.repeat(20_000))).rejects.toThrow('at most');
+    const running = t.send('First.');
+    await expect(t.send('Second.')).rejects.toThrow('already running');
+    t.stop.abort();
+    expect(await running).toBe('stopped');
+  });
+});
+
+describe('stop', () => {
+  test('while the model is answering: the turn ends and the next message joins the unanswered one', async () => {
+    const stop = new AbortController();
+    const t = chat([{ hang: true }, say('Both, then.')], world(), { stop });
+    const running = t.send('Build an adder.');
+    await new Promise((done) => setTimeout(done, 5));
+    stop.abort();
+    expect(await running).toBe('stopped');
+    expect(t.agent.busy).toBe(false);
+    expect(await t.agent.send('Make it four bits.', new AbortController().signal)).toBe('done');
+    expect(t.requests.at(-1)!.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'Build an adder.' }, { type: 'text', text: 'Make it four bits.' }] }]);
+  });
+
+  test('between tool calls: the running one finishes, the rest are answered as not run', async () => {
+    const stop = new AbortController();
+    const page = world({ onCall: (name) => { if (name === 'circ_read_file') stop.abort(); } });
+    const t = chat([use(['t1', 'circ_read_file', { name: 'a.circ' }], ['t2', 'circ_update_project', { operations: [{ kind: 'edit', name: 'main.circ', text: 'x' }] }]), say('ok')], page, { stop });
+    expect(await t.send('Go.')).toBe('stopped');
+    expect(t.page.log.map((call) => call.name)).toEqual(['circ_read_file']);
+    const owed = t.agent.messages.at(-1)!.content.map((block) => JSON.parse((block as { content: string }).content));
+    expect(owed[0].ok).toBe(true);
+    expect(owed[1].error.code).toBe('STOPPED');
+    // What is left is a conversation the service accepts.
+    expect(valid(t.agent).ok).toBe(true);
+    expect(await t.agent.send('Continue.', new AbortController().signal)).toBe('done');
+  });
+});
+
+describe('failure', () => {
+  test('an error from the service ends the turn with it, and a retry picks up without a new message', async () => {
+    const error: TurnError = { code: 'RATE_LIMITED', message: 'Try again shortly.', retryable: true };
+    const t = chat([{ error }, say('Here.')]);
+    expect(await t.send('Hi.')).toBe('error');
+    expect(t.events.at(-1)).toEqual({ type: 'end', reason: 'error', error });
+    expect(t.agent.messages).toHaveLength(1);
+    expect(await t.agent.retry(t.stop.signal)).toBe('done');
+    expect(t.requests).toHaveLength(2);
+    expect(t.requests[1]).toEqual(t.requests[0]);
+  });
+
+  test('an empty reply is not added to the conversation', async () => {
+    const t = chat([{ content: [], stopReason: 'end_turn' }]);
+    expect(await t.send('Hi.')).toBe('done');
+    expect(t.agent.messages).toHaveLength(1);
+  });
+
+});

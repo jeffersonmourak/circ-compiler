@@ -36,14 +36,28 @@ describe('the gate in the page', () => {
     expect(island).toContain("const agentDev = import.meta.env.DEV && !!process.env.CIRC_AGENT_URL;");
   });
 
-  test('every mention of the agent host in the page script sits behind the DEV check', () => {
-    const lines = island.split('\n');
-    const uses = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.includes('__circAgentHost'));
-    expect(uses.length).toBeGreaterThan(0);
-    for (const { index } of uses) {
-      const before = lines.slice(Math.max(0, index - 3), index + 1).join('\n');
-      expect(before).toContain('import.meta.env.DEV');
-    }
+  test('every mention of the agent in the page script sits inside the DEV branch', () => {
+    const start = island.indexOf("if (import.meta.env.DEV && el.dataset.agentDev === 'true') {");
+    const end = island.indexOf('agentInstallation = installPageApi(el, {');
+    const script = island.slice(island.indexOf('<script>'));
+    const offset = island.length - script.length;
+    const uses = [...script.matchAll(/__circAgent\w*|agentHost|agentUrl|installAgent/g)].map((match) => match.index + offset);
+    expect(uses.length).toBeGreaterThan(3);
+    for (const index of uses) expect(index > start && index < end).toBe(true);
+  });
+
+  test('the loop is loaded by one dynamic import, inside the DEV branch', () => {
+    const start = island.indexOf("if (import.meta.env.DEV && el.dataset.agentDev === 'true') {");
+    const end = island.indexOf('agentInstallation = installPageApi(el, {');
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const dynamic = [...island.matchAll(/import\('[^']*scripts\/agent\/[^']*'\)/g)];
+    expect(dynamic.map((match) => match[0])).toEqual(["import('../scripts/agent/dev-entry.ts')"]);
+    expect(dynamic[0].index).toBeGreaterThan(start);
+    expect(dynamic[0].index).toBeLessThan(end);
+    // The branch closes before the registry is installed: nothing after it is conditional on DEV.
+    const branch = island.slice(start, end);
+    expect(branch.split('{').length).toBe(branch.split('}').length);
   });
 
   test('the page script imports nothing of the agent but the checkpoint restore', () => {
@@ -112,6 +126,10 @@ describe('the built site', () => {
   const AGENT_STRINGS = [
     '__circAgentHost',
     'data-agent-dev',
+    'data-agent-url',
+    'DECLINED_BY_READER',
+    'One tool round is left',
+    'discardReaderChanges',
     'agentDev',
     'CIRC_AGENT_URL',
     '/v1/agent/turn',

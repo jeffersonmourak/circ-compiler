@@ -145,8 +145,11 @@ export function validateTurnRequest(body: unknown, tools: ReadonlySet<string>, r
         } else return invalid(`${at} holds a block of a type the page may not send.`);
       }
       if (results.length !== owed.length || new Set(results).size !== results.length || results.some((id) => !owed.includes(id))) return invalid(`${at} must answer each tool call of the message before it exactly once.`);
-      // The reader typed: a message with text and no tool results starts a new count.
-      if (results.length === 0) rounds = 0;
+      // Text is the reader typing, which starts a new count. It can arrive
+      // with tool results: a turn the reader stopped still owes them. The
+      // loop itself never sends text with results; what it has to tell the
+      // model goes inside a result.
+      if (textSeen) rounds = 0;
       owed = [];
     } else {
       rounds += 1;

@@ -48,9 +48,9 @@ describe('a well-formed conversation', () => {
     expect(code(body([user('one'), assistant, results('a')]))).toBe('ok');
   });
 
-  test('a note typed with the tool results is allowed after them, and still counts as the same message', () => {
-    const mixed: TurnMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: 'x' }, { type: 'text', text: 'The reader declined.' }] };
-    expect(check(body([user('one'), calls('a'), mixed]))).toMatchObject({ ok: true, rounds: 1 });
+  test('a message typed after a stopped turn carries the results that turn still owed', () => {
+    const mixed: TurnMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: 'x', is_error: true }, { type: 'text', text: 'Try a different way.' }] };
+    expect(check(body([user('one'), calls('a'), mixed]))).toMatchObject({ ok: true, rounds: 0 });
   });
 });
 
@@ -174,10 +174,11 @@ describe('tool rounds per message', () => {
     expect(check(body(again))).toMatchObject({ ok: true, rounds: 0 });
   });
 
-  test('a note sent along with tool results does not reset it', () => {
+  test('results alone never reset it; a typed message that carries owed results does', () => {
+    expect(code(body(rounds(MAX_TOOL_ROUNDS)))).toBe('TOOL_ROUND_CAP');
     const messages = rounds(MAX_TOOL_ROUNDS);
-    (messages.at(-1)!.content as unknown[]).push({ type: 'text', text: 'keep going' });
-    expect(code(body(messages))).toBe('TOOL_ROUND_CAP');
+    (messages.at(-1)!.content as unknown[]).push({ type: 'text', text: 'Carry on.' });
+    expect(check(body(messages))).toMatchObject({ ok: true, rounds: 0 });
   });
 });
 

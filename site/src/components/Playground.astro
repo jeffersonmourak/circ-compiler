@@ -34,6 +34,7 @@ const groups = displayGroups(catalogue, []);
   data-libcirc-wasm={wasmHref}
   data-disk-workspace={diskWorkspace ? 'true' : undefined}
   data-agent-dev={agentDev ? 'true' : undefined}
+  data-agent-url={agentDev ? process.env.CIRC_AGENT_URL : undefined}
   data-supported-versions={supportedVersions.join(',')}
   data-manifest-full-version={manifest.full_version.toString()}
   data-manifest-version={manifest.version}
@@ -7224,7 +7225,7 @@ const groups = displayGroups(catalogue, []);
     // workspace and put a checkpoint back. Development only; the branch is
     // dead code in a build and is removed from it.
     if (import.meta.env.DEV && el.dataset.agentDev === 'true') {
-      (window as unknown as { __circAgentHost?: unknown }).__circAgentHost = {
+      const agentHost = {
         read: (): Checkpointed => store.envelope,
         restore: (checkpoint: Checkpointed): void => {
           const switched = store.envelope.activeId !== checkpoint.activeId;
@@ -7238,6 +7239,14 @@ const groups = displayGroups(catalogue, []);
           chipFaces.refresh();
         },
       };
+      (window as unknown as { __circAgentHost?: unknown }).__circAgentHost = agentHost;
+      // The loop itself, loaded only here: after the tool registry below is
+      // installed, and never in a build.
+      const agentUrl = el.dataset.agentUrl ?? '';
+      void import('../scripts/agent/dev-entry.ts').then(({ installAgent }) => {
+        const page = (window as unknown as { circPlayground?: import('../scripts/playground-contract.ts').PlaygroundPageApi }).circPlayground;
+        if (page) installAgent({ url: agentUrl, host: agentHost, page });
+      });
     }
     agentInstallation = installPageApi(el, {
       onAgentActivity: (activity) => {

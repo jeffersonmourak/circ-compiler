@@ -1,0 +1,341 @@
+// The agent loop: one reader message in, model calls and tool calls until the
+// model is done or a limit stops it.
+//
+// The loop runs in the page and owns nothing but the conversation. The model
+// is behind `deps.turn` (one call per round, `POST /v1/agent/turn`), the
+// project is behind `deps.callTool` (the page's own agent tools), and what the
+// reader must approve is behind `deps.confirm`. That keeps it testable without
+// a browser, and lets the hosted backend replace the turn service unnoticed.
+//
+// Four things it does that the model does not have to:
+//
+//   - fills in the revision arguments every tool wants, from a status read
+//     taken just before the call;
+//   - compiles after every change to the project and puts the outcome in the
+//     tool result, so the model always sees whether its edit built;
+//   - asks the reader before a deletion or a new project;
+//   - marks the checkpoint around every tool that writes to the workspace.
+//
+// The conversation is only ever appended to. A reply's blocks go back to the
+// model exactly as it produced them.
+import type { ToolDescriptor } from '../playground-contract.ts';
+import type { CheckpointLog } from './checkpoint.ts';
+import { WORKSPACE_WRITERS, confirmationFor, type Confirmation } from './confirm.ts';
+import { isHostFilled } from './model-tools.ts';
+import {
+  MAX_CONVERSATION_BYTES,
+  MAX_CONVERSATION_MESSAGES,
+  MAX_TOOL_CALLS_PER_MESSAGE,
+  MAX_TOOL_RESULT_BLOCK_BYTES,
+  MAX_TOOL_ROUNDS,
+  MAX_USER_TEXT_BYTES,
+  type ToolResultBlock,
+  type ToolUseBlock,
+  type TurnError,
+  type TurnEvent,
+  type TurnMessage,
+  type TurnRequest,
+  type TurnUsage,
+  type UserMessage,
+} from './turn-protocol.ts';
+import { AGENT_API_VERSION } from '../playground-contract.ts';
+
+export type ToolOutcome = { ok: true; data: unknown } | { ok: false; error: { code: string; message: string; retryable?: boolean } };
+
+export interface LoopDeps {
+  /** The page's `callTool`. */
+  callTool(name: string, input: Record<string, unknown>): Promise<ToolOutcome>;
+  /** One model call. Yields the events of the turn stream. */
+  turn(request: TurnRequest, signal: AbortSignal): AsyncIterable<TurnEvent>;
+  /** The descriptors of the tools the model was given. A call to any other is refused here. */
+  tools: readonly ToolDescriptor[];
+  checkpoint: CheckpointLog;
+  confirm(confirmation: Confirmation): Promise<boolean>;
+  emit?(event: LoopEvent): void;
+}
+
+export type EndReason = 'done' | 'stopped' | 'round_cap' | 'output_cap' | 'chat_full' | 'error';
+
+export type LoopEvent =
+  | { type: 'text'; text: string }
+  | { type: 'tool'; id: string; name: string; input: Record<string, unknown>; state: 'running' }
+  | { type: 'tool'; id: string; name: string; state: 'done' | 'failed' | 'declined' | 'not_run'; code?: string }
+  | { type: 'check'; check: CompileCheck }
+  | { type: 'round'; round: number; stopReason: string; usage: TurnUsage; costUsd: number | null; model: string }
+  | { type: 'end'; reason: EndReason; error?: TurnError };
+
+/** What the loop tells the model about the project after a change. */
+export interface CompileCheck {
+  built: boolean;
+  errors: number;
+  warnings: number;
+  diagnostics: { severity: string; code: string; message: string; file: string | null; line: number | null; column: number | null }[];
+  /** Set when the check itself could not run. */
+  unavailable?: string;
+}
+
+/** A change to the project sources or to how they compile. */
+const COMPILE_AFTER = new Set(['circ_update_project', 'circ_create_project', 'circ_select_entry', 'circ_set_compile_settings']);
+const WRITERS = new Set<string>(WORKSPACE_WRITERS);
+const MAX_DIAGNOSTICS = 20;
+const WAIT_MS = 15_000;
+
+const encoder = new TextEncoder();
+const bytes = (value: unknown): number => encoder.encode(typeof value === 'string' ? value : JSON.stringify(value)).byteLength;
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const at = (value: unknown, ...path: string[]): unknown => path.reduce<unknown>((node, key) => (isRecord(node) ? node[key] : undefined), value);
+
+/** Where each precondition argument is read from in `circ_get_status`. */
+const STATUS_PATH: Record<string, string[]> = {
+  projectId: ['project', 'id'],
+  expectedActiveProjectId: ['project', 'id'],
+  expectedSourceRevision: ['currentTarget', 'sourceRevision'],
+  expectedTargetEpoch: ['currentTarget', 'targetEpoch'],
+  expectedRevision: ['projectVersion', 'revision'],
+  expectedImageRevision: ['projectVersion', 'imageRevision'],
+  expectedWorkspaceRevision: ['workspaceRevision'],
+  expectedArtifactId: ['outputs', 'artifact', 'id'],
+  expectedSessionId: ['simulation', 'id'],
+  expectedLiveStateRevision: ['simulation', 'liveStateRevision'],
+  expectedOptionsRevision: ['configuration', 'compile', 'revision'],
+  expectedPreviewOptionsRevision: ['configuration', 'workbench', 'previewOptionsRevision'],
+  expectedTruthOptionsRevision: ['configuration', 'workbench', 'truthOptionsRevision'],
+  expectedWorkbenchSettingsRevision: ['configuration', 'workbench', 'revision'],
+  expectedFacesRevision: ['configuration', 'workbench', 'faces', 'revision'],
+  expectedPresentationRevision: ['configuration', 'presentationRevision'],
+};
+export const FILLED_ARGUMENTS = Object.keys(STATUS_PATH);
+
+/** What to tell the model when the thing a precondition names does not exist yet. */
+const MISSING: Record<string, string> = {
+  expectedArtifactId: 'There is no compiled artifact. The project has to build without errors first.',
+  expectedSessionId: 'There is no live simulation session. Call circ_prepare_simulation and wait for its operation.',
+  expectedLiveStateRevision: 'There is no live simulation session. Call circ_prepare_simulation and wait for its operation.',
+};
+
+const failure = (code: string, message: string): ToolOutcome => ({ ok: false, error: { code, message } });
+
+export class AgentChat {
+  /** The conversation, exactly as the turn service will be sent it. */
+  readonly messages: TurnMessage[] = [];
+  private running = false;
+  private readonly byName: Map<string, ToolDescriptor>;
+
+  constructor(private readonly deps: LoopDeps) {
+    this.byName = new Map(deps.tools.map((tool) => [tool.name, tool]));
+  }
+
+  get busy(): boolean { return this.running; }
+
+  /** True when the next message has to start a new chat. A margin is kept for
+   *  the rounds that message will add. */
+  get full(): boolean {
+    return this.messages.length > MAX_CONVERSATION_MESSAGES - 2 * MAX_TOOL_ROUNDS - 1 || bytes(this.request()) > MAX_CONVERSATION_BYTES * 0.75;
+  }
+
+  private request(): TurnRequest { return { apiVersion: AGENT_API_VERSION, messages: this.messages }; }
+  private emit(event: LoopEvent): void { this.deps.emit?.(event); }
+  private end(reason: EndReason, error?: TurnError): EndReason { this.emit(error ? { type: 'end', reason, error } : { type: 'end', reason }); return reason; }
+
+  /** Send a reader message and run until the model is done or something stops it. */
+  async send(text: string, signal: AbortSignal): Promise<EndReason> {
+    if (this.running) throw new Error('A message is already running.');
+    const trimmed = text.trim();
+    if (trimmed.length === 0) throw new Error('A message needs text.');
+    if (bytes(trimmed) > MAX_USER_TEXT_BYTES) throw new Error(`A message may be at most ${MAX_USER_TEXT_BYTES} bytes.`);
+    if (this.full) return this.end('chat_full');
+    // A turn that was stopped or failed leaves the last word with the user
+    // (a message never answered, or results a stopped round owed). The new
+    // text joins that message: two user messages in a row are not a conversation.
+    const last = this.messages.at(-1);
+    if (last?.role === 'user') last.content.push({ type: 'text', text: trimmed });
+    else this.messages.push({ role: 'user', content: [{ type: 'text', text: trimmed }] });
+    this.deps.checkpoint.beginTurn();
+    return this.run(signal);
+  }
+
+  /** Run again from where a failed turn left off, without a new message. */
+  async retry(signal: AbortSignal): Promise<EndReason> {
+    if (this.running) throw new Error('A message is already running.');
+    if (this.messages.at(-1)?.role !== 'user') throw new Error('There is nothing to retry.');
+    return this.run(signal);
+  }
+
+  private async run(signal: AbortSignal): Promise<EndReason> {
+    this.running = true;
+    try {
+      // Rounds already taken for this reader message: a retry, or a message
+      // that follows a stopped turn, continues the count the service keeps.
+      let taken = 0;
+      for (let index = this.messages.length - 1; index >= 0; index -= 1) {
+        const message = this.messages[index];
+        if (message.role === 'assistant') taken += 1;
+        else if (message.content.some((block) => block.type === 'text')) break;
+      }
+      for (let round = taken + 1; ; round += 1) {
+        if (signal.aborted) return this.end('stopped');
+        let reply: Extract<TurnEvent, { event: 'message' }>['data'] | null = null;
+        let error: TurnError | null = null;
+        try {
+          for await (const event of this.deps.turn(this.request(), signal)) {
+            if (event.event === 'text') this.emit({ type: 'text', text: event.data.text });
+            else if (event.event === 'message') reply = event.data;
+            else error = event.data;
+          }
+        } catch (thrown) {
+          if (signal.aborted) return this.end('stopped');
+          error = { code: 'UPSTREAM_UNAVAILABLE', message: thrown instanceof Error ? thrown.message : 'The agent service could not be reached.', retryable: true };
+        }
+        if (signal.aborted) return this.end('stopped');
+        if (error) return this.end(error.code === 'CONVERSATION_TOO_LONG' ? 'chat_full' : error.code === 'TOOL_ROUND_CAP' ? 'round_cap' : 'error', error);
+        if (!reply) return this.end('error', { code: 'UPSTREAM_UNAVAILABLE', message: 'The agent service closed the stream without a reply.', retryable: true });
+
+        this.emit({ type: 'round', round, stopReason: reply.stopReason, usage: reply.usage, costUsd: reply.costUsd, model: reply.model });
+        const content = reply.message.content;
+        // A reply the model was made to discard, or an empty one, is not part of the conversation.
+        if (reply.stopReason === 'schema_enforcement_failed') return this.end('error', { code: 'INTERNAL_ERROR', message: 'The model produced a reply that did not fit its tools. Try again.', retryable: true });
+        if (!Array.isArray(content) || content.length === 0) return this.end('done');
+        this.messages.push({ role: 'assistant', content });
+
+        const calls = content.filter((block): block is ToolUseBlock => block.type === 'tool_use');
+        if (calls.length === 0) {
+          if (reply.stopReason === 'model_context_window_exceeded') return this.end('chat_full');
+          return this.end(reply.stopReason === 'max_tokens' ? 'output_cap' : 'done');
+        }
+
+        // Every call is owed a result, whether it runs or not.
+        const lastRound = round >= MAX_TOOL_ROUNDS;
+        const results: ToolResultBlock[] = [];
+        let stopped = false;
+        for (const [index, call] of calls.entries()) {
+          let outcome: ToolOutcome;
+          let state: 'done' | 'failed' | 'declined' | 'not_run';
+          if (signal.aborted) { stopped = true; outcome = failure('STOPPED', 'The reader stopped this turn before the call ran.'); state = 'not_run'; }
+          else if (reply.stopReason !== 'tool_use') { outcome = failure('REPLY_CUT_OFF', 'The reply ended before its tool calls were complete, so none of them ran. Make the call again, smaller.'); state = 'not_run'; }
+          else if (lastRound) { outcome = failure('TOOL_ROUND_LIMIT', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds, so the call did not run.`); state = 'not_run'; }
+          else if (index >= MAX_TOOL_CALLS_PER_MESSAGE) { outcome = failure('TOO_MANY_CALLS', `At most ${MAX_TOOL_CALLS_PER_MESSAGE} tool calls run from one reply.`); state = 'not_run'; }
+          else {
+            this.emit({ type: 'tool', id: call.id, name: call.name, input: call.input, state: 'running' });
+            const ran = await this.runTool(call);
+            outcome = ran.outcome;
+            state = ran.declined ? 'declined' : outcome.ok ? 'done' : 'failed';
+          }
+          this.emit({ type: 'tool', id: call.id, name: call.name, state, ...(outcome.ok ? {} : { code: outcome.error.code }) });
+          const notice = !lastRound && round === MAX_TOOL_ROUNDS - 1 && index === calls.length - 1 ? 'One tool round is left for this message. Use it only if you must, then tell the reader where things stand.' : undefined;
+          results.push(toResultBlock(call.id, outcome, notice));
+        }
+        this.messages.push({ role: 'user', content: results } as UserMessage);
+        if (stopped || signal.aborted) return this.end('stopped');
+        if (lastRound) return this.end('round_cap');
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async runTool(call: ToolUseBlock): Promise<{ outcome: ToolOutcome; declined?: boolean }> {
+    const descriptor = this.byName.get(call.name);
+    if (!descriptor) return { outcome: failure('UNKNOWN_TOOL', `${call.name.slice(0, 64)} is not a tool you have.`) };
+    // Whatever the model put in a precondition argument is dropped: they are not its to set.
+    const input: Record<string, unknown> = Object.fromEntries(Object.entries(isRecord(call.input) ? call.input : {}).filter(([name]) => !isHostFilled(name)));
+
+    const confirmation = confirmationFor(call.name, input);
+    if (confirmation && !(await this.deps.confirm(confirmation))) {
+      return { declined: true, outcome: failure('DECLINED_BY_READER', 'The reader said no to this. Do not try it again or reach the same result another way; carry on without it or ask what they would prefer.') };
+    }
+
+    const writes = WRITERS.has(call.name);
+    if (writes) this.deps.checkpoint.beforeTool();
+    try {
+      const filled = await this.fill(descriptor, input);
+      if (!filled.ok) return { outcome: filled };
+      let outcome: ToolOutcome;
+      try { outcome = strip(await this.deps.callTool(call.name, filled.data as Record<string, unknown>)); } catch (thrown) { outcome = failure('TOOL_FAILED', thrown instanceof Error ? thrown.message : 'The tool failed.'); }
+      if (outcome.ok && COMPILE_AFTER.has(call.name)) {
+        const check = await this.compileCheck();
+        this.emit({ type: 'check', check });
+        outcome = { ok: true, data: { result: outcome.data, check } };
+      }
+      return { outcome };
+    } finally {
+      if (writes) this.deps.checkpoint.afterTool();
+    }
+  }
+
+  /** The model's arguments plus the preconditions the tool requires, read from status now. */
+  private async fill(descriptor: ToolDescriptor, input: Record<string, unknown>): Promise<ToolOutcome> {
+    const wanted = descriptor.inputSchema.required.filter(isHostFilled);
+    if (wanted.length === 0) return { ok: true, data: input };
+    const status = await this.status();
+    if (!status.ok) return status;
+    const filled: Record<string, unknown> = { ...input };
+    for (const name of wanted) {
+      const path = STATUS_PATH[name];
+      const value = path ? at(status.data, ...path) : undefined;
+      if (typeof value !== 'string' || value.length === 0) return failure('PRECONDITION_UNAVAILABLE', MISSING[name] ?? `The page has no ${name} to supply yet.`);
+      filled[name] = value;
+    }
+    return { ok: true, data: filled };
+  }
+
+  private async status(): Promise<ToolOutcome> {
+    try { return strip(await this.deps.callTool('circ_get_status', {})); } catch (thrown) { return failure('TOOL_FAILED', thrown instanceof Error ? thrown.message : 'Status could not be read.'); }
+  }
+
+  /** Compile what is there now, wait for it, and read the diagnostics. */
+  private async compileCheck(): Promise<CompileCheck> {
+    const unavailable = (why: string): CompileCheck => ({ built: false, errors: 0, warnings: 0, diagnostics: [], unavailable: why });
+    const compile = this.byName.get('circ_compile');
+    if (!compile) return unavailable('This agent has no compile tool.');
+    let ticket: ToolOutcome = failure('NOT_RUN', '');
+    // The reader may be typing: a compile refused for a revision that just moved is asked once more.
+    for (let attempt = 0; attempt < 2 && !ticket.ok; attempt += 1) {
+      const filled = await this.fill(compile, {});
+      if (!filled.ok) return unavailable(filled.error.message);
+      ticket = strip(await this.deps.callTool('circ_compile', filled.data as Record<string, unknown>));
+    }
+    if (!ticket.ok) return unavailable(ticket.error.message);
+    const analysisId = at(ticket.data, 'analysis', 'operationId');
+    const compileId = at(ticket.data, 'compile', 'operationId');
+    if (typeof analysisId !== 'string' || typeof compileId !== 'string') return unavailable('The compile did not start.');
+    const analysed = strip(await this.deps.callTool('circ_wait_for_operation', { operationId: analysisId, timeoutMs: WAIT_MS }));
+    const compiled = strip(await this.deps.callTool('circ_wait_for_operation', { operationId: compileId, timeoutMs: WAIT_MS }));
+    if (!compiled.ok) return unavailable(compiled.error.message);
+    if (at(compiled.data, 'wait') !== 'terminal') return unavailable('The compile did not finish in time. Call circ_wait_for_operation on it.');
+    const state = at(compiled.data, 'operation', 'state');
+    // The diagnostics of a compile are the ones its analysis produced.
+    const read = strip(await this.deps.callTool('circ_get_diagnostics', { operationId: analysisId, limit: MAX_DIAGNOSTICS }));
+    const list = read.ok && Array.isArray(at(read.data, 'diagnostics')) ? (at(read.data, 'diagnostics') as unknown[]) : [];
+    const counts = (read.ok ? at(read.data, 'counts') : null) ?? (analysed.ok ? at(analysed.data, 'operation', 'counts') : null) ?? at(compiled.data, 'operation', 'counts');
+    const check: CompileCheck = {
+      built: state === 'succeeded',
+      errors: Number(at(counts, 'errors') ?? 0),
+      warnings: Number(at(counts, 'warnings') ?? 0),
+      diagnostics: list.slice(0, MAX_DIAGNOSTICS).map((item) => ({
+        severity: String(at(item, 'severity') ?? ''),
+        code: String(at(item, 'code') ?? ''),
+        message: String(at(item, 'message') ?? '').slice(0, 400),
+        file: typeof at(item, 'location', 'fileName') === 'string' ? (at(item, 'location', 'fileName') as string) : null,
+        line: typeof at(item, 'location', 'sourceRange', 'startLine') === 'number' ? (at(item, 'location', 'sourceRange', 'startLine') as number) : null,
+        column: typeof at(item, 'location', 'sourceRange', 'startColumn') === 'number' ? (at(item, 'location', 'sourceRange', 'startColumn') as number) : null,
+      })),
+    };
+    if (!check.built && check.errors === 0) check.unavailable = `The compile ended as "${String(state)}" without diagnostics.`;
+    return check;
+  }
+}
+
+/** The page wraps every result in its own envelope (`apiVersion`, `pageId`); the model needs neither. */
+function strip(outcome: ToolOutcome): ToolOutcome {
+  if (outcome.ok) return { ok: true, data: outcome.data };
+  return { ok: false, error: { code: String(outcome.error?.code ?? 'TOOL_FAILED'), message: String(outcome.error?.message ?? 'The tool failed.') } };
+}
+
+function toResultBlock(id: string, outcome: ToolOutcome, notice?: string): ToolResultBlock {
+  let content = JSON.stringify(notice ? { ...outcome, notice } : outcome);
+  if (bytes(content) > MAX_TOOL_RESULT_BLOCK_BYTES) {
+    content = JSON.stringify({ ok: false, error: { code: 'RESULT_TOO_LARGE', message: 'The result was too large to return. Ask for less: a smaller page, a narrower range, or one file.' }, ...(notice ? { notice } : {}) });
+    return { type: 'tool_result', tool_use_id: id, content, is_error: true };
+  }
+  return outcome.ok ? { type: 'tool_result', tool_use_id: id, content } : { type: 'tool_result', tool_use_id: id, content, is_error: true };
+}
