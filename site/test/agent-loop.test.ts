@@ -146,6 +146,55 @@ describe('a tool call', () => {
   });
 });
 
+describe('a file read in chunks', () => {
+  /** A page whose circ_read_file keeps the contract's rule for a later chunk. */
+  function chunked(moveAfterFirst?: string) {
+    const page = world();
+    const real = page.callTool;
+    let revision = 'source:1';
+    page.callTool = async (name, input) => {
+      if (name !== 'circ_read_file') return real(name, input);
+      page.log.push({ name, input });
+      const offset = (input.offset as number | undefined) ?? 0;
+      if (offset > 0 && input.expectedSourceRevision === undefined) return { ok: false, error: { code: 'INVALID_ARGUMENT', message: 'A read from an offset must name the source revision of its first chunk as expectedSourceRevision.' } };
+      if (input.expectedSourceRevision !== undefined && input.expectedSourceRevision !== revision) return { ok: false, error: { code: 'REVISION_CONFLICT', message: `Source changed since revision ${input.expectedSourceRevision}; it is now ${revision}. Read the file again from offset 0.` } };
+      const read = { apiVersion: 1, pageId: 'p', ok: true, data: { sourceRevision: revision, offset, text: 'x', nextOffset: offset + 1 } } as ToolOutcome;
+      // The source moves once, straight after the first chunk is read.
+      if (moveAfterFirst && reads(page).length === 1) revision = moveAfterFirst;
+      return read;
+    };
+    return { page };
+  }
+  const reads = (page: ReturnType<typeof world>) => page.log.filter((entry) => entry.name === 'circ_read_file').map((entry) => entry.input);
+
+  test('a later chunk names the revision the first chunk came back with, whatever the model sent', async () => {
+    const { page } = chunked();
+    const t = chat([use(['t1', 'circ_read_file', { name: 'main.circ' }]), use(['t2', 'circ_read_file', { name: 'main.circ', offset: 1, expectedSourceRevision: 'made-up' }]), say('Read.')], page);
+    expect(await t.send('Read it all.')).toBe('done');
+    expect(reads(page)).toEqual([{ name: 'main.circ' }, { name: 'main.circ', offset: 1, expectedSourceRevision: 'source:1' }]);
+    expect(resultsOf(t.requests[2])[0].content).toMatchObject({ ok: true });
+    // The revision came from the first chunk, not from a status read.
+    expect(page.log.some((entry) => entry.name === 'circ_get_status')).toBe(false);
+  });
+
+  test('a file that changes between chunks is caught, and the read starts again', async () => {
+    const { page } = chunked('source:2');
+    const t = chat([use(['t1', 'circ_read_file', { name: 'main.circ' }]), use(['t2', 'circ_read_file', { name: 'main.circ', offset: 1 }]), use(['t3', 'circ_read_file', { name: 'main.circ' }]), use(['t4', 'circ_read_file', { name: 'main.circ', offset: 1 }]), say('Read.')], page);
+    expect(await t.send('Read it all.')).toBe('done');
+    expect(resultsOf(t.requests[2])[0]).toMatchObject({ is_error: true, content: { error: { code: 'REVISION_CONFLICT' } } });
+    expect(reads(page)[3]).toEqual({ name: 'main.circ', offset: 1, expectedSourceRevision: 'source:2' });
+    expect(resultsOf(t.requests[4])[0].content).toMatchObject({ ok: true });
+  });
+
+  test('a read that starts at an offset names the revision the page is at now', async () => {
+    const { page } = chunked();
+    const t = chat([use(['t1', 'circ_read_file', { name: 'main.circ', offset: 4 }]), say('Read.')], page);
+    expect(await t.send('Read the end.')).toBe('done');
+    expect(reads(page)).toEqual([{ name: 'main.circ', offset: 4, expectedSourceRevision: 'source:1' }]);
+    expect(resultsOf(t.requests[1])[0].content).toMatchObject({ ok: true });
+  });
+});
+
 describe('after every change the loop compiles and reports', () => {
   test('an edit that builds', async () => {
     const t = chat([use(['t1', 'circ_update_project', { operations: [{ kind: 'edit', name: 'main.circ', text: 'input b\n' }] }]), say('Done.')]);

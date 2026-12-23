@@ -126,6 +126,8 @@ export class AgentChat {
   /** Set once a call's prompt passes the token limit, as the model counted it. */
   private overPrompt = false;
   private readonly byName: Map<string, ToolDescriptor>;
+  /** The source revision each file's first chunk was read at, by file name. */
+  private readonly readBegan = new Map<string, string>();
 
   constructor(private readonly deps: LoopDeps) {
     this.byName = new Map(deps.tools.map((tool) => [tool.name, tool]));
@@ -289,8 +291,11 @@ export class AgentChat {
     try {
       const filled = await this.fill(descriptor, input);
       if (!filled.ok) return { outcome: filled };
+      const read = call.name === 'circ_read_file' ? await this.continueRead(filled.data as Record<string, unknown>) : null;
+      if (read && !read.ok) return { outcome: read };
       let outcome: ToolOutcome;
-      try { outcome = strip(await this.deps.callTool(call.name, filled.data as Record<string, unknown>)); } catch (thrown) { outcome = failure('TOOL_FAILED', thrown instanceof Error ? thrown.message : 'The tool failed.'); }
+      try { outcome = strip(await this.deps.callTool(call.name, (read?.data ?? filled.data) as Record<string, unknown>)); } catch (thrown) { outcome = failure('TOOL_FAILED', thrown instanceof Error ? thrown.message : 'The tool failed.'); }
+      if (read) this.noteRead(read.data as Record<string, unknown>, outcome);
       if (outcome.ok && COMPILE_AFTER.has(call.name)) {
         const check = await this.compileCheck();
         this.emit({ type: 'check', check });
@@ -318,6 +323,31 @@ export class AgentChat {
       return failure('PRECONDITION_UNAVAILABLE', MISSING[name] ?? `The page has no ${name} to supply yet.`);
     }
     return { ok: true, data: filled };
+  }
+
+  /** circ_read_file wants the revision of the first chunk on every later one, so
+   *  that a file that changes between chunks is caught. The model cannot name it,
+   *  so the loop does: the revision the file's first chunk came back with. A read
+   *  that starts at an offset has no first chunk, and names the revision now. */
+  private async continueRead(input: Record<string, unknown>): Promise<ToolOutcome> {
+    if (typeof input.offset !== 'number' || !(input.offset > 0)) return { ok: true, data: input };
+    let began = this.readBegan.get(String(input.name));
+    if (began === undefined) {
+      const status = await this.status();
+      if (!status.ok) return status;
+      const now = at(status.data, ...STATUS_PATH.expectedSourceRevision);
+      if (typeof now !== 'string' || now.length === 0) return failure('PRECONDITION_UNAVAILABLE', 'The page has no source revision to supply yet.');
+      began = now;
+    }
+    return { ok: true, data: { ...input, expectedSourceRevision: began } };
+  }
+
+  /** Remember where a read began; forget it once the tool says the source moved. */
+  private noteRead(input: Record<string, unknown>, outcome: ToolOutcome): void {
+    const name = String(input.name);
+    const revision = outcome.ok ? at(outcome.data, 'sourceRevision') : undefined;
+    if (outcome.ok && !(typeof input.offset === 'number' && input.offset > 0) && typeof revision === 'string') this.readBegan.set(name, revision);
+    else if (!outcome.ok && outcome.error.code === 'REVISION_CONFLICT') this.readBegan.delete(name);
   }
 
   private async status(): Promise<ToolOutcome> {
