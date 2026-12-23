@@ -33,7 +33,7 @@ const END_NOTE: Partial<Record<EndReason, string>> = {
   stopped: 'Stopped.',
   round_cap: 'The agent used all its tool rounds for this message. Send another message to let it continue.',
   output_cap: 'The reply was cut off at the output limit.',
-  chat_full: 'This chat is full. Start a new chat to continue.',
+  chat_full: 'This chat is full. Start a new chat to continue; the project keeps its changes.',
 };
 
 const list = (names: string[]) => names.join(', ');
@@ -172,6 +172,9 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       const line = make('p', 'pg-chat-step', event.check.unavailable ? `not checked: ${event.check.unavailable}` : event.check.built ? `builds${event.check.warnings ? `, ${event.check.warnings} warning${event.check.warnings === 1 ? '' : 's'}` : ''}` : `${event.check.errors} error${event.check.errors === 1 ? '' : 's'}`);
       line.dataset.state = event.check.built ? 'done' : 'failed';
       add(line);
+    } else if (event.type === 'prompt_limit') {
+      streaming = null;
+      note(`This chat has grown long: its last call read ${event.promptTokens.toLocaleString('en-US')} tokens, over the limit of ${event.limit.toLocaleString('en-US')}. It ends with this reply. Start a new chat to continue; the project keeps its changes.`, 'error');
     } else if (event.type === 'round') {
       streaming = null;
       rounds += 1;

@@ -15,8 +15,17 @@ import { AGENT_API_VERSION, MAX_TOOL_RESULT_BYTES } from '../playground-contract
 export const MAX_TOOL_ROUNDS = 12;
 /** Output tokens one model call may produce, thinking included. */
 export const MAX_OUTPUT_TOKENS = 8192;
-/** Provisional until the eval data says what a chat needs; see tools/agent/README.md. */
-export const MAX_CONVERSATION_BYTES = 768 * 1024;
+/** The hard limit on a conversation. The eval runs measured about three
+ *  bytes a conversation token on top of a fixed prompt of about 25,000
+ *  tokens, so 160 KiB keeps a prompt under the 100,000 tokens where Haiku
+ *  starts charging five times as much, even for a chat denser than measured. */
+export const MAX_CONVERSATION_BYTES = 160 * 1024;
+/** The prompt size, in tokens as the model counts them, at which a chat ends
+ *  and the reader is offered a new one. It leaves room under 100,000 for the
+ *  call that crosses it. */
+export const PROMPT_TOKEN_LIMIT = 80_000;
+/** The tokens a call's prompt held: fresh input, cache reads and cache writes together. */
+export const promptTokens = (usage: TurnUsage): number => usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
 export const MAX_CONVERSATION_MESSAGES = 200;
 export const MAX_USER_TEXT_BYTES = 16 * 1024;
 /** A tool result as the registry bounds it, plus the envelope around it. */
@@ -37,6 +46,10 @@ export interface TurnRequest {
    *  are for one version; a page on another is told to reload. */
   apiVersion: number;
   messages: TurnMessage[];
+  /** Ask for an answer only: the model may not call a tool in this call. The
+   *  page sets it for the last call of a chat that reached its token limit.
+   *  It can only take tools away, so the service has nothing to guard. */
+  closing?: true;
 }
 
 export interface TurnUsage {
@@ -113,7 +126,8 @@ const ASSISTANT_TYPES = new Set(['text', 'tool_use', 'thinking', 'redacted_think
 export function validateTurnRequest(body: unknown, tools: ReadonlySet<string>, rawBytes?: number): Validation {
   if (!isRecord(body)) return invalid('The request body must be a JSON object.');
   if (body.apiVersion !== AGENT_API_VERSION) return fail('VERSION_MISMATCH', `This service speaks agent API version ${AGENT_API_VERSION}. Reload the page.`);
-  if (!onlyKeys(body, ['apiVersion', 'messages'])) return invalid('Only apiVersion and messages are accepted. The system prompt, tools, model and limits are set by the service.');
+  if (!onlyKeys(body, ['apiVersion', 'messages', 'closing'])) return invalid('Only apiVersion, messages and closing are accepted. The system prompt, tools, model and limits are set by the service.');
+  if (body.closing !== undefined && body.closing !== true) return invalid('closing, when sent, must be true.');
   const messages = body.messages;
   if (!Array.isArray(messages) || messages.length === 0) return invalid('messages must be a nonempty array.');
   if (messages.length > MAX_CONVERSATION_MESSAGES) return fail('CONVERSATION_TOO_LONG', `A conversation may hold at most ${MAX_CONVERSATION_MESSAGES} messages. Continue in a new chat.`);
@@ -172,7 +186,7 @@ export function validateTurnRequest(body: unknown, tools: ReadonlySet<string>, r
   if (messages.length % 2 === 0) return invalid('The conversation must end with a user message.');
   // After the last tool round one more call is allowed, without tools.
   if (rounds > MAX_TOOL_ROUNDS) return fail('TOOL_ROUND_CAP', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds and its closing reply.`);
-  return { ok: true, request: body as unknown as TurnRequest, rounds, closing: rounds === MAX_TOOL_ROUNDS };
+  return { ok: true, request: body as unknown as TurnRequest, rounds, closing: rounds === MAX_TOOL_ROUNDS || body.closing === true };
 }
 
 /** One server-sent event, framed. */

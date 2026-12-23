@@ -7,13 +7,13 @@ import { CheckpointLog, type Checkpointed } from '../src/scripts/agent/checkpoin
 import type { Confirmation } from '../src/scripts/agent/confirm.ts';
 import { AgentChat, FILLED_ARGUMENTS, type LoopEvent, type ToolOutcome } from '../src/scripts/agent/loop.ts';
 import { isHostFilled, pinnedDescriptors } from '../src/scripts/agent/model-tools.ts';
-import { MAX_CONVERSATION_BYTES, MAX_TOOL_RESULT_BLOCK_BYTES, MAX_TOOL_ROUNDS, validateTurnRequest, type AssistantBlock, type TurnError, type TurnEvent, type TurnRequest } from '../src/scripts/agent/turn-protocol.ts';
+import { MAX_CONVERSATION_BYTES, MAX_TOOL_RESULT_BLOCK_BYTES, MAX_TOOL_ROUNDS, PROMPT_TOKEN_LIMIT, promptTokens, validateTurnRequest, type AssistantBlock, type TurnError, type TurnEvent, type TurnRequest } from '../src/scripts/agent/turn-protocol.ts';
 
 const pinned = pinnedDescriptors(toolDescriptors);
 const names = new Set(pinned.map((tool) => tool.name));
 const usage = { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
-type Reply = { content: AssistantBlock[]; stopReason?: string } | { error: TurnError } | { hang: true };
+type Reply = { content: AssistantBlock[]; stopReason?: string; usage?: typeof usage } | { error: TurnError } | { hang: true };
 const say = (text: string): Reply => ({ content: [{ type: 'text', text }], stopReason: 'end_turn' });
 const use = (...calls: [string, string, Record<string, unknown>?][]): Reply => ({ content: [{ type: 'thinking', thinking: '', signature: 's' }, ...calls.map(([id, name, input]) => ({ type: 'tool_use' as const, id, name, input: input ?? {} }))], stopReason: 'tool_use' });
 
@@ -71,7 +71,7 @@ function chat(replies: Reply[], page = world(), extra: { confirm?: (c: Confirmat
     if ('hang' in reply) { await new Promise<void>((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))); return; }
     if ('error' in reply) { yield { event: 'error', data: reply.error }; return; }
     for (const block of reply.content) if (block.type === 'text') yield { event: 'text', data: { text: block.text as string } };
-    yield { event: 'message', data: { message: { role: 'assistant', content: reply.content }, stopReason: reply.stopReason ?? 'end_turn', usage, model: 'm', costUsd: 0.001 } };
+    yield { event: 'message', data: { message: { role: 'assistant', content: reply.content }, stopReason: reply.stopReason ?? 'end_turn', usage: reply.usage ?? usage, model: 'm', costUsd: 0.001 } };
   };
   const agent = new AgentChat({ callTool: page.callTool, turn, tools: pinned, checkpoint, confirm: extra.confirm ?? (async (c) => { asked.push(c); return true; }), emit: (event) => events.push(event) });
   const stop = extra.stop ?? new AbortController();
@@ -299,6 +299,64 @@ describe('limits', () => {
     expect(await t.send('One more.')).toBe('chat_full');
     expect(t.requests).toHaveLength(0);
     expect(t.agent.messages).toHaveLength(2);
+  });
+
+  test('the cap is 160 KiB, and the prompt count adds the cache to the fresh input', () => {
+    expect(MAX_CONVERSATION_BYTES).toBe(160 * 1024);
+    expect(PROMPT_TOKEN_LIMIT).toBe(80_000);
+    expect(promptTokens({ inputTokens: 12, outputTokens: 900, cacheReadTokens: 70_000, cacheWriteTokens: 9_000 })).toBe(79_012);
+  });
+
+  test('an answer whose prompt passed the token limit stands, warns, and closes the chat', async () => {
+    const big = { inputTokens: 10, outputTokens: 50, cacheReadTokens: 79_000, cacheWriteTokens: 991 };
+    const t = chat([{ ...say('Done: the adder builds.'), usage: big }]);
+    expect(await t.send('Build an adder.')).toBe('done');
+    expect(t.events.filter((event) => event.type === 'prompt_limit')).toEqual([{ type: 'prompt_limit', promptTokens: 80_001, limit: 80_000 }]);
+    // The conversation is far under the byte cap; the token count alone closed it.
+    expect(t.agent.full).toBe(true);
+    expect(await t.send('One more.')).toBe('chat_full');
+    expect(t.requests).toHaveLength(1);
+    expect(t.agent.messages).toHaveLength(2);
+  });
+
+  test('a prompt at the limit, not past it, changes nothing', async () => {
+    const edge = { inputTokens: 0, outputTokens: 50, cacheReadTokens: 80_000, cacheWriteTokens: 0 };
+    const t = chat([{ ...say('Done.'), usage: edge }, say('Again.')]);
+    expect(await t.send('Hi.')).toBe('done');
+    expect(t.events.some((event) => event.type === 'prompt_limit')).toBe(false);
+    expect(t.agent.full).toBe(false);
+    expect(await t.send('More.')).toBe('done');
+  });
+
+  test('tool calls asked for past the token limit do not run, and one call without tools closes the chat', async () => {
+    const big = { inputTokens: 5, outputTokens: 50, cacheReadTokens: 85_000, cacheWriteTokens: 0 };
+    const t = chat([{ ...use(['t1', 'circ_read_file', { name: 'main.circ' }], ['t2', 'circ_get_status']), usage: big }, { ...say('The adder is written but I did not check that it builds.'), usage: big }]);
+    expect(await t.send('Read it.')).toBe('chat_full');
+    expect(t.page.log).toEqual([]);
+    // The second request is the closing call: it carries the refusals and asks for an answer only.
+    expect(t.requests).toHaveLength(2);
+    expect(t.requests[0].closing).toBeUndefined();
+    expect(t.requests[1].closing).toBe(true);
+    expect(validateTurnRequest(t.requests[1], names)).toMatchObject({ ok: true, closing: true });
+    const refused = resultsOf(t.requests[1]);
+    expect(refused.map((result) => result.content.error.code)).toEqual(['CHAT_FULL', 'CHAT_FULL']);
+    expect(refused[0].content.error.message).toContain('where things stand');
+    // The reader got the model's last word, was warned once, and the chat is closed.
+    expect(t.agent.messages.at(-1)).toEqual({ role: 'assistant', content: [{ type: 'text', text: 'The adder is written but I did not check that it builds.' }] });
+    expect(t.events.filter((event) => event.type === 'prompt_limit')).toHaveLength(1);
+    expect(t.events.filter((event) => event.type === 'tool').map((event) => (event as { state: string }).state)).toEqual(['not_run', 'not_run']);
+    expect(t.events.at(-1)).toEqual({ type: 'end', reason: 'chat_full' });
+    expect(await t.send('More.')).toBe('chat_full');
+    expect(t.requests).toHaveLength(2);
+  });
+
+  test('a closing call that still asks for a tool ends the chat with the call answered', async () => {
+    const big = { inputTokens: 5, outputTokens: 50, cacheReadTokens: 85_000, cacheWriteTokens: 0 };
+    const t = chat([{ ...use(['t1', 'circ_get_status']), usage: big }, { ...use(['t2', 'circ_get_status']), usage: big }]);
+    expect(await t.send('Go.')).toBe('chat_full');
+    expect(t.page.log).toEqual([]);
+    expect(t.requests).toHaveLength(2);
+    expect(valid(t.agent).ok).toBe(true);
   });
 
   test('the service saying the conversation is too long ends the same way', async () => {

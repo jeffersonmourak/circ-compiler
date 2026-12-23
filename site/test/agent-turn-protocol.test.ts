@@ -209,3 +209,15 @@ describe('the event stream', () => {
     expect(decodeTurnEvents('event: ping\ndata: {}\n\nevent: text\ndata: not json\n\n: comment\n\n').events).toEqual([]);
   });
 });
+
+describe('the closing flag', () => {
+  test('a page may ask for an answer without tools, and for nothing else', () => {
+    const messages = [{ role: 'user', content: [{ type: 'text', text: 'Hi.' }] }];
+    const names = new Set<string>();
+    expect(validateTurnRequest({ apiVersion: AGENT_API_VERSION, messages }, names)).toMatchObject({ ok: true, closing: false });
+    expect(validateTurnRequest({ apiVersion: AGENT_API_VERSION, messages, closing: true }, names)).toMatchObject({ ok: true, closing: true });
+    expect(validateTurnRequest({ apiVersion: AGENT_API_VERSION, messages, closing: false }, names)).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+    expect(validateTurnRequest({ apiVersion: AGENT_API_VERSION, messages, closing: 'yes' }, names)).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+    expect(validateTurnRequest({ apiVersion: AGENT_API_VERSION, messages, model: 'x' }, names)).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+  });
+});

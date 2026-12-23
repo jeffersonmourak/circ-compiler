@@ -37,6 +37,8 @@ import {
   type TurnRequest,
   type TurnUsage,
   type UserMessage,
+  PROMPT_TOKEN_LIMIT,
+  promptTokens,
 } from './turn-protocol.ts';
 import { AGENT_API_VERSION } from '../playground-contract.ts';
 
@@ -62,6 +64,8 @@ export type LoopEvent =
   | { type: 'tool'; id: string; name: string; state: 'done' | 'failed' | 'declined' | 'not_run'; code?: string }
   | { type: 'check'; check: CompileCheck }
   | { type: 'round'; round: number; stopReason: string; usage: TurnUsage; costUsd: number | null; model: string }
+  /** A call's prompt passed the token limit: this chat takes no more calls. */
+  | { type: 'prompt_limit'; promptTokens: number; limit: number }
   | { type: 'end'; reason: EndReason; error?: TurnError };
 
 /** What the loop tells the model about the project after a change. */
@@ -119,6 +123,8 @@ export class AgentChat {
   /** The conversation, exactly as the turn service will be sent it. */
   readonly messages: TurnMessage[] = [];
   private running = false;
+  /** Set once a call's prompt passes the token limit, as the model counted it. */
+  private overPrompt = false;
   private readonly byName: Map<string, ToolDescriptor>;
 
   constructor(private readonly deps: LoopDeps) {
@@ -130,10 +136,10 @@ export class AgentChat {
   /** True when the next message has to start a new chat. A margin is kept for
    *  the rounds that message will add. */
   get full(): boolean {
-    return this.messages.length > MAX_CONVERSATION_MESSAGES - 2 * MAX_TOOL_ROUNDS - 1 || bytes(this.request()) > MAX_CONVERSATION_BYTES * 0.75;
+    return this.overPrompt || this.messages.length > MAX_CONVERSATION_MESSAGES - 2 * MAX_TOOL_ROUNDS - 1 || bytes(this.request()) > MAX_CONVERSATION_BYTES * 0.75;
   }
 
-  private request(): TurnRequest { return { apiVersion: AGENT_API_VERSION, messages: this.messages }; }
+  private request(closing = false): TurnRequest { return closing ? { apiVersion: AGENT_API_VERSION, messages: this.messages, closing: true } : { apiVersion: AGENT_API_VERSION, messages: this.messages }; }
   private emit(event: LoopEvent): void { this.deps.emit?.(event); }
   private end(reason: EndReason, error?: TurnError): EndReason { this.emit(error ? { type: 'end', reason, error } : { type: 'end', reason }); return reason; }
 
@@ -172,12 +178,14 @@ export class AgentChat {
         if (message.role === 'assistant') taken += 1;
         else if (message.content.some((block) => block.type === 'text')) break;
       }
+      /** The next call is the last of a chat that reached its token limit: an answer, no tools. */
+      let closing = false;
       for (let round = taken + 1; ; round += 1) {
         if (signal.aborted) return this.end('stopped');
         let reply: Extract<TurnEvent, { event: 'message' }>['data'] | null = null;
         let error: TurnError | null = null;
         try {
-          for await (const event of this.deps.turn(this.request(), signal)) {
+          for await (const event of this.deps.turn(this.request(closing), signal)) {
             if (event.event === 'text') this.emit({ type: 'text', text: event.data.text });
             else if (event.event === 'message') reply = event.data;
             else error = event.data;
@@ -198,6 +206,19 @@ export class AgentChat {
         this.messages.push({ role: 'assistant', content });
 
         const calls = content.filter((block): block is ToolUseBlock => block.type === 'tool_use');
+        // The model's own count of the prompt decides when a chat has grown
+        // too long: bytes only estimate it. The reader is told once, and the
+        // chat takes no message after this one.
+        const over = promptTokens(reply.usage) > PROMPT_TOKEN_LIMIT;
+        if (over && !this.overPrompt) {
+          this.overPrompt = true;
+          this.emit({ type: 'prompt_limit', promptTokens: promptTokens(reply.usage), limit: PROMPT_TOKEN_LIMIT });
+        }
+        // The closing call of a chat that reached its limit: whatever came back ends it.
+        if (closing) {
+          if (calls.length) this.messages.push({ role: 'user', content: calls.map((call) => toResultBlock(call.id, failure('CHAT_FULL', 'This chat reached its length limit, so the call did not run.'))) } as UserMessage);
+          return this.end('chat_full');
+        }
         // The closing call: the tool rounds are spent and the service asked
         // for an answer only. Whatever came back ends the message as capped.
         if (round > MAX_TOOL_ROUNDS) {
@@ -209,6 +230,17 @@ export class AgentChat {
           return this.end(reply.stopReason === 'max_tokens' ? 'output_cap' : 'done');
         }
 
+        // The reply that crossed the token limit asked for tools. They do not
+        // run: reading their results would take a larger call still. One call
+        // with tools off follows, as at the round cap, so the reader is told
+        // where things stand. On the last tool round the cap's own closing
+        // call does that.
+        if (over && round < MAX_TOOL_ROUNDS) {
+          for (const call of calls) this.emit({ type: 'tool', id: call.id, name: call.name, state: 'not_run', code: 'CHAT_FULL' });
+          this.messages.push({ role: 'user', content: calls.map((call) => toResultBlock(call.id, failure('CHAT_FULL', 'This chat reached its length limit, so the call did not run. No tool can run in this chat again. Tell the reader where things stand: what is done, what is not, and what you did not check. They can continue in a new chat.'))) } as UserMessage);
+          closing = true;
+          continue;
+        }
         // Every call is owed a result, whether it runs or not.
         const lastRound = round >= MAX_TOOL_ROUNDS;
         const results: ToolResultBlock[] = [];
