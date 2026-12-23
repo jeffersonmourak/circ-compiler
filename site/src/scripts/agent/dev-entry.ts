@@ -44,6 +44,8 @@ export interface PanelView {
 export interface PanelHooks {
   take(): Pick<PanelView, 'transcript' | 'meta'>;
   show(view: PanelView): void;
+  /** The agent came to a project that had a chat of its own: that chat's transcript goes above this one, over a divider. */
+  earlier(transcript: TranscriptNode[]): void;
   askSwitch(name: string): Promise<boolean>;
 }
 
@@ -105,6 +107,9 @@ export interface DevAgent {
   confirmWith(ask: (confirmation: Confirmation) => Promise<boolean>): void;
 }
 
+/** The assertion on a project the agent just made: it has no stored chat, because its id is new. */
+export function newChatAt(id: string, born: ReadonlySet<string>, found: boolean): boolean { return !(born.has(id) && found); }
+
 const describe = (confirmation: Confirmation): string => confirmation.kind === 'delete_files'
   ? `The agent wants to delete ${confirmation.files.join(', ')}. Allow it?`
   : `The agent wants to create a new project "${confirmation.name}"${confirmation.files.length ? ` with ${confirmation.files.join(', ')}` : ''}. Allow it?`;
@@ -164,8 +169,18 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
   let epoch = 0;
   let loaded: Promise<void> = Promise.resolve();
 
+  /** Projects the agent's own tool calls made in this page. */
+  const born = new Set<string>();
   const deps = {
-    callTool: async (name: string, input: Record<string, unknown>) => { toolsRunning += 1; try { return await (page.callTool(name, input) as Promise<ToolOutcome>); } finally { toolsRunning -= 1; } },
+    callTool: async (name: string, input: Record<string, unknown>) => {
+      const known = new Set(host.read().scratch.map((project) => project.id));
+      toolsRunning += 1;
+      try { return await (page.callTool(name, input) as Promise<ToolOutcome>); } finally {
+        toolsRunning -= 1;
+        // A project that was not there before the call is one the agent just made.
+        for (const project of host.read().scratch) if (!known.has(project.id)) born.add(project.id);
+      }
+    },
     turn,
     tools: pinnedDescriptors(toolDescriptors),
     get checkpoint() { return checkpoint; },
@@ -258,15 +273,36 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     })().catch(() => { if (mine === epoch) { loading = false; changed(); } });
     return loaded;
   }
-  /** The agent opened another project in the course of its work: the chat goes with it. */
+  /** The open project changed in the course of the agent's work or of a Revert: the chat goes with it.
+   *  The agent has no tool that opens a project that exists, so this is one of
+   *  two things. A project it just made, or a scratch copy of an example it
+   *  just edited, has a new id and no chat: `newChatAt` holds that. A Revert
+   *  that returns to the project the chat left may find a chat there, if
+   *  another tab wrote one meanwhile: its transcript stays readable above this
+   *  one, and its open checkpoint is taken into this chat's. */
   function follow(id: string): void {
     const old = projectId;
     projectId = id;
-    const target = store;
-    writes = writes.then(() => target.remove(old)).catch(() => undefined);
     const mine = ++epoch;
     letGo();
-    if (locks) void locks.take(chatLockName(id)).then((held) => { if (mine !== epoch) held?.release(); else owner = held; });
+    if (locks) void locks.take(chatLockName(id)).then((held) => {
+      if (mine !== epoch) { held?.release(); return; }
+      if (held) { owner = held; return; }
+      // Another tab has that project's chat: this tab reads it, as it would had the reader opened the project.
+      void enter(id);
+    });
+    const target = store;
+    // Before anything is stored under the new id, what was stored there is read.
+    writes = writes.then(async () => {
+      await target.remove(old);
+      const earlier = await target.load(id);
+      if (!earlier || mine !== epoch) return;
+      if (!newChatAt(id, born, true)) console.error(`circ agent: the project ${id} was just made and already had a stored chat.`);
+      if (earlier.transcript.length) panel?.earlier(earlier.transcript);
+      if (earlier.checkpoint) checkpoint.absorb(earlier.checkpoint);
+      save();
+      changed();
+    }).catch(() => undefined);
     save();
     changed();
   }
@@ -292,9 +328,15 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
   });
   if (typeof window !== 'undefined') window.addEventListener('pagehide', () => saveNow());
 
+  /** Once a message is answered, a checkpoint the agent changed nothing under is closed. */
+  const closing = (running: Promise<EndReason>): Promise<EndReason> => {
+    const mine = checkpoint;
+    void running.catch(() => undefined).then(() => { if (!chat.busy) { mine.endTurn(); save(); changed(); } });
+    return running;
+  };
   const agent: DevAgent = {
-    send: (text) => { if (readOnly) return Promise.reject(new Error("This project's chat is open in another tab.")); const running = chat.send(text, fresh()); save(); return running; },
-    retry: () => { if (readOnly) return Promise.reject(new Error("This project's chat is open in another tab.")); return chat.retry(fresh()); },
+    send: (text) => { if (readOnly) return Promise.reject(new Error("This project's chat is open in another tab.")); const running = chat.send(text, fresh()); save(); return closing(running); },
+    retry: () => { if (readOnly) return Promise.reject(new Error("This project's chat is open in another tab.")); return closing(chat.retry(fresh())); },
     stop: () => stopper.abort(),
     keep: () => { checkpoint.keep(); save(); },
     revert: ({ discardReaderChanges = false } = {}) => {
