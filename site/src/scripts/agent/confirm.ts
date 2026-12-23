@@ -11,7 +11,10 @@
 
 export type Confirmation =
   | { kind: 'delete_files'; files: string[] }
-  | { kind: 'create_project'; name: string; files: string[] };
+  /** `name` is the name the model asked for. The page adds `finalName`, the
+   *  name the project will have once made unique, and `stays`, the open
+   *  project's name, before the reader is asked. */
+  | { kind: 'create_project'; name: string; files: string[]; finalName?: string; stays?: string };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 

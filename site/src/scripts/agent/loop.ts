@@ -77,7 +77,8 @@ export type EndReason = 'done' | 'stopped' | 'round_cap' | 'output_cap' | 'chat_
 export type LoopEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; id: string; name: string; input: Record<string, unknown>; state: 'running' }
-  | { type: 'tool'; id: string; name: string; state: 'done' | 'failed' | 'declined' | 'not_run'; code?: string }
+  /** `result` is a few words on what the call came to, for the step list. The loop does not write it: whoever relays the event may. */
+  | { type: 'tool'; id: string; name: string; state: 'done' | 'failed' | 'declined' | 'not_run'; code?: string; result?: string }
   | { type: 'check'; check: CompileCheck }
   | { type: 'round'; round: number; stopReason: string; usage: TurnUsage; costUsd: number | null; model: string }
   /** A call's prompt passed the token limit: this chat takes no more calls. */
@@ -134,6 +135,12 @@ const MISSING: Record<string, string> = {
 };
 
 const failure = (code: string, message: string): ToolOutcome => ({ ok: false, error: { code, message } });
+
+/** What the model is told when the reader says no. */
+export const DECLINED = {
+  delete_files: 'The reader said no to this. Do not try it again or reach the same result another way; carry on without it or ask what they would prefer.',
+  create_project: 'The reader chose to use the open project and not to create a new one. Do not create a project. Do the work in the project that is open, or ask what they would prefer.',
+};
 
 export class AgentChat {
   /** The conversation, exactly as the turn service will be sent it. */
@@ -365,7 +372,8 @@ export class AgentChat {
 
     const confirmation = confirmationFor(call.name, input);
     if (confirmation && !(await this.deps.confirm(confirmation))) {
-      return { declined: true, outcome: failure('DECLINED_BY_READER', 'The reader said no to this. Do not try it again or reach the same result another way; carry on without it or ask what they would prefer.') };
+      // The reader's other choice for a new project is to use the open one, and the model is told so.
+      return { declined: true, outcome: failure('DECLINED_BY_READER', confirmation.kind === 'create_project' ? DECLINED.create_project : DECLINED.delete_files) };
     }
 
     const writes = WRITERS.has(call.name);
