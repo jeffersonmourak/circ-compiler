@@ -18,17 +18,22 @@ export class AgentSession {
   private chat: AgentChat;
   /** The conversations of the chats that were closed, oldest first. */
   readonly closed: TurnMessage[][] = [];
+  private sending = false;
   private lastEnd: Extract<LoopEvent, { type: 'end' }> | null = null;
   private readonly chatDeps: LoopDeps;
 
-  constructor(private readonly deps: LoopDeps, private readonly options: Pick<LoopOptions, 'handover' | 'promptLimit'> = {}, private readonly onHandover?: (handover: Handover) => void) {
+  constructor(private readonly deps: LoopDeps, private readonly options: Pick<LoopOptions, 'handover' | 'promptLimit'> = {}, private readonly onHandover?: (handover: Handover) => void, private readonly onClosing?: () => void) {
     // A chat's own `end` is held back: one reader message has one end, said
     // here, however many chats it ran through.
     this.chatDeps = { ...deps, emit: (event) => { if (event.type === 'end') this.lastEnd = event; else deps.emit?.(event); } };
-    this.chat = new AgentChat(this.chatDeps, options);
+    this.chat = new AgentChat(this.chatDeps, this.chatOptions());
   }
 
-  get busy(): boolean { return this.chat.busy; }
+  /** A chat tells the session when it starts to write its note. */
+  private chatOptions(): LoopOptions { return { ...this.options, onNote: this.onClosing }; }
+
+  /** Busy from the reader's message to its end, the writing of a hand-over note included. */
+  get busy(): boolean { return this.sending || this.chat.busy; }
   /** With hand-over on a session is never full: the next message starts a new chat. */
   get full(): boolean { return !this.options.handover && this.chat.full; }
   /** The current chat's conversation. */
@@ -36,6 +41,12 @@ export class AgentSession {
   get chats(): number { return this.closed.length + 1; }
 
   async send(text: string, signal: AbortSignal): Promise<EndReason> {
+    if (this.busy) throw new Error('A message is already running.');
+    this.sending = true;
+    try { return await this.run(text, signal); } finally { this.sending = false; }
+  }
+
+  private async run(text: string, signal: AbortSignal): Promise<EndReason> {
     this.lastEnd = null;
     // The chat closed on an answer: this message opens the next one.
     if (this.options.handover && this.chat.full) await this.handOver(signal, false);
@@ -60,7 +71,7 @@ export class AgentSession {
   /** Forget every chat and start one with no note. */
   reset(): void {
     this.closed.length = 0;
-    this.chat = new AgentChat(this.chatDeps, this.options);
+    this.chat = new AgentChat(this.chatDeps, this.chatOptions());
   }
 
   private finish(reason: EndReason): EndReason {
@@ -73,7 +84,7 @@ export class AgentSession {
   private async handOver(signal: AbortSignal, carried: boolean): Promise<void> {
     const note = await this.chat.writeNote(signal);
     this.closed.push(this.chat.messages);
-    this.chat = new AgentChat(this.chatDeps, { ...this.options, seed: seedText(note, carried) });
+    this.chat = new AgentChat(this.chatDeps, { ...this.chatOptions(), seed: seedText(note, carried) });
     this.onHandover?.({ note, carried, chats: this.chats });
   }
 }

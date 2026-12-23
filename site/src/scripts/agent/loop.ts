@@ -66,6 +66,8 @@ export interface LoopOptions {
   promptLimit?: number;
   /** Text that opens the chat's first message, ahead of what the reader wrote. */
   seed?: string;
+  /** Called when the chat starts the call that writes its hand-over note. */
+  onNote?: () => void;
 }
 
 export type EndReason = 'done' | 'stopped' | 'round_cap' | 'output_cap' | 'chat_full' | 'error';
@@ -201,6 +203,8 @@ export class AgentChat {
     if (this.noteAsked) return this.note;
     this.noteAsked = true;
     if (this.messages.length === 0 || signal.aborted) return null;
+    // Said before the call: it can take a while, and the reader is waiting on it.
+    this.options.onNote?.();
     let text = '';
     try {
       for await (const event of this.deps.turn({ apiVersion: AGENT_API_VERSION, messages: this.messages, handover: true }, signal)) {

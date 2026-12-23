@@ -497,6 +497,8 @@ describe('a chat that reaches its limit hands over to a new one', () => {
     const requests: TurnRequest[] = [];
     const events: LoopEvent[] = [];
     const handovers: Handover[] = [];
+    /** What the panel is told, in order, with how many requests had gone out by then. */
+    const told: string[] = [];
     const checkpoint = new CheckpointLog(() => page.state);
     let turns = 0;
     const originalBegin = checkpoint.beginTurn.bind(checkpoint);
@@ -511,8 +513,8 @@ describe('a chat that reaches its limit hands over to a new one', () => {
       if ('error' in reply) { yield { event: 'error', data: reply.error }; return; }
       yield { event: 'message', data: { message: { role: 'assistant', content: reply.content }, stopReason: reply.stopReason ?? 'end_turn', usage: reply.usage ?? usage, model: 'm', costUsd: 0.001 } };
     };
-    const session = new AgentSession({ callTool: page.callTool, turn, tools: pinned, checkpoint, confirm: async () => true, emit: (event) => events.push(event) }, options, (handover) => handovers.push(handover));
-    return { session, requests, events, handovers, page, stop, checkpoint, turns: () => turns, send: (text: string) => session.send(text, stop.signal) };
+    const session = new AgentSession({ callTool: page.callTool, turn, tools: pinned, checkpoint, confirm: async () => true, emit: (event) => events.push(event) }, options, (handover) => { handovers.push(handover); told.push(`done after ${requests.length}`); }, () => told.push(`closing after ${requests.length}`));
+    return { session, requests, events, handovers, told, page, stop, checkpoint, turns: () => turns, send: (text: string) => session.send(text, stop.signal) };
   }
   const texts = (request: TurnRequest) => request.messages.at(-1)!.content.filter((block) => block.type === 'text').map((block) => (block as { text: string }).text);
   const ends = (events: LoopEvent[]) => events.filter((event) => event.type === 'end').map((event) => (event as { reason: string }).reason);
@@ -573,6 +575,51 @@ describe('a chat that reaches its limit hands over to a new one', () => {
     expect(t.turns()).toBe(1);
     expect(ends(t.events)).toEqual(['done']);
     expect(t.checkpoint.open).toBe(true);
+    const back = t.checkpoint.revert();
+    expect((back!.scratch[0] as { source: string }).source).toBe(original);
+  });
+
+  test('the panel is told a chat is closing before its note is written, and that the new one is open after', async () => {
+    const t = talk([
+      { ...use(['t1', 'circ_update_project', { operations: [] }]), usage: big },
+      say(NOTE),
+      say('Done.'),
+    ]);
+    await t.send('Add the carry output.');
+    // One call had gone out when the chat began to close; the note call was the second.
+    expect(t.told).toEqual(['closing after 1', 'done after 2']);
+    expect(t.session.busy).toBe(false);
+  });
+
+  test('the session is busy while the note is written, so the reader is offered Stop and not Send', async () => {
+    const t = talk([{ ...say('A half adder adds two bits.'), usage: big }, say(NOTE), { hang: true }]);
+    await t.send('What is a half adder?');
+    // Close the chat, then hold the next chat's first call open and look.
+    const running = t.send('And a full adder?');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(t.session.busy).toBe(true);
+    await expect(t.session.send('Again.', t.stop.signal)).rejects.toThrow('already running');
+    t.stop.abort();
+    expect(await running).toBe('stopped');
+    expect(t.session.busy).toBe(false);
+  });
+
+  test('a change the reader has not answered for stays open across a hand-over between two messages, and still reverts', async () => {
+    const t = talk([
+      use(['e1', 'circ_update_project', { operations: [{ kind: 'edit', name: 'main.circ', edits: [{ from: 0, to: 0, text: '// first\n' }] }] }]),
+      { ...say('Added a comment.'), usage: big },
+      say(NOTE),
+      say('It is a half adder.'),
+    ]);
+    const original = (t.page.state.scratch[0] as { source: string }).source;
+    await t.send('Add a comment.');
+    expect(t.checkpoint.open).toBe(true);
+    const before = t.checkpoint.summary();
+    // The next message opens the new chat. The reader has neither kept nor reverted.
+    await t.send('What is it?');
+    expect(t.handovers).toHaveLength(1);
+    expect(t.checkpoint.open).toBe(true);
+    expect(t.checkpoint.summary()).toEqual(before);
     const back = t.checkpoint.revert();
     expect((back!.scratch[0] as { source: string }).source).toBe(original);
   });
