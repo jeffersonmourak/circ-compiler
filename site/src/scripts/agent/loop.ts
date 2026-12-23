@@ -342,12 +342,12 @@ export class AgentChat {
     return { ok: true, data: { ...input, expectedSourceRevision: began } };
   }
 
-  /** Remember where a read began; forget it once the tool says the source moved. */
+  /** Remember where a read began. Only a first chunk sets it: after the tool
+   *  says the source moved, the stale revision stays, so a retry from the same
+   *  offset is refused again until the file is read from offset 0. */
   private noteRead(input: Record<string, unknown>, outcome: ToolOutcome): void {
-    const name = String(input.name);
     const revision = outcome.ok ? at(outcome.data, 'sourceRevision') : undefined;
-    if (outcome.ok && !(typeof input.offset === 'number' && input.offset > 0) && typeof revision === 'string') this.readBegan.set(name, revision);
-    else if (!outcome.ok && outcome.error.code === 'REVISION_CONFLICT') this.readBegan.delete(name);
+    if (outcome.ok && !(typeof input.offset === 'number' && input.offset > 0) && typeof revision === 'string') this.readBegan.set(String(input.name), revision);
   }
 
   private async status(): Promise<ToolOutcome> {

@@ -177,13 +177,18 @@ describe('a file read in chunks', () => {
     expect(page.log.some((entry) => entry.name === 'circ_get_status')).toBe(false);
   });
 
-  test('a file that changes between chunks is caught, and the read starts again', async () => {
+  test('a file that changes between chunks is refused from that offset until it is read from the start', async () => {
     const { page } = chunked('source:2');
-    const t = chat([use(['t1', 'circ_read_file', { name: 'main.circ' }]), use(['t2', 'circ_read_file', { name: 'main.circ', offset: 1 }]), use(['t3', 'circ_read_file', { name: 'main.circ' }]), use(['t4', 'circ_read_file', { name: 'main.circ', offset: 1 }]), say('Read.')], page);
+    const t = chat([use(['t1', 'circ_read_file', { name: 'main.circ' }]), use(['t2', 'circ_read_file', { name: 'main.circ', offset: 1 }]), use(['t3', 'circ_read_file', { name: 'main.circ', offset: 1 }]), use(['t4', 'circ_read_file', { name: 'main.circ' }]), use(['t5', 'circ_read_file', { name: 'main.circ', offset: 1 }]), say('Read.')], page);
     expect(await t.send('Read it all.')).toBe('done');
     expect(resultsOf(t.requests[2])[0]).toMatchObject({ is_error: true, content: { error: { code: 'REVISION_CONFLICT' } } });
-    expect(reads(page)[3]).toEqual({ name: 'main.circ', offset: 1, expectedSourceRevision: 'source:2' });
+    // Asking again from the same offset does not get through.
+    expect(reads(page)[2]).toEqual({ name: 'main.circ', offset: 1, expectedSourceRevision: 'source:1' });
+    expect(resultsOf(t.requests[3])[0]).toMatchObject({ is_error: true, content: { error: { code: 'REVISION_CONFLICT' } } });
+    // A read from the start does, and the chunks after it name the new revision.
     expect(resultsOf(t.requests[4])[0].content).toMatchObject({ ok: true });
+    expect(reads(page)[4]).toEqual({ name: 'main.circ', offset: 1, expectedSourceRevision: 'source:2' });
+    expect(resultsOf(t.requests[5])[0].content).toMatchObject({ ok: true });
   });
 
   test('a read that starts at an offset names the revision the page is at now', async () => {
