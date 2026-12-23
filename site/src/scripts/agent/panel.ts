@@ -7,6 +7,7 @@
 // It reads the playground's own tokens and button classes, so it follows the
 // theme. Its look follows the design boards for the agent panel; its icons
 // are CSS masks, so the transcript stays text and is stored as before.
+import { drawMarkdown, parseMarkdown } from './markdown.ts';
 import type { CheckpointSummary } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
 import type { TranscriptNode } from './chat-store.ts';
@@ -45,6 +46,32 @@ const STYLE = `
 .pg-chat-msg { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pg-chat-msg[data-from='reader'] { align-self: flex-end; max-width: 86%; padding: 8px 11px; border-radius: 10px 10px 2px 10px; background: var(--pane-label-bg); }
 .pg-chat-msg[data-state='unsent'] { opacity: 0.55; }
+
+/* A reply as rich text. The plain reply beside it is what is stored; only one of the two shows. */
+.pg-chat-msg[data-from='agent']:has(+ .pg-chat-rich) { display: none; }
+.pg-chat .pg-chat-log > .pg-chat-msg[data-from='agent']:first-child + .pg-chat-rich { margin-top: 0; }
+.pg-chat-rich { overflow-wrap: anywhere; }
+.pg-chat .pg-chat-log .pg-chat-rich > * { margin: 8px 0 0; }
+.pg-chat .pg-chat-log .pg-chat-rich > :first-child { margin-top: 0; }
+.pg-chat .pg-chat-rich p { white-space: pre-line; }
+.pg-chat-rich :is(h4, h5, h6) { font: 600 13px/1.4 var(--font-mono); letter-spacing: 0; text-transform: none; color: var(--fg); }
+.pg-chat-rich [data-level='1'] { font-size: 15px; }
+.pg-chat-rich [data-level='2'] { font-size: 14px; }
+.pg-chat-rich code { padding: 1px 4px; border-radius: 4px; background: var(--pane-label-bg); font: 12px/1.5 var(--font-mono-strict); }
+.pg-chat-rich pre { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow-x: auto; white-space: pre; overflow-wrap: normal; }
+.pg-chat-rich pre code { padding: 0; background: none; }
+.pg-chat .pg-chat-rich :is(ul, ol) { padding-left: 20px; }
+.pg-chat .pg-chat-rich li { margin: 2px 0 0; font-size: inherit; line-height: inherit; }
+.pg-chat .pg-chat-log .pg-chat-rich li > :is(p, ul, ol, pre) { margin: 4px 0 0; }
+.pg-chat-rich a { color: var(--accent); text-underline-offset: 2px; }
+.pg-chat-rich blockquote { padding-left: 10px; border-left: 2px solid var(--chat-line); color: var(--chat-ink2); }
+.pg-chat .pg-chat-log .pg-chat-rich blockquote > * { margin: 6px 0 0; }
+.pg-chat .pg-chat-log .pg-chat-rich blockquote > :first-child { margin-top: 0; }
+.pg-chat-rich hr { height: 0; border: 0; border-top: 1px solid var(--border); }
+.pg-chat-table { overflow-x: auto; }
+.pg-chat-rich table { border-collapse: collapse; font: 12px/1.5 var(--font-mono-strict); }
+.pg-chat-rich :is(th, td) { padding: 3px 9px; border: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.pg-chat-rich th { background: var(--pane-label-bg); font-weight: 600; }
 
 /* before the first message */
 .pg-chat-empty { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; flex: 1 1 0; min-height: 0; overflow-y: auto; }
@@ -372,6 +399,46 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   block.append(style, head, empty, log, ask, leave, review, held, controls, composer, foot);
   root.prepend(block);
 
+  // Replies are drawn as rich text beside the plain text they arrived as. The
+  // plain element is the transcript's, and is what is stored; the rich one is
+  // redrawn from it whenever it changes and is never stored.
+  const drawn = new WeakMap<HTMLElement, string>();
+  // The transcript follows its end until the reader scrolls away from it: a
+  // reply growing, or a card opening under the log, does not hide the newest line.
+  let atEnd = true;
+  log.addEventListener('scroll', () => { atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 48; });
+  const follow = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (atEnd) log.scrollTop = log.scrollHeight; });
+  follow?.observe(log);
+  function enrich(): void {
+    let changed = false;
+    for (const child of Array.from(log.children) as HTMLElement[]) {
+      const rich = child.classList.contains('pg-chat-rich');
+      const reply = child.classList.contains('pg-chat-msg') && child.dataset.from === 'agent';
+      // A rich element whose reply is gone goes with it.
+      if (rich) { const before = child.previousElementSibling as HTMLElement | null; if (!before || !before.classList.contains('pg-chat-msg') || before.dataset.from !== 'agent') { child.remove(); changed = true; } continue; }
+      if (!reply) continue;
+      let beside = child.nextElementSibling as HTMLElement | null;
+      if (!beside || !beside.classList.contains('pg-chat-rich')) {
+        beside = make('div', 'pg-chat-rich');
+        beside.dataset.transient = '';
+        child.after(beside);
+      }
+      const said = child.textContent ?? '';
+      if (drawn.get(beside) === said) continue;
+      drawn.set(beside, said);
+      beside.replaceChildren(...drawMarkdown(doc, parseMarkdown(said)));
+      changed = true;
+    }
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+  let enriching = false;
+  const watcher = new MutationObserver(() => {
+    if (enriching) return;
+    enriching = true;
+    queueMicrotask(() => { try { enrich(); } finally { watcher.takeRecords(); enriching = false; } });
+  });
+  watcher.observe(log, { childList: true, characterData: true, subtree: true });
+
   let streaming: HTMLElement | null = null;
   /** The line that says a chat's notes are being written, while it is shown. */
   let writing: HTMLElement | null = null;
@@ -683,5 +750,5 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   block.addEventListener('pointerenter', onFocus);
   refresh();
 
-  return { destroy: () => { off(); offHandover(); offChange(); awake(); endWait(); fresh.remove(); block.remove(); } };
+  return { destroy: () => { off(); offHandover(); offChange(); awake(); endWait(); watcher.disconnect(); follow?.disconnect(); fresh.remove(); block.remove(); } };
 }
