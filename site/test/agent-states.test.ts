@@ -54,9 +54,13 @@ describe('a blocked message, in the words of the boards', () => {
     expect(describeError(err('RATE_LIMITED', { retryable: true }), { kept: false, standing: clean, now: NOW }).action).toBe('retry');
   });
 
-  test('the five codes that hold a message back are the five the boards name', () => {
-    const all: TurnErrorCode[] = ['INVALID_REQUEST', 'VERSION_MISMATCH', 'CONVERSATION_TOO_LONG', 'TOOL_ROUND_CAP', 'UNAUTHENTICATED', 'DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'REFUSED', 'UPSTREAM_UNAVAILABLE', 'STREAM_DROPPED', 'INTERNAL_ERROR'];
-    expect(all.filter(isBlock)).toEqual(['UNAUTHENTICATED', 'DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED']);
+  test('the codes that hold a message back are the five the boards name and the off switch', () => {
+    const all: TurnErrorCode[] = ['INVALID_REQUEST', 'VERSION_MISMATCH', 'CONVERSATION_TOO_LONG', 'TOOL_ROUND_CAP', 'UNAUTHENTICATED', 'DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'REFUSED', 'UPSTREAM_UNAVAILABLE', 'STREAM_DROPPED', 'INTERNAL_ERROR', 'AGENT_OFF'];
+    expect(all.filter(isBlock)).toEqual(['UNAUTHENTICATED', 'DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'AGENT_OFF']);
+  });
+
+  test('a service that is switched off says so, and that it is not about this reader', () => {
+    expect(describeError(err('AGENT_OFF'), { kept: true, standing: clean, now: NOW })).toEqual({ key: 'AGENT_OFF', title: 'The agent is switched off for now.', lines: ['It is off for everyone, not only for you.', 'Your message is kept below. Everything else in the playground still works.'] });
   });
 });
 

@@ -89,7 +89,8 @@ export type TurnErrorCode =
   | 'REFUSED'
   | 'UPSTREAM_UNAVAILABLE'
   | 'STREAM_DROPPED'
-  | 'INTERNAL_ERROR';
+  | 'INTERNAL_ERROR'
+  | 'AGENT_OFF';
 
 /** `retryAfterSeconds` is how long to wait before sending again, where the
  *  service knows (a rate limit). `resetsAt` is when a limit lifts, as an ISO
@@ -98,7 +99,10 @@ export type TurnErrorCode =
  *
  *  `STREAM_DROPPED` is the page's own: the reply began and the connection
  *  ended before it was whole. The service never sends it; a service that
- *  cannot be reached at all is `UPSTREAM_UNAVAILABLE`. */
+ *  cannot be reached at all is `UPSTREAM_UNAVAILABLE`.
+ *
+ *  `AGENT_OFF` is the service saying it is switched off for everyone: no
+ *  message is taken until it is switched on again, whoever sends it. */
 export interface TurnError { code: TurnErrorCode; message: string; retryable: boolean; retryAfterSeconds?: number; resetsAt?: string }
 
 export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
@@ -115,6 +119,7 @@ export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
   UPSTREAM_UNAVAILABLE: 503,
   STREAM_DROPPED: 502,
   INTERNAL_ERROR: 500,
+  AGENT_OFF: 503,
 };
 
 /** `closing` marks the one call a message gets after its tool rounds are
