@@ -11,6 +11,7 @@ import { AgentSession, type Handover } from './session.ts';
 import { pinnedDescriptors } from './model-tools.ts';
 import { mountPanel } from './panel.ts';
 import { fetchTurn } from './transport.ts';
+import type { TurnError, TurnErrorCode, TurnEvent, TurnRequest } from './turn-protocol.ts';
 
 export type HandoverEvent = { phase: 'writing' } | ({ phase: 'done' } & Handover);
 
@@ -32,6 +33,15 @@ export interface DevAgent {
    *  mounted and off without it, until this says otherwise; the eval harness
    *  sets it for every run and lowers the limit to force one. */
   configure(options: { handover?: boolean; promptLimit?: number }): void;
+  /** Take back the last message if the model never answered it, so a blocked
+   *  message can be sent again later. False when there was nothing to take back. */
+  withdraw(): boolean;
+  /** Development only: make the next call to the turn service fail with this
+   *  code, at once or after some text has streamed, without reaching the
+   *  service. It is how each blocked and connection state is shown on demand. */
+  failNext(code: TurnErrorCode, options?: { retryAfterSeconds?: number; resetsAt?: string; after?: 'start' | 'text'; message?: string }): void;
+  /** Development only: hold the next call back this long, as a service that is waking does. */
+  delayNext(ms: number): void;
   /** End the current chat before the next message (`before`), on that
    *  message's first model call (`during`), or on its first model call after
    *  an edit was applied (`after_edit`), so the eval harness can place a hand-over. */
@@ -62,9 +72,25 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
   const listeners = new Set<(event: LoopEvent) => void>();
   let ask = async (confirmation: Confirmation): Promise<boolean> => window.confirm(describe(confirmation));
   let stopper = new AbortController();
+  // The two development hooks sit in front of the transport: one call fails or waits, then it is itself again.
+  const real = fetchTurn(options.url.replace(/\/+$/, ''));
+  let failing: { error: TurnError; after: 'start' | 'text' } | null = null;
+  let delay = 0;
+  const RETRYABLE = new Set<TurnErrorCode>(['RATE_LIMITED', 'UPSTREAM_UNAVAILABLE', 'STREAM_DROPPED', 'INTERNAL_ERROR']);
+  const turn = async function* (request: TurnRequest, signal: AbortSignal): AsyncIterable<TurnEvent> {
+    const wait = delay;
+    delay = 0;
+    if (wait > 0) await new Promise<void>((resolve) => { const timer = setTimeout(resolve, wait); signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true }); });
+    if (signal.aborted) return;
+    const fail = failing;
+    failing = null;
+    if (!fail) { yield* real(request, signal); return; }
+    if (fail.after === 'text') yield { event: 'text', data: { text: 'Reading the project. ' } };
+    yield { event: 'error', data: fail.error };
+  };
   const deps = {
     callTool: (name: string, input: Record<string, unknown>) => page.callTool(name, input) as Promise<ToolOutcome>,
-    turn: fetchTurn(options.url.replace(/\/+$/, '')),
+    turn,
     tools: pinnedDescriptors(toolDescriptors),
     checkpoint,
     confirm: (confirmation: Confirmation) => ask(confirmation),
@@ -94,6 +120,11 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     },
     newChat: () => { if (chat.busy) stopper.abort(); chat = open(); },
     configure: (options) => { if (chat.busy) stopper.abort(); how = { ...options }; chat = open(); },
+    withdraw: () => chat.withdraw(),
+    failNext: (code, { retryAfterSeconds, resetsAt, after = 'start', message } = {}) => {
+      failing = { after, error: { code, message: message ?? `A development hook failed this call with ${code}.`, retryable: RETRYABLE.has(code), ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }), ...(resetsAt === undefined ? {} : { resetsAt }) } };
+    },
+    delayNext: (ms) => { delay = Math.max(0, ms); },
     forceHandover: (when) => chat.close(when === 'before' ? 'now' : when === 'during' ? 'next_call' : 'after_change'),
     handovers,
     onHandover: (listener) => { handoverListeners.add(listener); return () => handoverListeners.delete(listener); },

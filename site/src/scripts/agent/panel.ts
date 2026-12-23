@@ -9,7 +9,8 @@
 import type { CheckpointSummary } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
 import type { DevAgent, HandoverEvent } from './dev-entry.ts';
-import type { EndReason, LoopEvent } from './loop.ts';
+import { COMPILE_AFTER, type EndReason, type LoopEvent } from './loop.ts';
+import { COLD_START, describeError, describeRoundCap, describeStopped, isBlock, retryWait, sendAgainIn, type PanelState, type Standing } from './states.ts';
 
 const STYLE = `
 .pg-chat { display: flex; flex-direction: column; gap: 10px; }
@@ -22,6 +23,11 @@ const STYLE = `
 .pg-chat-note { margin: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); }
 .pg-chat-divider { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--muted); font: 11px var(--font-mono); }
 .pg-chat-divider::before, .pg-chat-divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
+.pg-chat-state { display: flex; flex-direction: column; gap: 4px; }
+.pg-chat-state strong { color: var(--fg); font-weight: 600; }
+.pg-chat-state[data-kind='error'] strong { color: var(--error, #c0392b); }
+.pg-chat-state span { color: var(--muted); }
+.pg-chat-msg[data-state='unsent'] { opacity: 0.55; }
 .pg-chat-card { display: flex; flex-direction: column; gap: 8px; padding: 9px; border: 1px solid var(--accent); border-radius: 8px; }
 .pg-chat-card p { margin: 0; }
 .pg-chat-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -32,8 +38,6 @@ const STYLE = `
 `;
 
 const END_NOTE: Partial<Record<EndReason, string>> = {
-  stopped: 'Stopped.',
-  round_cap: 'The agent used all its tool rounds for this message. Send another message to let it continue.',
   output_cap: 'The reply was cut off at the output limit.',
   chat_full: 'This chat is full. Start a new chat to continue; the project keeps its changes.',
 };
@@ -106,6 +110,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   input.setAttribute('aria-label', 'Message to the agent');
   input.placeholder = 'Message the agent';
   const send = button('Send', 'pg-btn pg-btn-primary');
+  send.dataset.action = 'send';
   const stop = button('Stop');
   stop.hidden = true;
   const retry = button('Try again');
@@ -125,6 +130,41 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   let priced = true;
   let rounds = 0;
   const steps = new Map<string, HTMLElement>();
+  // What the current message has come to, for the words of a turn that ends short.
+  let answered = 0;
+  let unchecked = 0;
+  let lastCheck: Standing['check'] = null;
+  /** The reader's message of the current turn: its text and its place in the transcript. */
+  let pending: { text: string; bubble: HTMLElement } | null = null;
+  let ended: Extract<LoopEvent, { type: 'end' }> | null = null;
+  let waking: HTMLElement | null = null;
+  let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Seconds until a rate limit lets the reader send again. */
+  let wait = 0;
+  let waitTimer: ReturnType<typeof setInterval> | null = null;
+  const standing = (): Standing => ({ changed: agent.state().checkpoint.open, check: lastCheck, unchecked });
+  const awake = () => { if (wakeTimer !== null) clearTimeout(wakeTimer); wakeTimer = null; waking?.remove(); waking = null; };
+  const endWait = () => { if (waitTimer !== null) clearInterval(waitTimer); waitTimer = null; wait = 0; send.textContent = 'Send'; };
+  const startWait = (seconds: number) => {
+    endWait();
+    wait = seconds;
+    send.textContent = sendAgainIn(wait);
+    waitTimer = setInterval(() => { wait = Math.max(0, wait - 1); send.textContent = sendAgainIn(wait); if (wait === 0 && waitTimer !== null) { clearInterval(waitTimer); waitTimer = null; } refresh(); }, 1000);
+  };
+  /** A state of the panel: a title, what it means, and at most one thing to do about it. */
+  const showState = (state: PanelState, kind: 'info' | 'error'): HTMLElement => {
+    const node = make('div', 'pg-chat-note pg-chat-state');
+    node.dataset.kind = kind;
+    node.dataset.state = state.key;
+    node.append(make('strong', '', state.title), ...state.lines.map((line) => make('span', '', line)));
+    if (state.action === 'continue') {
+      const go = button('Continue');
+      go.dataset.action = 'continue';
+      go.addEventListener('click', () => { go.remove(); void submit('Continue.'); });
+      node.append(go);
+    }
+    return add(node);
+  };
   const add = (node: HTMLElement) => { log.append(node); log.scrollTop = log.scrollHeight; return node; };
   const note = (text: string, kind: 'info' | 'error' = 'info') => { const node = make('p', 'pg-chat-note', text); node.dataset.kind = kind; return add(node); };
 
@@ -133,7 +173,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     send.hidden = state.busy;
     stop.hidden = !state.busy;
     input.disabled = state.full;
-    send.disabled = state.full;
+    send.disabled = state.full || wait > 0;
     fresh.disabled = state.busy;
     meta.textContent = rounds === 0 ? '' : `${rounds} model call${rounds === 1 ? '' : 's'}${priced ? ` · $${cost.toFixed(4)}` : ''}`;
     renderReview(state.busy, state.checkpoint);
@@ -175,22 +215,27 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   }
 
   const off = agent.on((event: LoopEvent) => {
+    awake();
     if (event.type === 'text') {
       if (!streaming) { streaming = make('p', 'pg-chat-msg'); streaming.dataset.from = 'agent'; add(streaming); }
       streaming.textContent += event.text;
       log.scrollTop = log.scrollHeight;
     } else if (event.type === 'tool') {
       streaming = null;
+      // A change counts as unchecked from the moment it starts: its build check arrives before the call is reported done.
+      if (event.state === 'running' && COMPILE_AFTER.has(event.name)) unchecked += 1;
       if (event.state === 'running') { const line = make('p', 'pg-chat-step', describeTool(event.name, event.input)); line.dataset.state = 'running'; steps.set(event.id, add(line)); }
       else {
         const line = steps.get(event.id) ?? add(make('p', 'pg-chat-step', event.name.replace(/^circ_/, '').replace(/_/g, ' ')));
         line.dataset.state = event.state;
+        if (event.state !== 'done' && steps.has(event.id) && COMPILE_AFTER.has(event.name)) unchecked = Math.max(0, unchecked - 1);
         if (event.state !== 'done') line.textContent += event.state === 'declined' ? ' · you said no' : event.state === 'not_run' ? ' · not run' : ` · failed${event.code ? ` (${event.code})` : ''}`;
       }
     } else if (event.type === 'check') {
       const line = make('p', 'pg-chat-step', event.check.unavailable ? `not checked: ${event.check.unavailable}` : event.check.built ? `builds${event.check.warnings ? `, ${event.check.warnings} warning${event.check.warnings === 1 ? '' : 's'}` : ''}` : `${event.check.errors} error${event.check.errors === 1 ? '' : 's'}`);
       line.dataset.state = event.check.built ? 'done' : 'failed';
       add(line);
+      if (!event.check.unavailable) { lastCheck = { built: event.check.built, errors: event.check.errors }; unchecked = 0; }
     } else if (event.type === 'prompt_limit') {
       streaming = null;
       // With hand-over on the reader is not asked to do anything: the divider says what happened when the next chat opens.
@@ -198,22 +243,49 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     } else if (event.type === 'round') {
       streaming = null;
       rounds += 1;
+      answered += 1;
       if (event.costUsd === null) priced = false; else cost += event.costUsd;
     } else {
       streaming = null;
       // The note was written at the end of an answer: the new chat opens with the reader's next message.
       if (writing) { writing.textContent = HANDOVER_TEXT.ready; writing.dataset.handover = 'ready'; }
-      retry.hidden = !(event.reason === 'error' && event.error?.retryable);
-      if (event.reason === 'error') note(event.error?.message ?? 'The agent service failed.', 'error');
-      else if (event.reason === 'chat_full' && agent.state().handover) note(HANDOVER_TEXT.tooLarge, 'error');
-      else if (END_NOTE[event.reason]) note(END_NOTE[event.reason]!);
+      retry.hidden = true;
+      // The loop is still inside the turn while it says so. What the end means is drawn once the turn has let go.
+      ended = event;
+      setTimeout(settle, 0);
     }
     refresh();
   });
 
+  /** Draw how the last turn ended. Called when the turn's promise settles, and once more from a timer for a turn the panel did not start. */
+  function settle(): void {
+    const event = ended;
+    if (!event || agent.state().busy) return;
+    ended = null;
+    {
+      if (event.reason === 'error') {
+        const error = event.error ?? { code: 'INTERNAL_ERROR' as const, message: 'The agent service failed.', retryable: false };
+        // Blocked before the model saw it: the message goes back to the reader, to send when the block lifts.
+        const kept = isBlock(error.code) && answered === 0 && pending !== null && agent.withdraw();
+        if (kept && pending) { pending.bubble.dataset.state = 'unsent'; if (input.value.trim() === '') input.value = pending.text; }
+        const state = describeError(error, { kept, standing: standing(), now: Date.now() });
+        showState(state, 'error');
+        if (state.action === 'retry') { retry.textContent = error.code === 'STREAM_DROPPED' ? 'Retry' : 'Try again'; retry.hidden = false; }
+        const seconds = error.code === 'RATE_LIMITED' ? retryWait(error) : null;
+        if (kept && seconds !== null && seconds > 0) startWait(seconds);
+      }
+      else if (event.reason === 'stopped') showState(describeStopped(standing()), 'info');
+      else if (event.reason === 'round_cap') showState(describeRoundCap(standing()), 'info');
+      else if (event.reason === 'chat_full' && agent.state().handover) note(HANDOVER_TEXT.tooLarge, 'error');
+      else if (END_NOTE[event.reason]) note(END_NOTE[event.reason]!);
+    }
+    refresh();
+  }
+
   // One chat ends and the next begins in the same transcript: what was said stays readable above the line.
   const offHandover = agent.onHandover((event: HandoverEvent) => {
     streaming = null;
+    awake();
     if (event.phase === 'writing') { writing ??= note(HANDOVER_TEXT.writing); writing.dataset.handover = 'writing'; return; }
     writing?.remove();
     writing = null;
@@ -240,29 +312,40 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     deny.focus();
   }));
 
-  async function submit(): Promise<void> {
-    const text = input.value.trim();
-    if (!text || agent.state().busy) return;
-    input.value = '';
+  async function submit(said?: string): Promise<void> {
+    const text = (said ?? input.value).trim();
+    if (!text || agent.state().busy || wait > 0) return;
+    if (said === undefined) input.value = '';
     retry.hidden = true;
+    endWait();
+    // A message that was blocked and is now sent again appears once.
+    for (const unsent of log.querySelectorAll('.pg-chat-msg[data-state="unsent"]')) unsent.remove();
+    for (const spent of log.querySelectorAll('[data-action="continue"]')) spent.remove();
     const mine = make('p', 'pg-chat-msg', text);
     mine.dataset.from = 'reader';
     add(mine);
+    pending = { text, bubble: mine };
+    answered = 0;
+    unchecked = 0;
+    lastCheck = null;
+    // A service that is waking says nothing for a while: say so, until anything arrives.
+    wakeTimer = setTimeout(() => { wakeTimer = null; waking = add(make('div', 'pg-chat-note pg-chat-state')); waking.dataset.state = 'cold_start'; waking.append(make('strong', '', COLD_START.title), make('span', '', COLD_START.line)); }, COLD_START.afterMs);
     const running = agent.send(text);
     refresh();
-    try { await running; } catch (error) { note(error instanceof Error ? error.message : 'The message could not be sent.', 'error'); }
+    try { await running; } catch (error) { awake(); note(error instanceof Error ? error.message : 'The message could not be sent.', 'error'); }
+    settle();
     refresh();
   }
   send.addEventListener('click', () => { void submit(); });
   input.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit(); } });
   stop.addEventListener('click', () => { agent.stop(); if (!ask.hidden) { ask.querySelector<HTMLButtonElement>('[data-action="deny"]')?.click(); } });
-  retry.addEventListener('click', () => { retry.hidden = true; const running = agent.retry(); refresh(); void running.catch(() => undefined).then(refresh); });
-  fresh.addEventListener('click', () => { agent.newChat(); log.replaceChildren(); steps.clear(); streaming = null; writing = null; cost = 0; rounds = 0; priced = true; retry.hidden = true; refresh(); });
+  retry.addEventListener('click', () => { retry.hidden = true; answered = 0; const running = agent.retry(); refresh(); void running.catch(() => undefined).then(() => { settle(); refresh(); }); });
+  fresh.addEventListener('click', () => { agent.newChat(); awake(); endWait(); pending = null; log.replaceChildren(); steps.clear(); streaming = null; writing = null; cost = 0; rounds = 0; priced = true; retry.hidden = true; refresh(); });
   // The reader's own edits change what the review card must say; look again when they return to the panel.
   const onFocus = () => refresh();
   block.addEventListener('focusin', onFocus);
   block.addEventListener('pointerenter', onFocus);
   refresh();
 
-  return { destroy: () => { off(); offHandover(); block.remove(); } };
+  return { destroy: () => { off(); offHandover(); awake(); endWait(); block.remove(); } };
 }

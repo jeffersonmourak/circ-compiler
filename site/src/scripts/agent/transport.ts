@@ -2,6 +2,8 @@
 import { decodeTurnEvents, type TurnError, type TurnEvent, type TurnRequest } from './turn-protocol.ts';
 
 const unreachable = (message: string): TurnEvent => ({ event: 'error', data: { code: 'UPSTREAM_UNAVAILABLE', message, retryable: true } });
+/** The service answered and the stream ended before its reply was whole. */
+const dropped = (message: string): TurnEvent => ({ event: 'error', data: { code: 'STREAM_DROPPED', message, retryable: true } });
 
 /** `turn` for `LoopDeps`, against a service at `base` (no trailing slash). */
 export function fetchTurn(base: string, fetcher: typeof fetch = fetch): (request: TurnRequest, signal: AbortSignal) => AsyncIterable<TurnEvent> {
@@ -34,9 +36,9 @@ export function fetchTurn(base: string, fetcher: typeof fetch = fetch): (request
       }
     } catch (error) {
       if (signal.aborted) return;
-      yield unreachable('The connection to the agent service was lost.');
+      yield dropped('The connection to the agent service was lost.');
       return;
     }
-    if (!finished && !signal.aborted) yield unreachable('The agent service closed the stream without a reply.');
+    if (!finished && !signal.aborted) yield dropped('The agent service closed the stream without a reply.');
   };
 }

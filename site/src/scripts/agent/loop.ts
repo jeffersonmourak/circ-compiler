@@ -93,7 +93,7 @@ export interface CompileCheck {
 }
 
 /** A change to the project sources or to how they compile. */
-const COMPILE_AFTER = new Set(['circ_update_project', 'circ_create_project', 'circ_select_entry', 'circ_set_compile_settings']);
+export const COMPILE_AFTER: ReadonlySet<string> = new Set(['circ_update_project', 'circ_create_project', 'circ_select_entry', 'circ_set_compile_settings']);
 const WRITERS = new Set<string>(WORKSPACE_WRITERS);
 const MAX_DIAGNOSTICS = 20;
 const WAIT_MS = 15_000;
@@ -186,6 +186,21 @@ export class AgentChat {
     return this.run(signal);
   }
 
+  /** Take back the reader's last message, if the model never answered it:
+   *  a turn that was blocked before it began leaves the text with the reader,
+   *  to send again later, and the conversation as it was. False when there is
+   *  nothing to take back. */
+  withdraw(): boolean {
+    if (this.running) return false;
+    const last = this.messages.at(-1);
+    if (last?.role !== 'user' || last.content.at(-1)?.type !== 'text') return false;
+    last.content.pop();
+    // What is left is nothing, or only the note a new chat opens with: the next message brings that again.
+    const onlySeed = this.messages.length === 1 && last.content.length === 1 && last.content[0].type === 'text' && last.content[0].text === this.options.seed;
+    if (last.content.length === 0 || onlySeed) this.messages.pop();
+    return true;
+  }
+
   /** End the chat where it stands, as if it had reached its limit: now, on
    *  the next model call whatever its size, or on the first model call after
    *  a tool has changed the project (a request closed on when partly done). The eval harness uses it to put a
@@ -254,7 +269,7 @@ export class AgentChat {
         }
         if (signal.aborted) return this.end('stopped');
         if (error) return this.end(error.code === 'CONVERSATION_TOO_LONG' ? 'chat_full' : error.code === 'TOOL_ROUND_CAP' ? 'round_cap' : 'error', error);
-        if (!reply) return this.end('error', { code: 'UPSTREAM_UNAVAILABLE', message: 'The agent service closed the stream without a reply.', retryable: true });
+        if (!reply) return this.end('error', { code: 'STREAM_DROPPED', message: 'The agent service closed the stream without a reply.', retryable: true });
 
         this.emit({ type: 'round', round, stopReason: reply.stopReason, usage: reply.usage, costUsd: reply.costUsd, model: reply.model });
         const content = reply.message.content;
