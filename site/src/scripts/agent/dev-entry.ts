@@ -6,7 +6,8 @@ import { toolDescriptors } from '../agent-tools/catalogue.ts';
 import type { PlaygroundPageApi } from '../playground-contract.ts';
 import { CheckpointLog, type CheckpointSummary, type Checkpointed } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
-import { AgentChat, type EndReason, type LoopEvent, type ToolOutcome } from './loop.ts';
+import type { EndReason, LoopEvent, ToolOutcome } from './loop.ts';
+import { AgentSession, type Handover } from './session.ts';
 import { pinnedDescriptors } from './model-tools.ts';
 import { mountPanel } from './panel.ts';
 import { fetchTurn } from './transport.ts';
@@ -24,7 +25,18 @@ export interface DevAgent {
   revert(options?: { discardReaderChanges?: boolean }): { reverted: boolean; readerChanges: boolean };
   /** Forget the conversation. The open checkpoint, if any, stays open. */
   newChat(): void;
-  state(): { busy: boolean; full: boolean; messages: number; checkpoint: { open: boolean; readerChanges: boolean; summary: CheckpointSummary | null } };
+  /** Set how a chat that reaches its limit ends, and where the limit is, and
+   *  start a new conversation with it. Hand-over is off until this turns it
+   *  on; the eval harness lowers the limit to force one. */
+  configure(options: { handover?: boolean; promptLimit?: number }): void;
+  /** End the current chat before the next message (`before`) or on that
+   *  message's first model call (`during`), so the eval harness can place a hand-over. */
+  forceHandover(when: 'before' | 'during'): void;
+  /** Every hand-over since the page loaded, oldest first. */
+  readonly handovers: Handover[];
+  /** The conversations of the chats a hand-over closed, oldest first. */
+  closedChats(): unknown[][];
+  state(): { busy: boolean; full: boolean; messages: number; chats: number; checkpoint: { open: boolean; readerChanges: boolean; summary: CheckpointSummary | null } };
   /** Every loop event since the page loaded, oldest first. */
   readonly events: LoopEvent[];
   on(listener: (event: LoopEvent) => void): () => void;
@@ -51,7 +63,10 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     confirm: (confirmation: Confirmation) => ask(confirmation),
     emit: (event: LoopEvent) => { events.push(event); for (const listener of listeners) listener(event); },
   };
-  let chat = new AgentChat(deps);
+  const handovers: Handover[] = [];
+  let how: { handover?: boolean; promptLimit?: number } = {};
+  const open = () => new AgentSession(deps, how, (handover) => handovers.push(handover));
+  let chat = open();
   const fresh = () => { stopper = new AbortController(); return stopper.signal; };
 
   const agent: DevAgent = {
@@ -67,8 +82,12 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
       if (target) host.restore(target);
       return { reverted: target !== null, readerChanges };
     },
-    newChat: () => { if (chat.busy) stopper.abort(); chat = new AgentChat(deps); },
-    state: () => ({ busy: chat.busy, full: chat.full, messages: chat.messages.length, checkpoint: { open: checkpoint.open, readerChanges: checkpoint.userChanged, summary: checkpoint.summary() } }),
+    newChat: () => { if (chat.busy) stopper.abort(); chat = open(); },
+    configure: (options) => { if (chat.busy) stopper.abort(); how = { ...options }; chat = open(); },
+    forceHandover: (when) => chat.close(when === 'before' ? 'now' : 'next_call'),
+    handovers,
+    closedChats: () => chat.closed,
+    state: () => ({ busy: chat.busy, full: chat.full, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: checkpoint.open, readerChanges: checkpoint.userChanged, summary: checkpoint.summary() } }),
     events,
     on: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     confirmWith: (next) => { ask = next; },

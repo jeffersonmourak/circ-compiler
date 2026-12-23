@@ -57,6 +57,17 @@ export interface LoopDeps {
   emit?(event: LoopEvent): void;
 }
 
+/** How one chat is run. All of it is optional: with none set a chat ends at
+ *  its limit and the reader starts the next one. */
+export interface LoopOptions {
+  /** At the limit, ask for the note a new chat starts from, in place of a closing reply. */
+  handover?: boolean;
+  /** The prompt size that ends the chat, in tokens. The eval harness lowers it to force a hand-over. */
+  promptLimit?: number;
+  /** Text that opens the chat's first message, ahead of what the reader wrote. */
+  seed?: string;
+}
+
 export type EndReason = 'done' | 'stopped' | 'round_cap' | 'output_cap' | 'chat_full' | 'error';
 
 export type LoopEvent =
@@ -129,9 +140,14 @@ export class AgentChat {
   private readonly byName: Map<string, ToolDescriptor>;
   /** The source revision each file's first chunk was read at, by file name. */
   private readonly readBegan = new Map<string, string>();
+  /** The note for the chat that follows this one, once asked for. Null when it could not be written. */
+  note: string | null = null;
+  private noteAsked = false;
+  private limit: number;
 
-  constructor(private readonly deps: LoopDeps) {
+  constructor(private readonly deps: LoopDeps, private readonly options: LoopOptions = {}) {
     this.byName = new Map(deps.tools.map((tool) => [tool.name, tool]));
+    this.limit = options.promptLimit ?? PROMPT_TOKEN_LIMIT;
   }
 
   get busy(): boolean { return this.running; }
@@ -149,7 +165,9 @@ export class AgentChat {
   private end(reason: EndReason, error?: TurnError): EndReason { this.emit(error ? { type: 'end', reason, error } : { type: 'end', reason }); return reason; }
 
   /** Send a reader message and run until the model is done or something stops it. */
-  async send(text: string, signal: AbortSignal): Promise<EndReason> {
+  /** `carried` marks a request an earlier chat ran out of room for: the reader
+   *  sent it once, so it does not open a second checkpoint. */
+  async send(text: string, signal: AbortSignal, how: { carried?: boolean } = {}): Promise<EndReason> {
     if (this.running) throw new Error('A message is already running.');
     const trimmed = text.trim();
     if (trimmed.length === 0) throw new Error('A message needs text.');
@@ -160,9 +178,37 @@ export class AgentChat {
     // text joins that message: two user messages in a row are not a conversation.
     const last = this.messages.at(-1);
     if (last?.role === 'user') last.content.push({ type: 'text', text: trimmed });
-    else this.messages.push({ role: 'user', content: [{ type: 'text', text: trimmed }] });
-    this.deps.checkpoint.beginTurn();
+    else this.messages.push({ role: 'user', content: [...(this.messages.length === 0 && this.options.seed ? [{ type: 'text' as const, text: this.options.seed }] : []), { type: 'text', text: trimmed }] });
+    if (!how.carried) this.deps.checkpoint.beginTurn();
     return this.run(signal);
+  }
+
+  /** End the chat where it stands, as if it had reached its limit: now, or on
+   *  the next model call, whatever its size. The eval harness uses it to put a
+   *  hand-over at a chosen message. */
+  close(when: 'now' | 'next_call'): void {
+    if (when === 'now') this.overPrompt = true;
+    else this.limit = -1;
+  }
+
+  /** Ask, once, for the note the next chat starts from. The exchange is not
+   *  added to the conversation: the chat is over. A call that fails or is
+   *  stopped leaves the note null, and the next chat starts without one. */
+  async writeNote(signal: AbortSignal): Promise<string | null> {
+    if (this.noteAsked) return this.note;
+    this.noteAsked = true;
+    if (this.messages.length === 0 || signal.aborted) return null;
+    let text = '';
+    try {
+      for await (const event of this.deps.turn({ apiVersion: AGENT_API_VERSION, messages: this.messages, handover: true }, signal)) {
+        if (event.event !== 'message') continue;
+        this.emit({ type: 'round', round: 0, stopReason: event.data.stopReason, usage: event.data.usage, costUsd: event.data.costUsd, model: event.data.model });
+        // A note cut off at the output limit is no record to start from.
+        if (event.data.stopReason === 'end_turn') text = event.data.message.content.filter((block) => block.type === 'text').map((block) => String(block.text ?? '')).join('\n').trim();
+      }
+    } catch { /* stopped, or the service could not be reached: no note */ }
+    this.note = text.length > 0 && !signal.aborted ? text : null;
+    return this.note;
   }
 
   /** Run again from where a failed turn left off, without a new message. */
@@ -214,10 +260,10 @@ export class AgentChat {
         // The model's own count of the prompt decides when a chat has grown
         // too long: bytes only estimate it. The reader is told once, and the
         // chat takes no message after this one.
-        const over = promptTokens(reply.usage) > PROMPT_TOKEN_LIMIT;
+        const over = promptTokens(reply.usage) > this.limit;
         if (over && !this.overPrompt) {
           this.overPrompt = true;
-          this.emit({ type: 'prompt_limit', promptTokens: promptTokens(reply.usage), limit: PROMPT_TOKEN_LIMIT });
+          this.emit({ type: 'prompt_limit', promptTokens: promptTokens(reply.usage), limit: this.limit });
         }
         // The closing call of a chat that reached its limit: whatever came back ends it.
         if (closing) {
@@ -232,6 +278,9 @@ export class AgentChat {
         }
         if (calls.length === 0) {
           if (reply.stopReason === 'model_context_window_exceeded') return this.end('chat_full');
+          // The answer that crossed the limit stands. The note for the next
+          // chat is written now, while the conversation is still cached.
+          if (this.options.handover && this.overPrompt) await this.writeNote(signal);
           return this.end(reply.stopReason === 'max_tokens' ? 'output_cap' : 'done');
         }
 
@@ -242,6 +291,13 @@ export class AgentChat {
         // call does that.
         if (over && round < MAX_TOOL_ROUNDS) {
           for (const call of calls) this.emit({ type: 'tool', id: call.id, name: call.name, state: 'not_run', code: 'CHAT_FULL' });
+          // With a hand-over the closing call writes the note instead, and
+          // the request is carried into the new chat.
+          if (this.options.handover) {
+            this.messages.push({ role: 'user', content: calls.map((call) => toResultBlock(call.id, failure('CHAT_FULL', 'This chat reached its length limit, so the call did not run. No tool can run in this chat again. The request continues in a new chat.'))) } as UserMessage);
+            await this.writeNote(signal);
+            return this.end(signal.aborted ? 'stopped' : 'chat_full');
+          }
           this.messages.push({ role: 'user', content: calls.map((call) => toResultBlock(call.id, failure('CHAT_FULL', 'This chat reached its length limit, so the call did not run. No tool can run in this chat again. Tell the reader where things stand: what is done, what is not, and what you did not check. They can continue in a new chat.'))) } as UserMessage);
           closing = true;
           continue;

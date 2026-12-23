@@ -52,6 +52,11 @@ export interface TurnRequest {
    *  page sets it for the last call of a chat that reached its token limit.
    *  It can only take tools away, so the service has nothing to guard. */
   closing?: true;
+  /** Asks for the note a new chat will start from, in place of an answer. The
+   *  service adds its own instruction and switches tools off. Like `closing`
+   *  it can only take tools away. The conversation may end with the model's
+   *  message: the instruction is the turn that follows. */
+  handover?: true;
 }
 
 export interface TurnUsage {
@@ -105,7 +110,7 @@ export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
 /** `closing` marks the one call a message gets after its tool rounds are
  *  spent: the service makes it with tools switched off, so the model can only
  *  tell the reader where things stand. */
-export type Validation = { ok: true; request: TurnRequest; rounds: number; closing: boolean } | { ok: false; error: TurnError };
+export type Validation = { ok: true; request: TurnRequest; rounds: number; closing: boolean; handover: boolean } | { ok: false; error: TurnError };
 
 const encoder = new TextEncoder();
 const bytes = (value: unknown): number => encoder.encode(typeof value === 'string' ? value : JSON.stringify(value)).byteLength;
@@ -130,8 +135,10 @@ const ASSISTANT_TYPES = new Set(['text', 'tool_use', 'thinking', 'redacted_think
 export function validateTurnRequest(body: unknown, tools: ReadonlySet<string>, rawBytes?: number): Validation {
   if (!isRecord(body)) return invalid('The request body must be a JSON object.');
   if (body.apiVersion !== AGENT_API_VERSION) return fail('VERSION_MISMATCH', `This service speaks agent API version ${AGENT_API_VERSION}. Reload the page.`);
-  if (!onlyKeys(body, ['apiVersion', 'messages', 'closing'])) return invalid('Only apiVersion, messages and closing are accepted. The system prompt, tools, model and limits are set by the service.');
+  if (!onlyKeys(body, ['apiVersion', 'messages', 'closing', 'handover'])) return invalid('Only apiVersion, messages, closing and handover are accepted. The system prompt, tools, model and limits are set by the service.');
   if (body.closing !== undefined && body.closing !== true) return invalid('closing, when sent, must be true.');
+  if (body.handover !== undefined && body.handover !== true) return invalid('handover, when sent, must be true.');
+  const handover = body.handover === true;
   const messages = body.messages;
   if (!Array.isArray(messages) || messages.length === 0) return invalid('messages must be a nonempty array.');
   if (messages.length > MAX_CONVERSATION_MESSAGES) return fail('CONVERSATION_TOO_LONG', `A conversation may hold at most ${MAX_CONVERSATION_MESSAGES} messages. Continue in a new chat.`);
@@ -187,10 +194,13 @@ export function validateTurnRequest(body: unknown, tools: ReadonlySet<string>, r
       if (owed.length > MAX_TOOL_CALLS_PER_MESSAGE) return invalid(`${at} makes more than ${MAX_TOOL_CALLS_PER_MESSAGE} tool calls.`);
     }
   }
-  if (messages.length % 2 === 0) return invalid('The conversation must end with a user message.');
-  // After the last tool round one more call is allowed, without tools.
-  if (rounds > MAX_TOOL_ROUNDS) return fail('TOOL_ROUND_CAP', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds and its closing reply.`);
-  return { ok: true, request: body as unknown as TurnRequest, rounds, closing: rounds === MAX_TOOL_ROUNDS || body.closing === true };
+  // A hand-over call may follow the model's own last message, as long as that
+  // message asked for no tool: the service's instruction is the next turn.
+  if (messages.length % 2 === 0 && !(handover && owed.length === 0)) return invalid(handover ? 'A hand-over may not follow tool calls that have no results.' : 'The conversation must end with a user message.');
+  // After the last tool round one more call is allowed, without tools. A
+  // hand-over is made without tools whatever the count, so it is not held to it.
+  if (rounds > MAX_TOOL_ROUNDS && !handover) return fail('TOOL_ROUND_CAP', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds and its closing reply.`);
+  return { ok: true, request: body as unknown as TurnRequest, rounds, closing: handover || rounds === MAX_TOOL_ROUNDS || body.closing === true, handover };
 }
 
 /** One server-sent event, framed. */

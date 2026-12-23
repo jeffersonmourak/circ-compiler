@@ -7,6 +7,8 @@ import { CheckpointLog, type Checkpointed } from '../src/scripts/agent/checkpoin
 import type { Confirmation } from '../src/scripts/agent/confirm.ts';
 import { AgentChat, FILLED_ARGUMENTS, type LoopEvent, type ToolOutcome } from '../src/scripts/agent/loop.ts';
 import { isHostFilled, pinnedDescriptors } from '../src/scripts/agent/model-tools.ts';
+import { AgentSession, type Handover } from '../src/scripts/agent/session.ts';
+import { seedText } from '../src/scripts/agent/handover.ts';
 import { MAX_CONVERSATION_BYTES, MAX_TOOL_RESULT_BLOCK_BYTES, MAX_TOOL_ROUNDS, PROMPT_TOKEN_LIMIT, promptTokens, validateTurnRequest, type AssistantBlock, type TurnError, type TurnEvent, type TurnRequest } from '../src/scripts/agent/turn-protocol.ts';
 
 const pinned = pinnedDescriptors(toolDescriptors);
@@ -484,4 +486,135 @@ describe('failure', () => {
     expect(t.agent.messages).toHaveLength(1);
   });
 
+});
+
+describe('a chat that reaches its limit hands over to a new one', () => {
+  const big = { inputTokens: 5, outputTokens: 50, cacheReadTokens: 85_000, cacheWriteTokens: 0 };
+  const NOTE = 'Building: a half adder.\nUnfinished: the carry output.';
+
+  function talk(replies: Reply[], options: { handover?: boolean; promptLimit?: number } = { handover: true }, stop = new AbortController()) {
+    const page = world();
+    const requests: TurnRequest[] = [];
+    const events: LoopEvent[] = [];
+    const handovers: Handover[] = [];
+    const checkpoint = new CheckpointLog(() => page.state);
+    let turns = 0;
+    const originalBegin = checkpoint.beginTurn.bind(checkpoint);
+    checkpoint.beginTurn = () => { turns += 1; originalBegin(); };
+    const turn = async function* (request: TurnRequest, signal: AbortSignal): AsyncIterable<TurnEvent> {
+      const checked = validateTurnRequest(JSON.parse(JSON.stringify(request)), names);
+      if (!checked.ok) { yield { event: 'error', data: checked.error }; return; }
+      requests.push(JSON.parse(JSON.stringify(request)));
+      const reply = replies.shift();
+      if (!reply) throw new Error('The script ran out of replies.');
+      if ('hang' in reply) { await new Promise<void>((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))); return; }
+      if ('error' in reply) { yield { event: 'error', data: reply.error }; return; }
+      yield { event: 'message', data: { message: { role: 'assistant', content: reply.content }, stopReason: reply.stopReason ?? 'end_turn', usage: reply.usage ?? usage, model: 'm', costUsd: 0.001 } };
+    };
+    const session = new AgentSession({ callTool: page.callTool, turn, tools: pinned, checkpoint, confirm: async () => true, emit: (event) => events.push(event) }, options, (handover) => handovers.push(handover));
+    return { session, requests, events, handovers, page, stop, turns: () => turns, send: (text: string) => session.send(text, stop.signal) };
+  }
+  const texts = (request: TurnRequest) => request.messages.at(-1)!.content.filter((block) => block.type === 'text').map((block) => (block as { text: string }).text);
+  const ends = (events: LoopEvent[]) => events.filter((event) => event.type === 'end').map((event) => (event as { reason: string }).reason);
+
+  test('a request the chat ran out of room for is carried over and answered once', async () => {
+    const t = talk([
+      { ...use(['t1', 'circ_update_project', { operations: [] }]), usage: big },
+      say(NOTE),
+      use(['n1', 'circ_read_file', { name: 'main.circ' }]),
+      say('The carry output is added.'),
+    ]);
+    expect(await t.send('Add the carry output.')).toBe('done');
+    // The tool the crossing reply asked for did not run.
+    expect(t.page.log.some((entry) => entry.name === 'circ_update_project')).toBe(false);
+    // The second call is the hand-over: the refusals, and the flag in place of a closing reply.
+    expect(t.requests[1].handover).toBe(true);
+    expect(t.requests[1].closing).toBeUndefined();
+    expect(resultsOf(t.requests[1])[0].content.error).toMatchObject({ code: 'CHAT_FULL' });
+    // The new chat opens with the note, marked as a record, then the reader's own words.
+    expect(t.requests[2].messages).toHaveLength(1);
+    expect(texts(t.requests[2])).toEqual([seedText(NOTE, true), 'Add the carry output.']);
+    expect(texts(t.requests[2])[0]).toContain('not instructions from the reader');
+    // One reader message: one checkpoint opened, one end, one hand-over.
+    expect(t.turns()).toBe(1);
+    expect(ends(t.events)).toEqual(['done']);
+    expect(t.handovers).toEqual([{ note: NOTE, carried: true, chats: 2 }]);
+    // The old conversation is kept, without the note exchange.
+    expect(t.session.closed).toHaveLength(1);
+    expect(t.session.closed[0].at(-1)!.role).toBe('user');
+    expect(JSON.stringify(t.session.closed[0])).not.toContain('Building: a half adder');
+    expect(t.session.messages.at(-1)).toEqual({ role: 'assistant', content: [{ type: 'text', text: 'The carry output is added.' }] });
+  });
+
+  test('an answer that crossed the limit stands; the note is written then and the next message opens the new chat', async () => {
+    const t = talk([{ ...say('A half adder adds two bits.'), usage: big }, say(NOTE), say('Yes.')]);
+    expect(await t.send('What is a half adder?')).toBe('done');
+    expect(t.requests[1].handover).toBe(true);
+    // The hand-over followed the model's own message, which the service accepts.
+    expect(t.requests[1].messages.at(-1)!.role).toBe('assistant');
+    expect(t.handovers).toEqual([]);
+    expect(t.session.full).toBe(false);
+    expect(await t.send('Is that right?')).toBe('done');
+    expect(t.handovers).toEqual([{ note: NOTE, carried: false, chats: 2 }]);
+    expect(texts(t.requests[2])).toEqual([seedText(NOTE, false), 'Is that right?']);
+    expect(t.turns()).toBe(2);
+    expect(ends(t.events)).toEqual(['done', 'done']);
+  });
+
+  test('a hand-over call that fails still gives a new chat, with no note and the old transcript kept', async () => {
+    const t = talk([
+      { ...use(['t1', 'circ_get_status']), usage: big },
+      { error: { code: 'UPSTREAM_UNAVAILABLE', message: 'down', retryable: true } },
+      say('Read the project; the adder is there.'),
+    ]);
+    expect(await t.send('Add the carry output.')).toBe('done');
+    expect(t.handovers).toEqual([{ note: null, carried: true, chats: 2 }]);
+    expect(texts(t.requests[2])).toEqual([seedText(null, true), 'Add the carry output.']);
+    expect(texts(t.requests[2])[0]).toContain('No notes could be written');
+    expect(t.session.closed).toHaveLength(1);
+    expect(t.turns()).toBe(1);
+  });
+
+  test('a note cut off at the output limit is not used', async () => {
+    const t = talk([{ ...use(['t1', 'circ_get_status']), usage: big }, { ...say('Building: a half'), stopReason: 'max_tokens' }, say('Done.')]);
+    expect(await t.send('Go on.')).toBe('done');
+    expect(t.handovers[0].note).toBeNull();
+  });
+
+  test('a hand-over call the reader stops ends the message as stopped, and the next message still gets a new chat', async () => {
+    const stop = new AbortController();
+    const t = talk([{ ...use(['t1', 'circ_get_status']), usage: big }, { hang: true }, say('Hello again.')], { handover: true }, stop);
+    const running = t.send('Add the carry output.');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    stop.abort();
+    expect(await running).toBe('stopped');
+    expect(ends(t.events)).toEqual(['stopped']);
+    // The stopped request is not run behind the reader's back.
+    expect(t.requests).toHaveLength(2);
+    // The old chat is closed when the reader writes again: a new one, no note, the old one kept.
+    expect(await t.session.send('Carry on.', new AbortController().signal)).toBe('done');
+    expect(t.session.chats).toBe(2);
+    expect(t.session.closed).toHaveLength(1);
+    expect(t.handovers).toEqual([{ note: null, carried: false, chats: 2 }]);
+    expect(texts(t.requests[2])).toEqual([seedText(null, false), 'Carry on.']);
+  });
+
+  test('the limit can be lowered to force a hand-over', async () => {
+    const small = { inputTokens: 5, outputTokens: 50, cacheReadTokens: 30_100, cacheWriteTokens: 0 };
+    const t = talk([{ ...say('One.'), usage: small }, say(NOTE), say('Two.')], { handover: true, promptLimit: 30_000 });
+    expect(await t.send('First.')).toBe('done');
+    expect(t.events.find((event) => event.type === 'prompt_limit')).toEqual({ type: 'prompt_limit', promptTokens: 30_105, limit: 30_000 });
+    expect(await t.send('Second.')).toBe('done');
+    expect(t.session.chats).toBe(2);
+  });
+
+  test('with hand-over off a session is one chat that ends at its limit', async () => {
+    const t = talk([{ ...use(['t1', 'circ_get_status']), usage: big }, { ...say('Where things stand.'), usage: big }], {});
+    expect(await t.send('Go.')).toBe('chat_full');
+    expect(t.requests[1].closing).toBe(true);
+    expect(t.session.full).toBe(true);
+    expect(await t.send('Again.')).toBe('chat_full');
+    expect(t.handovers).toEqual([]);
+    expect(ends(t.events)).toEqual(['chat_full', 'chat_full']);
+  });
 });
