@@ -59,6 +59,8 @@ export interface TurnUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** The part of `outputTokens` the model spent thinking, where the API says. */
+  thinkingTokens?: number;
 }
 
 /** The server-sent events of a turn, in order: any number of `text`, then one
