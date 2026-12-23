@@ -24,7 +24,7 @@ import { toolDescriptors } from '../src/scripts/agent-tools/catalogue.ts';
 import { modelTools } from '../src/scripts/agent/model-tools.ts';
 import { AGENT_API_VERSION, MAX_TOOL_RESULT_BYTES } from '../src/scripts/playground-contract.ts';
 
-const WIRE = { apiVersion: 1, protocol: 'e5bac8eb8001e14b', tools: 'ffdf4bc6869f93d9' };
+const WIRE = { apiVersion: 1, protocol: '9670833600444c45', tools: 'ffdf4bc6869f93d9' };
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 const protocolSource = readFileSync(resolve(import.meta.dir, '../src/scripts/agent/turn-protocol.ts'), 'utf8');

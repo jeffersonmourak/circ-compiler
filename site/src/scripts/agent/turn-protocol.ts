@@ -88,9 +88,18 @@ export type TurnErrorCode =
   | 'RATE_LIMITED'
   | 'REFUSED'
   | 'UPSTREAM_UNAVAILABLE'
+  | 'STREAM_DROPPED'
   | 'INTERNAL_ERROR';
 
-export interface TurnError { code: TurnErrorCode; message: string; retryable: boolean }
+/** `retryAfterSeconds` is how long to wait before sending again, where the
+ *  service knows (a rate limit). `resetsAt` is when a limit lifts, as an ISO
+ *  8601 time in UTC, where it knows that. Both are optional, and a page that
+ *  does not know them ignores them.
+ *
+ *  `STREAM_DROPPED` is the page's own: the reply began and the connection
+ *  ended before it was whole. The service never sends it; a service that
+ *  cannot be reached at all is `UPSTREAM_UNAVAILABLE`. */
+export interface TurnError { code: TurnErrorCode; message: string; retryable: boolean; retryAfterSeconds?: number; resetsAt?: string }
 
 export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
   INVALID_REQUEST: 400,
@@ -104,6 +113,7 @@ export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
   RATE_LIMITED: 429,
   REFUSED: 422,
   UPSTREAM_UNAVAILABLE: 503,
+  STREAM_DROPPED: 502,
   INTERNAL_ERROR: 500,
 };
 
