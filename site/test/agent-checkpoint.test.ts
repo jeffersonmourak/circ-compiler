@@ -361,3 +361,145 @@ describe('what the agent must ask first', () => {
     }
   });
 });
+
+describe('a checkpoint belongs to its project', () => {
+  const OTHER = 'input p\noutput q = p\n';
+  /** The workspace of the other tests, with a second project that is not open. */
+  function two(): { env: PlaygroundEnvelope; a: string; b: string } {
+    const { env, id } = workspace();
+    const made = createScratch(env.scratch, { name: 'Other', source: OTHER, now: 1001, keep: id });
+    env.scratch = made.list;
+    const b = made.created!.id;
+    env.sourceImages[key(b, 'main.circ')] = { rom: 'aa' };
+    return { env, a: id, b };
+  }
+  const edit = (env: PlaygroundEnvelope, id: string, text: string, now = 2000) => { env.scratch = touchScratch(env.scratch, id, `${text}${env.scratch.find((p) => p.id === id)!.source}`, now).list; };
+  const project = (env: PlaygroundEnvelope, id: string) => env.scratch.find((p) => p.id === id);
+  const byAgent = (log: CheckpointLog, change: () => void) => { log.beforeTool(); change(); log.afterTool(); };
+
+  test('a revert never touches another project\'s files', () => {
+    const { env, a, b } = two();
+    const original = snapshot(env);
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    byAgent(log, () => edit(env, a, '// agent\n'));
+    expect(log.projects).toEqual([a]);
+    restoreInto(env, log.revert()!);
+    expect(snapshot(env)).toEqual(original);
+  });
+
+  test('the reader\'s edit to a second project survives a revert, and is not warned about', () => {
+    const { env, a, b } = two();
+    const sourceA = project(env, a)!.source;
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    byAgent(log, () => edit(env, a, '// agent 1\n'));
+    // Between two tool calls, and again after the turn, the reader works on the other project.
+    edit(env, b, '// reader, mid-turn\n', 2100);
+    byAgent(log, () => edit(env, a, '// agent 2\n', 2200));
+    edit(env, b, '// reader, after\n', 2300);
+    env.sourceImages[key(b, 'main.circ')] = { rom: 'bb' };
+    const readerB = structuredClone(project(env, b));
+    expect(log.userChanged).toBe(false);
+    expect(log.summary()!.projectsChanged).toEqual(['Adder']);
+    restoreInto(env, log.revert()!);
+    expect(project(env, a)!.source).toBe(sourceA);
+    expect(project(env, b)).toEqual(readerB!);
+    expect(env.sourceImages[key(b, 'main.circ')]).toEqual({ rom: 'bb' });
+  });
+
+  test('opening another project is not an edit: the checkpoint waits, and a revert from there leaves the reader where they are', () => {
+    const { env, a, b } = two();
+    const sourceA = project(env, a)!.source;
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    byAgent(log, () => edit(env, a, '// agent\n'));
+    env.activeId = b; env.activeFile = 'main.circ';
+    expect(log.open).toBe(true);
+    expect(log.userChanged).toBe(false);
+    expect(log.summary()).toMatchObject({ projectsChanged: ['Adder'], projectSwitched: false, entryChanged: false });
+    restoreInto(env, log.revert()!);
+    expect(project(env, a)!.source).toBe(sourceA);
+    expect(env.activeId).toBe(b);
+    expect(project(env, b)!.source).toBe(OTHER);
+  });
+
+  test('a project the agent created is removed by a revert, with the reader\'s work elsewhere left alone', () => {
+    const { env, a, b } = two();
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    let made = '';
+    byAgent(log, () => { const created = createScratch(env.scratch, { name: 'Counter', source: 'input clk\noutput q = clk\n', now: 3000, keep: env.activeId }); env.scratch = created.list; made = created.created!.id; env.activeId = made; env.activeFile = 'main.circ'; env.moduleFaces[key(made, 'main.circ')] = { face: 'number' } as never; });
+    expect(log.summary()).toMatchObject({ projectsAdded: ['Counter'], projectSwitched: true });
+    // The reader edits the other project, and makes one of their own.
+    edit(env, b, '// reader\n', 3100);
+    const own = createScratch(env.scratch, { name: 'Mine', source: OTHER, now: 3200, keep: env.activeId });
+    env.scratch = own.list;
+    const readerB = structuredClone(project(env, b));
+    expect(log.userChanged).toBe(false);
+    restoreInto(env, log.revert()!);
+    expect(project(env, made)).toBeUndefined();
+    expect(env.moduleFaces[key(made, 'main.circ')]).toBeUndefined();
+    expect(env.activeId).toBe(a);
+    expect(env.activeFile).toBe('main.circ');
+    expect(project(env, b)).toEqual(readerB!);
+    expect(project(env, own.created!.id)!.name).toBe('Mine');
+  });
+
+  test('a second project the agent edits goes back to how the reader left it, not to how it was when the chat began', () => {
+    const { env, a, b } = two();
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    byAgent(log, () => edit(env, a, '// agent\n'));
+    edit(env, b, '// reader first\n', 2100);
+    const readerB = project(env, b)!.source;
+    byAgent(log, () => edit(env, b, '// agent too\n', 2200));
+    expect(new Set(log.projects)).toEqual(new Set([a, b]));
+    restoreInto(env, log.revert()!);
+    expect(project(env, b)!.source).toBe(readerB);
+  });
+
+  test('the reader\'s edit to the checkpoint\'s own project is still warned about', () => {
+    const { env, a } = two();
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    byAgent(log, () => edit(env, a, '// agent\n'));
+    edit(env, a, '// reader\n', 2100);
+    expect(log.userChanged).toBe(true);
+  });
+
+  test('a stored checkpoint opens again after a reload and reverts the same way', () => {
+    const { env, a, b } = two();
+    const original = snapshot(env);
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    let made = '';
+    byAgent(log, () => edit(env, a, '// agent\n'));
+    byAgent(log, () => { const created = createScratch(env.scratch, { name: 'Counter', source: 'input clk\noutput q = clk\n', now: 3000, keep: env.activeId }); env.scratch = created.list; made = created.created!.id; env.activeId = made; env.activeFile = 'main.circ'; });
+    const stored = JSON.parse(JSON.stringify(log.store()));
+    // It holds its own projects and nothing of the reader's others.
+    expect(JSON.stringify(stored)).not.toContain('output q = p');
+    expect(stored.owned.sort()).toEqual([a, made].sort());
+    const again = new CheckpointLog(() => env);
+    expect(again.open).toBe(false);
+    again.load(stored);
+    expect(again.open).toBe(true);
+    expect(again.summary()).toEqual(log.summary());
+    expect(again.userChanged).toBe(false);
+    restoreInto(env, again.revert()!);
+    expect(snapshot(env)).toEqual(original);
+    expect(again.store()).toBeNull();
+  });
+
+  test('a reader\'s edit made while the page was closed is noticed when the stored checkpoint opens', () => {
+    const { env, a } = two();
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    byAgent(log, () => edit(env, a, '// agent\n'));
+    const stored = log.store()!;
+    edit(env, a, '// reader, in another session\n', 5000);
+    const again = new CheckpointLog(() => env);
+    again.load(stored);
+    expect(again.userChanged).toBe(true);
+  });
+});

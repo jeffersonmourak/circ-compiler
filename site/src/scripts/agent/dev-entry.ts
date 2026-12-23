@@ -4,18 +4,48 @@
 // `CIRC_AGENT_URL` set reaches; no production build contains this module.
 import { toolDescriptors } from '../agent-tools/catalogue.ts';
 import type { PlaygroundPageApi } from '../playground-contract.ts';
+import { ChatStore, indexedDbBackend, memoryBackend, resumable, type StoredChat, type TranscriptNode } from './chat-store.ts';
 import { CheckpointLog, type CheckpointSummary, type Checkpointed } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
 import type { EndReason, LoopEvent, ToolOutcome } from './loop.ts';
 import { AgentSession, type Handover } from './session.ts';
 import { pinnedDescriptors } from './model-tools.ts';
+import { browserLocks, chatLockName, type Held, type TabLocks } from './tab-lock.ts';
 import { mountPanel } from './panel.ts';
 import { fetchTurn } from './transport.ts';
-import type { TurnError, TurnErrorCode, TurnEvent, TurnRequest } from './turn-protocol.ts';
+import type { TurnError, TurnErrorCode, TurnEvent, TurnMessage, TurnRequest } from './turn-protocol.ts';
 
 export type HandoverEvent = { phase: 'writing' } | ({ phase: 'done' } & Handover);
 
-export interface AgentHost { read(): Checkpointed; restore(checkpoint: Checkpointed): void }
+/** The page, as the agent needs it: the stored workspace, a way to put a
+ *  checkpoint back, and word of a project being opened. `before` is asked
+ *  ahead of a switch to another project and may refuse it, calling `proceed`
+ *  later to go through with it; `after` is told once another project is open. */
+export interface AgentHost {
+  read(): Checkpointed;
+  restore(checkpoint: Checkpointed): void;
+  watch?(hooks: { before(id: string, name: string, proceed: () => void): boolean; after(id: string): void }): void;
+}
+
+/** What the panel shows for a project's chat when it is opened. */
+export interface PanelView {
+  transcript: TranscriptNode[];
+  meta: StoredChat['meta'];
+  /** The start of the transcript was dropped to make room. */
+  trimmed: boolean;
+  /** The undo point was dropped to make room: the change stands. */
+  checkpointDropped: boolean;
+  /** A reload found the chat in the middle of a reply, and the message is still owed an answer. */
+  interrupted: boolean;
+}
+
+/** What the panel does for the agent: hand over its transcript to be stored,
+ *  draw a stored one, and ask before a running turn is stopped for a switch. */
+export interface PanelHooks {
+  take(): Pick<PanelView, 'transcript' | 'meta'>;
+  show(view: PanelView): void;
+  askSwitch(name: string): Promise<boolean>;
+}
 
 export interface DevAgent {
   send(text: string): Promise<EndReason>;
@@ -34,8 +64,10 @@ export interface DevAgent {
    *  sets it for every run and lowers the limit to force one. An option left
    *  out keeps its value, but for the limit, which goes back to the default.
    *  `showNotes` is for development: the panel then shows each hand-over
-   *  note, folded, under its divider. It is off by default. */
-  configure(options: { handover?: boolean; promptLimit?: number; showNotes?: boolean }): void;
+   *  note, folded, under its divider. It is off by default. `persist` says
+   *  whether chats are stored across a reload: on where the panel is mounted,
+   *  and the eval harness turns it off so no run reads another's chat. */
+  configure(options: { handover?: boolean; promptLimit?: number; showNotes?: boolean; persist?: boolean }): void;
   /** Take back the last message if the model never answered it, so a blocked
    *  message can be sent again later. False when there was nothing to take back. */
   withdraw(): boolean;
@@ -56,7 +88,16 @@ export interface DevAgent {
   onHandover(listener: (event: HandoverEvent) => void): () => void;
   /** The conversations of the chats a hand-over closed, oldest first. */
   closedChats(): unknown[][];
-  state(): { busy: boolean; full: boolean; handover: boolean; showNotes: boolean; messages: number; chats: number; checkpoint: { open: boolean; readerChanges: boolean; summary: CheckpointSummary | null } };
+  /** The panel's side of storing and switching chats. */
+  attachPanel(hooks: PanelHooks): void;
+  /** Resolves when the open project's stored chat, if any, has been loaded. */
+  ready(): Promise<void>;
+  /** Told when anything `state()` reports about the chat's place changes: the project, its owner, where it is kept. */
+  onChange(listener: () => void): () => void;
+  /** `project` is the project the chat belongs to. `readOnly` is true while
+   *  another tab owns that chat. `kept` says where it is: `stored` across a
+   *  reload, or `memory` when it could not be stored. */
+  state(): { busy: boolean; full: boolean; handover: boolean; showNotes: boolean; project: string; readOnly: boolean; loading: boolean; kept: 'stored' | 'memory'; messages: number; chats: number; checkpoint: { open: boolean; readerChanges: boolean; summary: CheckpointSummary | null } };
   /** Every loop event since the page loaded, oldest first. */
   readonly events: LoopEvent[];
   on(listener: (event: LoopEvent) => void): () => void;
@@ -68,11 +109,12 @@ const describe = (confirmation: Confirmation): string => confirmation.kind === '
   ? `The agent wants to delete ${confirmation.files.join(', ')}. Allow it?`
   : `The agent wants to create a new project "${confirmation.name}"${confirmation.files.length ? ` with ${confirmation.files.join(', ')}` : ''}. Allow it?`;
 
-export function installAgent(options: { url: string; host: AgentHost; page: PlaygroundPageApi; panel?: HTMLElement | null }): DevAgent {
+export function installAgent(options: { url: string; host: AgentHost; page: PlaygroundPageApi; panel?: HTMLElement | null; store?: ChatStore; locks?: TabLocks | null }): DevAgent {
   const { host, page } = options;
-  const checkpoint = new CheckpointLog(host.read);
   const events: LoopEvent[] = [];
   const listeners = new Set<(event: LoopEvent) => void>();
+  const changeListeners = new Set<() => void>();
+  const changed = () => { for (const listener of changeListeners) listener(); };
   let ask = async (confirmation: Confirmation): Promise<boolean> => window.confirm(describe(confirmation));
   let stopper = new AbortController();
   // The two development hooks sit in front of the transport: one call fails or waits, then it is itself again.
@@ -91,13 +133,44 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     if (fail.after === 'text') yield { event: 'text', data: { text: 'Reading the project. ' } };
     yield { event: 'error', data: fail.error };
   };
+
+  // ---- one chat per project ----
+  // The chat on screen is the open project's. Its conversation, its transcript
+  // and its checkpoint are stored under the project's id, put away when the
+  // reader opens another project and brought back when they return.
+  const NONE = 'none';
+  let projectId = host.read().activeId ?? NONE;
+  let checkpoint = new CheckpointLog(host.read);
+  /** Tool calls of the agent's in flight: a project opened meanwhile is its doing, not the reader's. */
+  let toolsRunning = 0;
+  let reverting = false;
+  let panel: PanelHooks | null = null;
+  // Chats are stored where a reader uses them. Without a browser lock two tabs could overwrite each other, so nothing is stored then.
+  let persistOn = !!options.panel;
+  const choose = (): { store: ChatStore; locks: TabLocks | null; kept: 'stored' | 'memory' } => {
+    if (options.store) return { store: options.store, locks: options.locks ?? null, kept: 'stored' };
+    const locks = persistOn ? browserLocks() : null;
+    const backend = locks ? indexedDbBackend() : null;
+    return backend ? { store: new ChatStore(backend), locks, kept: 'stored' } : { store: new ChatStore(memoryBackend()), locks: null, kept: 'memory' };
+  };
+  let { store, locks, kept: keptAs } = choose();
+  let kept: 'stored' | 'memory' = keptAs;
+  let owner: Held | null = null;
+  let stopWaiting: (() => void) | null = null;
+  let readOnly = false;
+  let loading = false;
+  /** Set by New chat while a stored chat is still loading: what was stored is not brought back. */
+  let discard = false;
+  let epoch = 0;
+  let loaded: Promise<void> = Promise.resolve();
+
   const deps = {
-    callTool: (name: string, input: Record<string, unknown>) => page.callTool(name, input) as Promise<ToolOutcome>,
+    callTool: async (name: string, input: Record<string, unknown>) => { toolsRunning += 1; try { return await (page.callTool(name, input) as Promise<ToolOutcome>); } finally { toolsRunning -= 1; } },
     turn,
     tools: pinnedDescriptors(toolDescriptors),
-    checkpoint,
+    get checkpoint() { return checkpoint; },
     confirm: (confirmation: Confirmation) => ask(confirmation),
-    emit: (event: LoopEvent) => { events.push(event); for (const listener of listeners) listener(event); },
+    emit: (event: LoopEvent) => { events.push(event); for (const listener of listeners) listener(event); if (event.type !== 'text') save(); },
   };
   const handovers: Handover[] = [];
   const handoverListeners = new Set<(event: HandoverEvent) => void>();
@@ -105,29 +178,155 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
   // A reader in the panel is never left at a full chat: the next one opens from its notes.
   let how: { handover?: boolean; promptLimit?: number } = { handover: !!options.panel };
   let showNotes = false;
-  const open = () => new AgentSession(deps, how, (handover) => { handovers.push(handover); tell({ phase: 'done', ...handover }); }, () => tell({ phase: 'writing' }));
+  // The session copies its dependencies when it is made, so the checkpoint of the moment is the one it keeps.
+  const open = (resume?: TurnMessage[]) => new AgentSession({ ...deps, checkpoint }, how, (handover) => { handovers.push(handover); tell({ phase: 'done', ...handover }); save(); }, () => tell({ phase: 'writing' }), resume);
   let chat = open();
   const fresh = () => { stopper = new AbortController(); return stopper.signal; };
 
+  // ---- storing ----
+  let writes: Promise<unknown> = Promise.resolve();
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  const EMPTY_META = { rounds: 0, cost: 0, priced: true };
+  /** Store the chat as it stands now. A chat with nothing in it is removed instead. */
+  const saveNow = (): void => {
+    if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
+    // A chat another tab owns, or one whose stored form is still on its way in, is not this tab's to write.
+    if (readOnly || loading) return;
+    const shown = panel?.take() ?? { transcript: [], meta: EMPTY_META };
+    const record: StoredChat = { id: projectId, updatedAt: Date.now(), transcript: shown.transcript, meta: shown.meta, messages: structuredClone(chat.messages), checkpoint: checkpoint.store(), running: chat.busy };
+    const empty = record.transcript.length === 0 && record.messages.length === 0 && record.checkpoint === null;
+    const target = store;
+    writes = writes.then(async () => {
+      if (empty) { await target.remove(record.id); return; }
+      const result = keptAs === 'memory' ? 'memory' : await target.save(record);
+      if (record.id === projectId && result !== kept) { kept = result; changed(); }
+    }).catch(() => undefined);
+  };
+  /** Store soon: after the panel has drawn what just happened, and once for a burst of events. */
+  function save(): void { if (saveTimer === null) saveTimer = setTimeout(saveNow, 60); }
+
+  // ---- opening a project's chat ----
+  const letGo = () => { owner?.release(); owner = null; stopWaiting?.(); stopWaiting = null; };
+  async function bring(mine: number): Promise<void> {
+    const record = await store.load(projectId);
+    if (mine !== epoch) return;
+    loading = false;
+    // Already in use (a message sent before the stored chat arrived): what is on screen stands.
+    if (chat.busy || chat.messages.length > 0) { changed(); return; }
+    if (discard) { discard = false; if (record) void store.remove(projectId); changed(); return; }
+    const resume = record ? resumable(record.messages) : { messages: [], retry: false };
+    checkpoint = new CheckpointLog(host.read);
+    if (record?.checkpoint && !readOnly) checkpoint.load(record.checkpoint);
+    chat = open(resume.messages);
+    // A project that is gone takes its chat with it. Examples and tours are not in the list and always exist.
+    const live = new Set(host.read().scratch.map((project) => project.id));
+    void store.prune((id) => !id.startsWith('scratch:') || live.has(id) || id === projectId);
+    panel?.show({ transcript: record?.transcript ?? [], meta: record?.meta ?? EMPTY_META, trimmed: record?.trimmed === true, checkpointDropped: record?.checkpointDropped === true, interrupted: record?.running === true && resume.retry && !readOnly });
+    changed();
+  }
+  /** Make `id` the project whose chat is on screen, taking its lock or waiting for it. */
+  function enter(id: string): Promise<void> {
+    const mine = ++epoch;
+    letGo();
+    projectId = id;
+    readOnly = false;
+    loading = true;
+    kept = keptAs;
+    checkpoint = new CheckpointLog(host.read);
+    chat = open();
+    panel?.show({ transcript: [], meta: EMPTY_META, trimmed: false, checkpointDropped: false, interrupted: false });
+    changed();
+    loaded = (async () => {
+      if (locks) {
+        const held = await locks.take(chatLockName(id));
+        if (mine !== epoch) { held?.release(); return; }
+        owner = held;
+        if (!held) {
+          readOnly = true;
+          stopWaiting = locks.wait(chatLockName(id), (later) => {
+            if (mine !== epoch) { later.release(); return; }
+            // The other tab let go: the chat is this tab's now, as that tab last stored it.
+            owner = later;
+            readOnly = false;
+            loading = true;
+            changed();
+            void bring(mine);
+          });
+        }
+      }
+      await bring(mine);
+    })().catch(() => { if (mine === epoch) { loading = false; changed(); } });
+    return loaded;
+  }
+  /** The agent opened another project in the course of its work: the chat goes with it. */
+  function follow(id: string): void {
+    const old = projectId;
+    projectId = id;
+    const target = store;
+    writes = writes.then(() => target.remove(old)).catch(() => undefined);
+    const mine = ++epoch;
+    letGo();
+    if (locks) void locks.take(chatLockName(id)).then((held) => { if (mine !== epoch) held?.release(); else owner = held; });
+    save();
+    changed();
+  }
+  const idle = () => new Promise<void>((resolve) => { const look = () => (chat.busy ? setTimeout(look, 20) : resolve()); look(); });
+  let asking = false;
+  host.watch?.({
+    before: (id, name, proceed) => {
+      if (id === projectId || toolsRunning > 0 || reverting || !chat.busy) return true;
+      // A turn is running and the reader is leaving: it is stopped, but only on their word.
+      if (!panel) { stopper.abort(); return true; }
+      if (asking) return false;
+      asking = true;
+      void panel.askSwitch(name).then(async (yes) => { asking = false; if (!yes) return; stopper.abort(); await idle(); proceed(); });
+      return false;
+    },
+    after: (id) => {
+      if (id === projectId) return;
+      if (toolsRunning > 0 || reverting) { follow(id); return; }
+      if (chat.busy) stopper.abort();
+      saveNow();
+      void enter(id);
+    },
+  });
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', () => saveNow());
+
   const agent: DevAgent = {
-    send: (text) => chat.send(text, fresh()),
-    retry: () => chat.retry(fresh()),
+    send: (text) => { if (readOnly) return Promise.reject(new Error("This project's chat is open in another tab.")); const running = chat.send(text, fresh()); save(); return running; },
+    retry: () => { if (readOnly) return Promise.reject(new Error("This project's chat is open in another tab.")); return chat.retry(fresh()); },
     stop: () => stopper.abort(),
-    keep: () => checkpoint.keep(),
+    keep: () => { checkpoint.keep(); save(); },
     revert: ({ discardReaderChanges = false } = {}) => {
       if (chat.busy) return { reverted: false, readerChanges: checkpoint.userChanged };
       const readerChanges = checkpoint.userChanged;
       if (readerChanges && !discardReaderChanges) return { reverted: false, readerChanges };
       const target = checkpoint.revert();
-      if (target) host.restore(target);
+      // Putting a project back may open another: that is the checkpoint's doing, and the chat goes with it.
+      if (target) {
+        reverting = true;
+        try { host.restore(target); } finally { reverting = false; }
+        // The page writes the open project before it loads it, so it reports no switch: look for one here.
+        const now = host.read().activeId ?? NONE;
+        if (now !== projectId) follow(now);
+      }
+      save();
       return { reverted: target !== null, readerChanges };
     },
-    newChat: () => { if (chat.busy) stopper.abort(); chat = open(); },
+    newChat: () => { if (chat.busy) stopper.abort(); chat = open(); if (loading) discard = true; save(); },
     configure: (options) => {
       if (chat.busy) stopper.abort();
       how = { handover: options.handover ?? how.handover, promptLimit: options.promptLimit };
       showNotes = options.showNotes ?? showNotes;
+      if (options.persist !== undefined && options.persist !== persistOn) {
+        persistOn = options.persist;
+        ({ store, locks, kept: keptAs } = choose());
+        void enter(projectId);
+        return;
+      }
       chat = open();
+      if (loading) discard = true;
+      save();
     },
     withdraw: () => chat.withdraw(),
     failNext: (code, { retryAfterSeconds, resetsAt, after = 'start', message } = {}) => {
@@ -138,12 +337,16 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     handovers,
     onHandover: (listener) => { handoverListeners.add(listener); return () => handoverListeners.delete(listener); },
     closedChats: () => chat.closed,
-    state: () => ({ busy: chat.busy, full: chat.full, handover: how.handover === true, showNotes, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: checkpoint.open, readerChanges: checkpoint.userChanged, summary: checkpoint.summary() } }),
+    attachPanel: (hooks) => { panel = hooks; },
+    ready: () => loaded.then(() => writes).then(() => undefined),
+    onChange: (listener) => { changeListeners.add(listener); return () => changeListeners.delete(listener); },
+    state: () => ({ busy: chat.busy, full: chat.full, handover: how.handover === true, showNotes, project: projectId, readOnly, loading, kept, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: !readOnly && checkpoint.open, readerChanges: !readOnly && checkpoint.userChanged, summary: readOnly ? null : checkpoint.summary() } }),
     events,
     on: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     confirmWith: (next) => { ask = next; },
   };
   (window as unknown as { __circAgent?: DevAgent }).__circAgent = agent;
   if (options.panel) mountPanel(options.panel, agent);
+  void enter(projectId);
   return agent;
 }

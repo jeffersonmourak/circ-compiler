@@ -14,9 +14,12 @@
 //   sourceImages  memory preloads
 //   moduleFaces   chip faces
 //
-// One checkpoint is open at a time. It opens at the first message after the
-// last Keep or Revert and stays open across later messages, so Revert returns
-// to the state the reader last accepted, not to the previous message.
+// A checkpoint belongs to the project its chat is about. It opens at the first
+// message after the last Keep or Revert and stays open across later messages,
+// so Revert returns to the state the reader last accepted, not to the previous
+// message. It covers that project and whatever else the agent's own tool
+// calls touched: a project it created, one evicted to make room. Every other
+// project is the reader's, and neither Keep nor Revert looks at it.
 //
 // The reader is not locked out while a turn runs. Their own edits are noticed
 // instead (`userChanged`), because a revert would discard them along with the
@@ -105,71 +108,210 @@ export function summaryIsEmpty(summary: CheckpointSummary): boolean {
     && !summary.projectSwitched && !summary.entryChanged && !summary.preloadsChanged && !summary.facesChanged;
 }
 
+/** The project a preload or a face is keyed to (`sourceImageKey`), or undefined for a key of another shape. */
+function projectOfKey(key: string): string | null | undefined {
+  try { const parsed: unknown = JSON.parse(key); return Array.isArray(parsed) && (typeof parsed[0] === 'string' || parsed[0] === null) ? parsed[0] : undefined; } catch { return undefined; }
+}
+
 /**
- * The open checkpoint of one chat.
+ * `base` with the named projects taken from `from`: their sources, their
+ * preloads and their faces. A named project that `from` does not hold is
+ * removed. `places` says where in the list a project taken from `from` goes;
+ * one without a place goes first, as a new project does. With `takeActive`,
+ * which project is open and its entry file come from `from` too.
+ */
+export function overlay(base: Checkpointed, from: Checkpointed, owned: ReadonlySet<string>, options: { takeActive: boolean; places?: ReadonlyMap<string, number> }): Checkpointed {
+  const result = snapshot(base);
+  const taken = snapshot(from);
+  result.scratch = result.scratch.filter((project) => !owned.has(project.id));
+  const place = (id: string) => options.places?.get(id) ?? -1;
+  for (const project of taken.scratch.filter((candidate) => owned.has(candidate.id)).sort((a, b) => place(a.id) - place(b.id))) {
+    result.scratch.splice(Math.max(0, Math.min(result.scratch.length, place(project.id))), 0, project);
+  }
+  for (const field of ['sourceImages', 'moduleFaces'] as const) {
+    const mine = (key: string) => { const project = projectOfKey(key); return typeof project === 'string' && owned.has(project); };
+    const kept = Object.entries(result[field]).filter(([key]) => !mine(key));
+    const brought = Object.entries(taken[field]).filter(([key]) => mine(key));
+    (result as Record<string, unknown>)[field] = Object.fromEntries([...kept, ...brought]);
+  }
+  if (options.takeActive) { result.activeId = taken.activeId; result.activeFile = taken.activeFile; }
+  return result;
+}
+
+/** A checkpoint as it is stored with its chat, so Revert still works after a reload. */
+export interface StoredCheckpoint {
+  before: Checkpointed;
+  agentLeft: Checkpointed;
+  owned: string[];
+  places: [string, number][];
+  userEdited: boolean;
+}
+
+const EMPTY: Checkpointed = { scratch: [], activeId: null, activeFile: null, sourceImages: {}, moduleFaces: {} };
+
+/**
+ * The open checkpoint of one chat, which is the chat of one project.
  *
  * The loop calls `beginTurn` when a message is sent, `beforeTool` and
  * `afterTool` around every tool call, and the panel calls `keep` or `revert`.
  * `read` returns the live envelope; nothing here writes to it.
+ *
+ * What it holds of the past is only what it owns: the project that was open
+ * when it opened, and any project a tool call of the agent's changed, created
+ * or removed, each as it was before the agent first touched it.
  */
 export class CheckpointLog {
+  /** The owned projects as they were before the agent touched them. */
   private before: Checkpointed | null = null;
-  /** The state as the agent last left it. A difference from the live state
-   *  is, by elimination, the reader's doing. */
+  /** The owned projects as the agent last left them. A difference from the
+   *  live state is, by elimination, the reader's doing. */
   private agentLeft: Checkpointed | null = null;
+  private owned = new Set<string>();
+  /** Where each owned project stood in the list, so a revert puts it back there. */
+  private places = new Map<string, number>();
   private userEdited = false;
   private toolRunning = false;
+  /** The whole workspace as it was when a tool call began, or failing that when the checkpoint last looked:
+   *  what a tool call changed is found by comparing with it. Never stored. */
+  private preTool: Checkpointed | null = null;
+  private seen: Checkpointed | null = null;
 
   constructor(private readonly read: () => Checkpointed) {}
+
+  /** The owned part of a state, and which project is open when that is one of them. */
+  private part(state: Checkpointed): Checkpointed {
+    return overlay(EMPTY, state, this.owned, { takeActive: state.activeId !== null && this.owned.has(state.activeId), places: this.places });
+  }
+
+  /** Start owning a project, as it is in `state`: the state before the agent touched it. */
+  private own(id: string, state: Checkpointed): void {
+    if (this.owned.has(id) || !this.before) return;
+    const one = new Set([id]);
+    const index = state.scratch.findIndex((project) => project.id === id);
+    if (index >= 0) this.places.set(id, index);
+    this.owned.add(id);
+    this.before = overlay(this.before, state, one, { takeActive: false, places: this.places });
+  }
 
   /** A message was sent. Opens a checkpoint unless one is still open. */
   beginTurn(): void {
     if (this.before) { this.noticeUser(); return; }
-    this.before = snapshot(this.read());
-    this.agentLeft = snapshot(this.before);
+    const live = this.read();
+    this.before = snapshot(EMPTY);
+    this.owned = new Set();
+    this.places = new Map();
+    if (live.activeId !== null) this.own(live.activeId, live);
+    this.before.activeId = live.activeId;
+    this.before.activeFile = live.activeFile;
+    this.agentLeft = this.part(live);
+    this.seen = snapshot(live);
     this.userEdited = false;
   }
 
   /** Called before a tool runs: anything that changed since the last tool
    *  call was not the agent. */
-  beforeTool(): void { this.noticeUser(); this.toolRunning = true; }
+  beforeTool(): void { this.noticeUser(); this.toolRunning = true; this.preTool = this.before ? snapshot(this.read()) : null; }
 
-  /** Called after a tool ran: what it left is the agent's. */
-  afterTool(): void { this.toolRunning = false; if (this.before) this.agentLeft = snapshot(this.read()); }
+  /** Called after a tool ran: what it left is the agent's, and so is every
+   *  project it changed, made or removed. */
+  afterTool(): void {
+    this.toolRunning = false;
+    if (!this.before) return;
+    const live = this.read();
+    const pre = this.preTool ?? this.seen ?? live;
+    this.preTool = null;
+    this.seen = snapshot(live);
+    const was = new Map(pre.scratch.map((project) => [project.id, project]));
+    const now = new Map(live.scratch.map((project) => [project.id, project]));
+    for (const id of new Set([...was.keys(), ...now.keys()])) {
+      const a = was.get(id);
+      const b = now.get(id);
+      if (!a || !b || a.source !== b.source || a.name !== b.name) this.own(id, pre);
+    }
+    this.agentLeft = this.part(live);
+  }
 
   private noticeUser(): void {
     // While a tool runs, a change is taken as the tool's: asking in the middle
     // of one (the panel does, to redraw) must not pin its edit on the reader.
     if (this.toolRunning) return;
-    if (this.before && this.agentLeft && !sameState(this.agentLeft, this.read())) {
+    if (!this.before || !this.agentLeft) return;
+    const live = this.read();
+    // Another project being open is not an edit: the checkpoint waits where it is.
+    if (live.activeId === null || !this.owned.has(live.activeId)) {
+      const elsewhere = this.part(live);
+      elsewhere.activeId = this.agentLeft.activeId;
+      elsewhere.activeFile = this.agentLeft.activeFile;
+      if (!sameState(this.agentLeft, elsewhere)) { this.userEdited = true; this.agentLeft = elsewhere; }
+      return;
+    }
+    const mine = this.part(live);
+    if (!sameState(this.agentLeft, mine)) {
       this.userEdited = true;
       // Fold the reader's edit in, so it is noticed once and the agent's next
       // change is still told apart from it.
-      this.agentLeft = snapshot(this.read());
+      this.agentLeft = mine;
     }
   }
 
-  /** True while there is something to keep or revert. */
-  get open(): boolean { return this.before !== null && !sameState(this.before, this.read()); }
+  /** How the owned projects stand now, with the open project as the checkpoint last knew it when the reader is elsewhere. */
+  private view(): Checkpointed {
+    const live = this.read();
+    const now = this.part(live);
+    if ((live.activeId === null || !this.owned.has(live.activeId)) && this.agentLeft) { now.activeId = this.agentLeft.activeId; now.activeFile = this.agentLeft.activeFile; }
+    return now;
+  }
 
-  /** True when a revert would also discard changes the reader made, during a
-   *  turn or after it. The panel must warn before reverting. */
+  /** True while there is something to keep or revert. */
+  get open(): boolean { return this.before !== null && !sameState(this.before, this.view()); }
+
+  /** True when a revert would also discard changes the reader made to the
+   *  checkpoint's own projects, during a turn or after it. The panel must warn
+   *  before reverting. The reader's work in any other project is never at stake. */
   get userChanged(): boolean {
     if (!this.before) return false;
     this.noticeUser();
     return this.userEdited;
   }
 
-  summary(): CheckpointSummary | null { return this.before ? summarize(this.before, this.read()) : null; }
+  /** The projects this checkpoint would put back, by id. */
+  get projects(): string[] { return [...this.owned]; }
+
+  summary(): CheckpointSummary | null { return this.before ? summarize(this.before, this.view()) : null; }
 
   /** Accept everything since the checkpoint opened. */
-  keep(): void { this.before = null; this.agentLeft = null; this.userEdited = false; }
+  keep(): void { this.before = null; this.agentLeft = null; this.owned = new Set(); this.places = new Map(); this.userEdited = false; this.preTool = null; this.seen = null; }
 
-  /** The state to put back, and the checkpoint is closed. The caller writes
-   *  it with `restoreInto` and reloads the project. */
+  /** The state to put back, and the checkpoint is closed: the live state with
+   *  the checkpoint's own projects as they were, and every other project as
+   *  it is now. The caller writes it with `restoreInto` and reloads the project. */
   revert(): Checkpointed | null {
-    const target = this.before;
+    if (!this.before) return null;
+    const live = this.read();
+    // Where the reader is looking decides whether the open project moves: at
+    // one of the checkpoint's projects, they go back to where it began.
+    const here = live.activeId === null || this.owned.has(live.activeId);
+    const target = overlay(live, this.before, this.owned, { takeActive: here, places: this.places });
     this.keep();
     return target;
+  }
+
+  /** The checkpoint as data, or null when none is open. */
+  store(): StoredCheckpoint | null {
+    if (!this.before || !this.agentLeft) return null;
+    this.noticeUser();
+    return { before: snapshot(this.before), agentLeft: snapshot(this.agentLeft), owned: [...this.owned], places: [...this.places], userEdited: this.userEdited };
+  }
+
+  /** Open the checkpoint a stored chat had. */
+  load(stored: StoredCheckpoint): void {
+    this.before = snapshot(stored.before);
+    this.agentLeft = snapshot(stored.agentLeft);
+    this.owned = new Set(stored.owned);
+    this.places = new Map(stored.places);
+    this.userEdited = stored.userEdited;
+    this.toolRunning = false;
+    this.preTool = null;
+    this.seen = snapshot(this.read());
   }
 }

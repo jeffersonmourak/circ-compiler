@@ -131,7 +131,7 @@ describe('the transport tells a dropped stream from a service that cannot be rea
 
 describe('taking back a message the model never answered', () => {
   const chatWith = (turn: (request: TurnRequest) => TurnEvent[], seed?: string) => {
-    const checkpoint = new CheckpointLog(() => ({ scratch: [], disk: [], active: null }) as never);
+    const checkpoint = new CheckpointLog(() => ({ scratch: [], activeId: null, activeFile: null, sourceImages: {}, moduleFaces: {} }));
     return new AgentChat({ callTool: async () => ({ ok: true, data: {} }), turn: async function* (request) { yield* turn(request); }, tools: pinnedDescriptors(toolDescriptors), checkpoint, confirm: async () => true }, seed ? { seed } : {});
   };
   const blocked: TurnEvent[] = [{ event: 'error', data: { code: 'DAILY_LIMIT', message: 'limit', retryable: false } }];

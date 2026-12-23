@@ -51,6 +51,24 @@ __circAgent.delayNext(4000)                                 // a service that is
 
 Then send a message. Any code of `TurnErrorCode` may be given.
 
+## Where a chat is kept
+
+A chat belongs to the project it is about. Its transcript, its current
+conversation and its open checkpoint are stored under the project's id in an
+IndexedDB database of their own, `circ-agent-chats` (`chat-store.ts`), never in
+the project store. All chats together stay under 2 MiB; `fit` in that file says
+what is dropped first. The checkpoint covers its own project and what the
+agent's tool calls touched, so Revert never reaches the reader's other
+projects (`checkpoint.ts`).
+
+One tab owns a project's chat at a time, by a browser lock named for the
+project (`tab-lock.ts`). A second tab on the same project shows the chat
+read-only until the first lets go.
+
+`__circAgent.configure({ persist: false })` keeps chats in memory only; the eval
+harness sets it so no run reads another's chat. `configure({ showNotes: true })`
+shows each hand-over note, folded, under its divider.
+
 ## What the two repositories share
 
 This repository owns the wire shape of a turn, the agent API version and the

@@ -2062,9 +2062,18 @@ const groups = displayGroups(catalogue, []);
     function shareEntry(): string | undefined {
       return state.tabs.active === rootIndex(state.tabs) ? undefined : activeFile(state.tabs).name;
     }
+    /** Told of a switch to another project: `before` may refuse it and go
+     *  through with it later, `after` hears of it. Nothing sets this in a
+     *  build; a development page's chat panel does. */
+    let projectWatch: { before(id: string, name: string, proceed: () => void): boolean; after(id: string): void } | null = null;
     function loadProject(id: string, opts: { restoreFile?: string | null } = {}) {
       const text = resolveSource(id, catalogue, store.envelope.scratch);
       if (text === null) return false;
+      const switching = store.envelope.activeId !== id;
+      if (switching && projectWatch) {
+        const name = store.envelope.scratch.find((project) => project.id === id)?.name ?? catalogue.find((item) => item.id === id)?.label ?? 'that project';
+        if (!projectWatch.before(id, name, () => { loadProject(id, opts); })) return false;
+      }
       state.tabs = fromSource(text);
       state.tabs = selectTab(state.tabs, entryIndex(state.tabs, opts.restoreFile));
       source.value = toSource(state.tabs);
@@ -2087,6 +2096,7 @@ const groups = displayGroups(catalogue, []);
       renderTree({ keepFocusOn: null });
       renderWorkspace();
       schedule();
+      if (switching) projectWatch?.after(id);
       return true;
     }
 
@@ -7239,6 +7249,7 @@ const groups = displayGroups(catalogue, []);
           selectImages();
           chipFaces.refresh();
         },
+        watch: (hooks: NonNullable<typeof projectWatch>): void => { projectWatch = hooks; },
       };
       (window as unknown as { __circAgentHost?: unknown }).__circAgentHost = agentHost;
       // The loop itself, loaded only here: after the tool registry below is
