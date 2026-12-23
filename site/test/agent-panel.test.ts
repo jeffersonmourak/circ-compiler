@@ -1,6 +1,6 @@
 // The words the chat panel puts in front of the reader.
 import { describe, expect, test } from 'bun:test';
-import { HANDOVER_TEXT, describeChanges, describeConfirmation, describeHandover, describeTool } from '../src/scripts/agent/panel.ts';
+import { HANDOVER_TEXT, KEEPING_TEXT, describeChanges, describeLeaving, describeConfirmation, describeHandover, describeTool } from '../src/scripts/agent/panel.ts';
 
 const none = { projectsAdded: [], projectsRemoved: [], projectsChanged: [], projectSwitched: false, entryChanged: false, preloadsChanged: false, facesChanged: false };
 
@@ -49,5 +49,18 @@ describe('where one chat ends and the next begins', () => {
   test('the divider reads as the boards have no word for it: plainly', () => {
     expect(HANDOVER_TEXT.divider).toBe('Continued in a new chat');
     expect(HANDOVER_TEXT.writing).toBe('Writing notes for a new chat…');
+  });
+});
+
+describe('where a chat is kept, and leaving it', () => {
+  test('the question before a running turn is stopped for a switch names the project', () => {
+    expect(describeLeaving('Counter')).toBe('The agent is still working. Stop it and open Counter?');
+  });
+
+  test('a chat held by another tab, one that could not be stored, and a dropped undo point are each said plainly', () => {
+    expect(KEEPING_TEXT.otherTab).toBe("This project's chat is open in another tab. Use it there, or close that tab to continue here.");
+    expect(KEEPING_TEXT.memory).toBe('This chat could not be stored. It will not survive a reload.');
+    expect(KEEPING_TEXT.checkpointDropped).toBe('The undo point for this project was dropped to make room. The change stands.');
+    expect(KEEPING_TEXT.interrupted.title).toBe('The reply was interrupted.');
   });
 });

@@ -66,6 +66,8 @@ export interface LoopOptions {
   promptLimit?: number;
   /** Text that opens the chat's first message, ahead of what the reader wrote. */
   seed?: string;
+  /** A conversation to go on from: the one a stored chat had when the page was reloaded. */
+  resume?: TurnMessage[];
   /** Called when the chat starts the call that writes its hand-over note. */
   onNote?: () => void;
 }
@@ -151,6 +153,7 @@ export class AgentChat {
   constructor(private readonly deps: LoopDeps, private readonly options: LoopOptions = {}) {
     this.byName = new Map(deps.tools.map((tool) => [tool.name, tool]));
     this.limit = options.promptLimit ?? PROMPT_TOKEN_LIMIT;
+    if (options.resume) this.messages.push(...structuredClone(options.resume));
   }
 
   get busy(): boolean { return this.running; }

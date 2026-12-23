@@ -22,11 +22,11 @@ export class AgentSession {
   private lastEnd: Extract<LoopEvent, { type: 'end' }> | null = null;
   private readonly chatDeps: LoopDeps;
 
-  constructor(private readonly deps: LoopDeps, private readonly options: Pick<LoopOptions, 'handover' | 'promptLimit'> = {}, private readonly onHandover?: (handover: Handover) => void, private readonly onClosing?: () => void) {
+  constructor(private readonly deps: LoopDeps, private readonly options: Pick<LoopOptions, 'handover' | 'promptLimit'> = {}, private readonly onHandover?: (handover: Handover) => void, private readonly onClosing?: () => void, resume?: TurnMessage[]) {
     // A chat's own `end` is held back: one reader message has one end, said
     // here, however many chats it ran through.
     this.chatDeps = { ...deps, emit: (event) => { if (event.type === 'end') this.lastEnd = event; else deps.emit?.(event); } };
-    this.chat = new AgentChat(this.chatDeps, this.chatOptions());
+    this.chat = new AgentChat(this.chatDeps, { ...this.chatOptions(), ...(resume?.length ? { resume } : {}) });
   }
 
   /** A chat tells the session when it starts to write its note. */
