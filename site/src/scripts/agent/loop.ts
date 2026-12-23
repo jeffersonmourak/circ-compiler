@@ -22,6 +22,7 @@ import type { ToolDescriptor } from '../playground-contract.ts';
 import type { CheckpointLog } from './checkpoint.ts';
 import { WORKSPACE_WRITERS, confirmationFor, type Confirmation } from './confirm.ts';
 import { isHostFilled } from './model-tools.ts';
+import { trimForModel } from './trim.ts';
 import {
   MAX_CONVERSATION_BYTES,
   MAX_CONVERSATION_MESSAGES,
@@ -296,6 +297,7 @@ export class AgentChat {
       let outcome: ToolOutcome;
       try { outcome = strip(await this.deps.callTool(call.name, (read?.data ?? filled.data) as Record<string, unknown>)); } catch (thrown) { outcome = failure('TOOL_FAILED', thrown instanceof Error ? thrown.message : 'The tool failed.'); }
       if (read) this.noteRead(read.data as Record<string, unknown>, outcome);
+      outcome = trimForModel(call.name, outcome);
       if (outcome.ok && COMPILE_AFTER.has(call.name)) {
         const check = await this.compileCheck();
         this.emit({ type: 'check', check });
