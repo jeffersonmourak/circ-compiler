@@ -81,5 +81,6 @@ describe('where a chat is kept, and leaving it', () => {
     expect(KEEPING_TEXT.memory).toBe('This chat could not be stored. It will not survive a reload.');
     expect(KEEPING_TEXT.checkpointDropped).toBe('The undo point for this project was dropped to make room. The change stands.');
     expect(KEEPING_TEXT.interrupted.title).toBe('The reply was interrupted.');
+    expect(KEEPING_TEXT.notKept).toBe('The chat you had here could not be kept. This project’s chat is open in another tab, and a project has one chat.');
   });
 });
