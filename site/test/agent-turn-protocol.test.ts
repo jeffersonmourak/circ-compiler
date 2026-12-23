@@ -248,3 +248,18 @@ describe('the hand-over flag', () => {
     expect(request(messages)).toMatchObject({ ok: true, handover: true });
   });
 });
+
+describe('what an error may carry', () => {
+  test('a wait and a reset time travel with the error, and an error without them still decodes', () => {
+    const frame = (data: unknown) => `event: error\ndata: ${JSON.stringify(data)}\n\n`;
+    const limited = { code: 'RATE_LIMITED', message: 'Slow down.', retryable: true, retryAfterSeconds: 18 };
+    const daily = { code: 'DAILY_LIMIT', message: 'Daily limit reached.', retryable: false, resetsAt: '2027-01-01T00:00:00.000Z' };
+    const plain = { code: 'REFUSED', message: 'No.', retryable: false };
+    expect(decodeTurnEvents(frame(limited) + frame(daily) + frame(plain)).events.map((event) => event.data as unknown)).toEqual([limited, daily, plain]);
+  });
+
+  test('every code has a status, the page\'s own STREAM_DROPPED included', () => {
+    expect(TURN_ERROR_STATUS.STREAM_DROPPED).toBe(502);
+    expect(Object.values(TURN_ERROR_STATUS).every((status) => status >= 400 && status < 600)).toBe(true);
+  });
+});
