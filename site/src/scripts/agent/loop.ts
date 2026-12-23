@@ -272,8 +272,10 @@ export class AgentChat {
     for (const name of wanted) {
       const path = STATUS_PATH[name];
       const value = path ? at(status.data, ...path) : undefined;
-      if (typeof value !== 'string' || value.length === 0) return failure('PRECONDITION_UNAVAILABLE', MISSING[name] ?? `The page has no ${name} to supply yet.`);
-      filled[name] = value;
+      if (typeof value === 'string' && value.length > 0) { filled[name] = value; continue; }
+      // A precondition the tool accepts as null states that the thing is absent.
+      if (acceptsNull(descriptor.inputSchema.properties[name])) { filled[name] = null; continue; }
+      return failure('PRECONDITION_UNAVAILABLE', MISSING[name] ?? `The page has no ${name} to supply yet.`);
     }
     return { ok: true, data: filled };
   }
@@ -323,6 +325,10 @@ export class AgentChat {
     if (!check.built && check.errors === 0) check.unavailable = `The compile ended as "${String(state)}" without diagnostics.`;
     return check;
   }
+}
+
+function acceptsNull(schema: unknown): boolean {
+  return isRecord(schema) && Array.isArray(schema.anyOf) && schema.anyOf.some((option) => isRecord(option) && option.type === 'null');
 }
 
 /** The page wraps every result in its own envelope (`apiVersion`, `pageId`); the model needs neither. */
