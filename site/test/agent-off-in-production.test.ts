@@ -6,8 +6,8 @@
 //   2. Nothing of it is in the built site. This reads `dist/` (run
 //      `bun run build` first, as the other build tests need) and fails on any
 //      agent string.
-//   3. No model key is in the tree or the build, and the site cannot import
-//      the code that holds one.
+//   3. No model key is in the tree or the build, and the code that holds one
+//      is in another repository (circ-services), which the site cannot import.
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -72,7 +72,7 @@ describe('the site cannot reach the key', () => {
       if (!/\.(ts|mjs|js|astro)$/.test(path)) continue;
       const source = readFileSync(path, 'utf8');
       expect({ path, sdk: /from\s+['"]@anthropic-ai\//.test(source) }).toEqual({ path, sdk: false });
-      expect({ path, service: /from\s+['"][^'"]*tools\/agent\//.test(source) }).toEqual({ path, service: false });
+      expect({ path, service: /from\s+['"][^'"]*(tools\/agent|circ-services)\//.test(source) }).toEqual({ path, service: false });
       expect({ path, key: source.includes('ANTHROPIC_API_KEY') }).toEqual({ path, key: false });
     }
   });
@@ -82,26 +82,10 @@ describe('the site cannot reach the key', () => {
     for (const name of Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })) expect(name.startsWith('@anthropic-ai/')).toBe(false);
   });
 
-  test('the local service reads its key from the environment and binds to loopback only', () => {
-    const server = readFileSync(resolve(REPO, 'tools/agent/server.ts'), 'utf8');
-    // One file constructs the client, with no arguments: the SDK finds the key itself.
-    const call = readFileSync(resolve(REPO, 'tools/agent/model-call.ts'), 'utf8');
-    expect(call).toContain('new Anthropic()');
-    for (const path of walk(resolve(REPO, 'tools/agent'), (name) => name === 'node_modules' || name === '.runs')) {
-      if (!/\.(ts|mjs)$/.test(path)) continue;
-      const source = readFileSync(path, 'utf8');
-      expect({ path, passesKey: /apiKey\s*:|authToken\s*:/.test(source) }).toEqual({ path, passesKey: false });
-      if (!path.endsWith('model-call.ts')) expect({ path, constructs: source.includes('new Anthropic(') }).toEqual({ path, constructs: false });
-    }
-    expect(server).toContain("hostname: '127.0.0.1'");
-    expect(server).not.toContain('0.0.0.0');
-  });
-
-  test('a key file under tools/agent would be ignored by git', () => {
-    for (const name of ['.env', '.env.local', '.runs/turns.jsonl']) {
-      const out = execFileSync('git', ['check-ignore', '-q', `tools/agent/${name}`], { cwd: REPO, stdio: 'pipe' });
-      expect(out.length).toBe(0);
-    }
+  test('the service that holds the key is not in this repository', () => {
+    // It lives in circ-services, which is private. Nothing here may bring it back.
+    expect(existsSync(resolve(REPO, 'tools/agent'))).toBe(false);
+    expect(tracked().filter((path) => /(^|\/)(turn-handler|model-call)\.ts$/.test(path))).toEqual([]);
   });
 });
 

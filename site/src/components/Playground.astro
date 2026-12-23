@@ -18,7 +18,8 @@ const wasmHref = url('/wasm/libcirc.wasm');
 // disk (scripts/dev-playground.ts). Never true in a build.
 const diskWorkspace = import.meta.env.DEV && !!process.env.CIRC_PLAYGROUND_ROOT;
 // Set by hand for the embedded agent prototype only: the address of the local
-// process that holds the model key (tools/agent). Never true in a build.
+// process that holds the model key (the dev server of the circ-services
+// repository). Never true in a build.
 const agentDev = import.meta.env.DEV && !!process.env.CIRC_AGENT_URL;
 const agentReferenceHref = url('/agent-reference/manifest.json');
 // One call feeds the sidebar rows, the embedded blob and the default pick, so
