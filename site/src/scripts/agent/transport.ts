@@ -1,0 +1,42 @@
+// The loop's connection to the turn service: one POST, one event stream.
+import { decodeTurnEvents, type TurnError, type TurnEvent, type TurnRequest } from './turn-protocol.ts';
+
+const unreachable = (message: string): TurnEvent => ({ event: 'error', data: { code: 'UPSTREAM_UNAVAILABLE', message, retryable: true } });
+
+/** `turn` for `LoopDeps`, against a service at `base` (no trailing slash). */
+export function fetchTurn(base: string, fetcher: typeof fetch = fetch): (request: TurnRequest, signal: AbortSignal) => AsyncIterable<TurnEvent> {
+  return async function* turn(request, signal) {
+    let response: Response;
+    try {
+      response = await fetcher(`${base}/v1/agent/turn`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request), signal });
+    } catch (error) {
+      if (signal.aborted) return;
+      yield unreachable('The agent service could not be reached.');
+      return;
+    }
+    if (!response.ok || !response.body) {
+      let error: TurnError | null = null;
+      try { error = ((await response.json()) as { error?: TurnError }).error ?? null; } catch { /* not JSON */ }
+      yield error && typeof error.code === 'string' ? { event: 'error', data: error } : unreachable(`The agent service answered ${response.status}.`);
+      return;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let rest = '';
+    let finished = false;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const out = decodeTurnEvents(rest + decoder.decode(value, { stream: true }));
+        rest = out.rest;
+        for (const event of out.events) { if (event.event !== 'text') finished = true; yield event; }
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      yield unreachable('The connection to the agent service was lost.');
+      return;
+    }
+    if (!finished && !signal.aborted) yield unreachable('The agent service closed the stream without a reply.');
+  };
+}
