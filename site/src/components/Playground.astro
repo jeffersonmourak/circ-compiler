@@ -17,6 +17,9 @@ const wasmHref = url('/wasm/libcirc.wasm');
 // Set by `bun run playground` only: the dev playground keeps its projects on
 // disk (scripts/dev-playground.ts). Never true in a build.
 const diskWorkspace = import.meta.env.DEV && !!process.env.CIRC_PLAYGROUND_ROOT;
+// Set by hand for the embedded agent prototype only: the address of the local
+// process that holds the model key (tools/agent). Never true in a build.
+const agentDev = import.meta.env.DEV && !!process.env.CIRC_AGENT_URL;
 const agentReferenceHref = url('/agent-reference/manifest.json');
 // One call feeds the sidebar rows, the embedded blob and the default pick, so
 // they cannot drift from each other or from the shipped content.
@@ -30,6 +33,7 @@ const groups = displayGroups(catalogue, []);
   style="--pg-term-h: 36px"
   data-libcirc-wasm={wasmHref}
   data-disk-workspace={diskWorkspace ? 'true' : undefined}
+  data-agent-dev={agentDev ? 'true' : undefined}
   data-supported-versions={supportedVersions.join(',')}
   data-manifest-full-version={manifest.full_version.toString()}
   data-manifest-version={manifest.version}
@@ -689,6 +693,7 @@ const groups = displayGroups(catalogue, []);
   import { SHARE_CAP, decodeShare, decodeShareImages, decodeShareUi, encodeShare, readHash, shareUrl, webStreamsCodec, type ShareImages, type ShareUi } from '../utils/share-link.ts';
   import { generateSillyName } from '../utils/sillyname.ts';
   import { DiskFileSource, diskWorkspace, httpDiskApi } from '../scripts/disk-storage.ts';
+  import { restoreInto, type Checkpointed } from '../scripts/agent/checkpoint.ts';
   import {
     ClockPacer, RateMeter, DEFAULT_HZ,
     clockable, clampHz, formatHz, maxHzFor, nextLevel, parseHz, pickClockPin,
@@ -7179,6 +7184,25 @@ const groups = displayGroups(catalogue, []);
       agentSubText.textContent = lastTool ? `Last request: ${lastTool}` : 'Discovered the tools';
     };
     let agentInstallation: PageApiInstallation | null = null;
+    // The embedded agent prototype's way into the page: read the stored
+    // workspace and put a checkpoint back. Development only; the branch is
+    // dead code in a build and is removed from it.
+    if (import.meta.env.DEV && el.dataset.agentDev === 'true') {
+      (window as unknown as { __circAgentHost?: unknown }).__circAgentHost = {
+        read: (): Checkpointed => store.envelope,
+        restore: (checkpoint: Checkpointed): void => {
+          const switched = store.envelope.activeId !== checkpoint.activeId;
+          store.update((draft) => restoreInto(draft, checkpoint));
+          // Caches built from the stored images and the open project.
+          imageContexts.clear();
+          if (switched) state.circuitFile = null;
+          if (checkpoint.activeId) loadProject(checkpoint.activeId, { restoreFile: checkpoint.activeFile });
+          refreshWorkspaceSnapshot();
+          selectImages();
+          chipFaces.refresh();
+        },
+      };
+    }
     agentInstallation = installPageApi(el, {
       onAgentActivity: (activity) => {
         if (agentActivityTimer !== null) window.clearTimeout(agentActivityTimer);
