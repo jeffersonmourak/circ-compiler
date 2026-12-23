@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { canonical, imageBytes, parseDriveValue, parseHex, validateDrive } from '../src/scripts/playground-simulation.ts';
+import { addressProblem, canonical, imageBytes, parseDriveValue, parseHex, validateDrive, valueProblem } from '../src/scripts/playground-simulation.ts';
 import { SimSession } from '../src/scripts/sim-session.ts';
 import { AND_GATE, evaluateAnd, stubRuntime } from './sim-stub.ts';
 
@@ -69,6 +69,18 @@ describe('simulation scalar and drive validation', () => {
     const long = validateDrive(session, [{ pin: 'a', value: 'z'.repeat(200) }], ['out']);
     expect(!long.ok && long.message).toContain(`"${'z'.repeat(44)}...`);
     expect(runtime.calls).toEqual([]);
+  });
+
+  test('a_memory_value_and_address_are_refused_in_words', () => {
+    const format = 'Write a value as decimal (5), binary (0b101) or hexadecimal (0x5).';
+    // An 8-bit memory of 16 words, as the refused pokes in the eval runs addressed it.
+    for (const good of ['5', '0x5', '0b101', '15', '0xF']) expect(addressProblem('table', 4, good)).toBeNull();
+    for (const good of ['165', '0xA5', '0xa5', '0b10100101', '255']) expect(valueProblem('Memory table', 8, 'value', good)).toBeNull();
+    expect(addressProblem('table', 4, '16')).toBe(`Memory table has 16 words, at addresses 0 to 15 (0xf); the address "16" is outside it. ${format}`);
+    expect(addressProblem('table', 4, 'five')).toBe(`Memory table: the address "five" is not a number. ${format}`);
+    expect(addressProblem('table', 4, 5)).toBe(`Memory table: the address 5 must be a string. ${format}`);
+    expect(valueProblem('Memory table', 8, 'value', '256')).toBe(`Memory table is 8 bits wide and takes 0 to 255 (0xff); the value "256" does not fit. ${format}`);
+    expect(valueProblem('Memory table', 8, 'defined', '0x1FF')).toBe(`Memory table is 8 bits wide and takes 0 to 255 (0xff); the defined "0x1FF" does not fit. ${format}`);
   });
 
   test('drive_settles_assignments_in_order', async () => {

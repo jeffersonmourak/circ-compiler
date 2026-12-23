@@ -1,3 +1,4 @@
+import { matchesSchema, schemaProblem } from './schema-problem.ts';
 import {
   AGENT_API_VERSION,
   MAX_AGENT_INPUT_BYTES,
@@ -39,36 +40,6 @@ function plainJson(value: unknown, seen = new Set<object>()): boolean {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
-}
-
-function matchesSchema(schema: unknown, value: unknown): boolean {
-  if (!isPlainObject(schema)) return false;
-  if (Array.isArray(schema.anyOf)) return schema.anyOf.some((option) => matchesSchema(option, value));
-  if (Array.isArray(schema.oneOf)) return schema.oneOf.filter((option) => matchesSchema(option, value)).length === 1;
-  if ('const' in schema && value !== schema.const) return false;
-  switch (schema.type) {
-    case undefined: return 'const' in schema;
-    case 'null': return value === null;
-    case 'string': return typeof value === 'string';
-    case 'number': return typeof value === 'number' && Number.isFinite(value);
-    case 'boolean': return typeof value === 'boolean';
-    case 'array': {
-      if (!Array.isArray(value)) return false;
-      if (typeof schema.minItems === 'number' && value.length < schema.minItems) return false;
-      if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) return false;
-      return !('items' in schema) || value.every((item) => matchesSchema(schema.items, item));
-    }
-    case 'object': {
-      if (!isPlainObject(value)) return false;
-      const properties = isPlainObject(schema.properties) ? schema.properties : null;
-      const required = Array.isArray(schema.required) ? schema.required : [];
-      if (required.some((key) => typeof key !== 'string' || !(key in value))) return false;
-      if (!properties) return true;
-      if (schema.additionalProperties === false && Object.keys(value).some((key) => !(key in properties))) return false;
-      return Object.entries(value).every(([key, item]) => matchesSchema(properties[key], item));
-    }
-    default: return false;
-  }
 }
 
 function copy<T>(value: T): T {
@@ -148,7 +119,8 @@ export class AgentToolRegistry {
       if (!tool) return this.error('UNKNOWN_TOOL', `Unknown tool: ${text(name, 'unknown')}.`);
       if (plainJson(input) && bytes(input) > MAX_AGENT_INPUT_BYTES) return this.error('INPUT_TOO_LARGE', 'The tool input exceeds the 128 KiB JSON limit.');
       if (!this.validInput(tool.descriptor, input)) {
-        return this.error('INVALID_ARGUMENT', 'The tool input does not match its schema.');
+        // Say where and why, so a caller need not guess what the schema wanted.
+        return this.error('INVALID_ARGUMENT', `The tool input does not match its schema. ${schemaProblem(tool.descriptor.inputSchema, input) ?? ''}`.trim());
       }
       try {
         const result = await tool.handler(input);

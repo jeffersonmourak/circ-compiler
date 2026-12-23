@@ -13,7 +13,8 @@ export function parseHex(value: unknown, width?: number): bigint | null {
 
 /** How a driven value may be written. Results are always canonical hex. */
 export const DRIVE_VALUE = /^(?:0x[0-9a-f]+|0b[01]+|[0-9]+)$/i;
-const DRIVE_FORMAT = 'Write a value as decimal (5), binary (0b101) or hexadecimal (0x5).';
+/** How a number is written, said in every refusal of one. */
+export const VALUE_FORMAT = 'Write a value as decimal (5), binary (0b101) or hexadecimal (0x5).';
 
 /** A value to drive a pin with: decimal, `0b` binary or `0x` hexadecimal text.
  *  Null for anything else. The width is checked by the caller, which knows the pin. */
@@ -23,18 +24,30 @@ export function parseDriveValue(value: unknown): bigint | null {
 }
 
 /** The value as it arrived, for a refusal to repeat: quoted, and cut short if long. */
-function received(value: unknown): string {
+export function received(value: unknown): string {
   const text = JSON.stringify(value) ?? String(value);
   return text.length > 48 ? `${text.slice(0, 45)}...` : text;
 }
 
-/** Why a driven value was refused, or null when it is good: says what was
- *  received and how a value is written. `field` is `value` or `defined`. */
-function driveValueProblem(pin: { name: string; width: number }, field: 'value' | 'defined', raw: unknown, parsed: bigint | null): string | null {
-  if (typeof raw !== 'string') return `Pin ${pin.name}: the ${field} ${received(raw)} must be a string. ${DRIVE_FORMAT}`;
-  if (parsed === null) return `Pin ${pin.name}: the ${field} ${received(raw)} is not a number. ${DRIVE_FORMAT}`;
-  const mask = widthMask(pin.width);
-  if (parsed > mask) return `Pin ${pin.name} is ${pin.width} bit${pin.width === 1 ? '' : 's'} wide and takes 0 to ${mask} (0x${mask.toString(16)}); the ${field} ${received(raw)} does not fit. ${DRIVE_FORMAT}`;
+/** Why `raw` is not a number that fits `width` bits, or null when it is: says
+ *  what was received and how a value is written. `subject` opens the sentence
+ *  ("Pin a", "Memory table"); `field` names the argument ("value", "defined"). */
+export function valueProblem(subject: string, width: number, field: string, raw: unknown): string | null {
+  if (typeof raw !== 'string') return `${subject}: the ${field} ${received(raw)} must be a string. ${VALUE_FORMAT}`;
+  const parsed = parseDriveValue(raw);
+  if (parsed === null) return `${subject}: the ${field} ${received(raw)} is not a number. ${VALUE_FORMAT}`;
+  const mask = widthMask(width);
+  if (parsed > mask) return `${subject} is ${width} bit${width === 1 ? '' : 's'} wide and takes 0 to ${mask} (0x${mask.toString(16)}); the ${field} ${received(raw)} does not fit. ${VALUE_FORMAT}`;
+  return null;
+}
+
+/** Why `raw` is not an address of a memory with `addrWidth` address bits, or null when it is. */
+export function addressProblem(memory: string, addrWidth: number, raw: unknown): string | null {
+  if (typeof raw !== 'string') return `Memory ${memory}: the address ${received(raw)} must be a string. ${VALUE_FORMAT}`;
+  const parsed = parseDriveValue(raw);
+  if (parsed === null) return `Memory ${memory}: the address ${received(raw)} is not a number. ${VALUE_FORMAT}`;
+  const words = 1n << BigInt(addrWidth);
+  if (parsed >= words) return `Memory ${memory} has ${words} words, at addresses 0 to ${words - 1n} (0x${(words - 1n).toString(16)}); the address ${received(raw)} is outside it. ${VALUE_FORMAT}`;
   return null;
 }
 
@@ -70,7 +83,7 @@ export function validateDrive(session: SimSession, assignments: readonly { pin: 
     if (!pin) return { ok: false as const, failure: { ok: false, code: output ? 'E_NOTIN' as SimError : 'E_NOPIN' as SimError, arg: assignment.pin } };
     const value = parseDriveValue(assignment.value);
     const defined = assignment.defined === undefined ? undefined : parseDriveValue(assignment.defined);
-    const problem = driveValueProblem(pin, 'value', assignment.value, value) ?? (assignment.defined === undefined ? null : driveValueProblem(pin, 'defined', assignment.defined, defined ?? null));
+    const problem = valueProblem(`Pin ${pin.name}`, pin.width, 'value', assignment.value) ?? (assignment.defined === undefined ? null : valueProblem(`Pin ${pin.name}`, pin.width, 'defined', assignment.defined));
     if (problem !== null) return { ok: false as const, message: problem, failure: { ok: false, code: 'E_WIDTH' as SimError, arg: assignment.pin } };
     resolved.push({ pin: pin.name, value: value!, defined: defined ?? undefined });
   }

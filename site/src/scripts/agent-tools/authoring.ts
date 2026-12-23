@@ -14,17 +14,18 @@ const projectFiles = {
 } as const;
 const textEdit = {
   type: 'object',
-  description: 'Replace the half-open range [from, to) of the file as it was before this operation with text. Offsets count UTF-16 code units. An edit operation needs at least one range, in ascending order and not overlapping.',
+  description: 'Replace the half-open range [from, to) of the file as it was before this operation with text. Offsets count UTF-16 code units. An edit operation needs at least one range, in ascending order and not overlapping. An offset past the end of the file means the end of the file.',
   properties: { from: { type: 'number' }, to: { type: 'number' }, text: { type: 'string' } },
   required: ['from', 'to', 'text'],
   additionalProperties: false,
 } as const;
 const fileOperations = {
   type: 'array',
-  description: 'Applied in order, all or nothing. Each item is one of the four kinds.',
+  description: 'An array of operation objects, applied in order, all or nothing. Each item is one of the five kinds: edit, replace, create, rename, delete.',
   items: {
     oneOf: [
       { type: 'object', description: 'Edit ranges of an existing file.', properties: { kind: { const: 'edit' }, name: fileName, edits: { type: 'array', items: textEdit } }, required: ['kind', 'name', 'edits'], additionalProperties: false },
+      { type: 'object', description: 'Replace the whole text of an existing file with body. Use this to rewrite a file; it needs no offsets.', properties: { kind: { const: 'replace' }, name: fileName, body: { type: 'string', description: 'The whole new text of the file.' } }, required: ['kind', 'name', 'body'], additionalProperties: false },
       { type: 'object', description: 'Create a file. Without body it gets a starter body. before names the file it is placed in front of; null appends it as the last file; left out, it goes in front of the last file.', properties: { kind: { const: 'create' }, name: fileName, body: { type: 'string' }, before: { anyOf: [fileName, { type: 'null' }] } }, required: ['kind', 'name'], additionalProperties: false },
       { type: 'object', description: 'Rename a file; imports of it are not rewritten.', properties: { kind: { const: 'rename' }, name: fileName, newName: fileName }, required: ['kind', 'name', 'newName'], additionalProperties: false },
       { type: 'object', description: 'Delete a file.', properties: { kind: { const: 'delete' }, name: fileName }, required: ['kind', 'name'], additionalProperties: false },

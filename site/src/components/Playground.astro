@@ -655,7 +655,7 @@ const groups = displayGroups(catalogue, []);
    import { copyFaces, decodeShareFaces, dropFaces, moveFace } from '../utils/module-faces.ts';
    import { showShareRefusal } from '../scripts/share-refusal.ts';
   import { ChipFaces } from '../scripts/chip-faces.ts';
-   import { canonical, imageBytes, memoryShape, pinValue, parseHex, signal, validateDrive } from '../scripts/playground-simulation.ts';
+   import { addressProblem, canonical, imageBytes, memoryShape, parseDriveValue, pinValue, parseHex, signal, validateDrive, valueProblem } from '../scripts/playground-simulation.ts';
     import { VerificationResults, executeVerification, validateVerification } from '../scripts/playground-verification.ts';
     import { SchematicResults, TruthResults, schematicDimensions } from '../scripts/playground-inspection.ts';
     import { decodeTopology } from '../scripts/playground-topology.ts';
@@ -6914,9 +6914,11 @@ const groups = displayGroups(catalogue, []);
       if (input.expectedSessionId !== sim.id) return simulationError('SESSION_CONFLICT', 'The simulation session changed; reread it.');
       const mem = sim.session.mems.find((item) => item.name === input.memory);
       if (!mem) return sourceMemory(activeFile(state.tabs).name, input.memory) ? simulationError('MEMORY_NOT_ROOT', 'That memory is not a root live memory.') : simulationError('SIMULATION_REFUSED', 'Simulation refused the memory name.', false, { simCode: 'E_NOMEM', arg: String(input.memory) });
-      const start = input.start === undefined ? 0n : parseHex(input.start);
+      const startProblem = input.start === undefined ? null : addressProblem(mem.name, mem.addrWidth, input.start);
+      if (startProblem !== null) return simulationError('INVALID_ARGUMENT', startProblem.replace('the address', 'the start'));
+      const start = input.start === undefined ? 0n : parseDriveValue(input.start)!;
       const count = input.count ?? 64;
-      if (start === null || !Number.isSafeInteger(count) || count < 1 || count > 256) return simulationError('INVALID_ARGUMENT', 'Memory start or count is invalid.');
+      if (!Number.isSafeInteger(count) || count < 1 || count > 256) return simulationError('INVALID_ARGUMENT', `Memory count must be a whole number from 1 to 256; received ${JSON.stringify(input.count)}.`);
       const page = sim.session.dumpMem(mem.name, start, BigInt(count));
       if (!page.ok) return simulationError('SIMULATION_REFUSED', 'Simulation refused the memory read.', false, { simCode: page.code, arg: page.arg });
       const ref = currentSimulationRef(); if (!ref) return simulationError('SESSION_CONFLICT', 'The session changed while reading.');
@@ -6929,7 +6931,7 @@ const groups = displayGroups(catalogue, []);
       if (!mem) return simulationError('SIMULATION_REFUSED', 'Simulation refused the memory name.', false, { simCode: 'E_NOMEM', arg: input.memory });
       let result: any; let words: number | null = null;
       if (!input.action || typeof input.action !== 'object') return simulationError('INVALID_ARGUMENT', 'Memory action is invalid.');
-      if (input.action.kind === 'poke') { const address = parseHex(input.action.address); const value = parseHex(input.action.value, mem.width); const defined = input.action.defined === undefined ? undefined : parseHex(input.action.defined, mem.width); if (address === null || value === null || (input.action.defined !== undefined && defined === null)) return simulationError('INVALID_ARGUMENT', 'Memory poke is invalid.'); result = session.poke(mem.name, address, value, defined ?? undefined); }
+      if (input.action.kind === 'poke') { const problem = addressProblem(mem.name, mem.addrWidth, input.action.address) ?? valueProblem(`Memory ${mem.name}`, mem.width, 'value', input.action.value) ?? (input.action.defined === undefined ? null : valueProblem(`Memory ${mem.name}`, mem.width, 'defined', input.action.defined)); if (problem !== null) return simulationError('INVALID_ARGUMENT', problem); result = session.poke(mem.name, parseDriveValue(input.action.address)!, parseDriveValue(input.action.value)!, input.action.defined === undefined ? undefined : parseDriveValue(input.action.defined)!); }
       else if (input.action.kind === 'clear') result = session.clear(mem.name);
       else if (input.action.kind === 'load') { const bytes = imageBytes(input.action.hex, mem); if (!bytes.ok) return simulationError('INVALID_ARGUMENT', bytes.message); result = session.loadImage(mem.name, bytes.bytes); if (result.ok) words = result.words; }
       else return simulationError('INVALID_ARGUMENT', 'Memory action is invalid.');
