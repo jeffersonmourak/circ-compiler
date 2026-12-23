@@ -27,10 +27,10 @@ export const readProjectDescriptor: ToolDescriptor = {
 
 export const readFileDescriptor: ToolDescriptor = {
   name: 'circ_read_file',
-  description: 'Read an exact bounded UTF-16 source chunk without selecting a file or compiling. A long file comes in chunks: read on from nextOffset until eof. Every chunk returns sourceRevision; a read from an offset must pass the first chunk\'s as expectedSourceRevision, and is refused if the source changed in between.',
+  description: 'Read an exact bounded UTF-16 source chunk without selecting a file or compiling. One call returns up to 8192 characters, which holds most files whole; a longer file comes in chunks: read on from nextOffset until eof. Every chunk returns sourceRevision; a read from an offset must pass the first chunk\'s as expectedSourceRevision, and is refused if the source changed in between.',
   inputSchema: {
     type: 'object',
-    properties: { projectId: { type: 'string' }, name: { type: 'string' }, expectedSourceRevision: { type: 'string' }, offset: { type: 'number' }, maxCodeUnits: { type: 'number' } },
+    properties: { projectId: { type: 'string' }, name: { type: 'string' }, expectedSourceRevision: { type: 'string' }, offset: { type: 'number', description: 'Where to start, in characters. Default 0. Use the nextOffset of the chunk before.' }, maxCodeUnits: { type: 'number', description: 'How many characters to return, a whole number from 2 to 8192. Default 8192, which is also the most: leave it out.' } },
     required: ['name'], additionalProperties: false,
   },
   readOnly: true,

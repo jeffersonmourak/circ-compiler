@@ -55,6 +55,7 @@ Page, project, source, target, artifact, image, session, operation, result, curs
 Project/files/entry/settings/source preloads use the documented local-storage envelope when persistence succeeds. Sessions, live pins/RAM, highlights, operations, result stores, and page IDs are memory-only. Storage failure is reported as `memory_only` or refusal; never modify local storage behind the app to manufacture a pass.
 
 - Tool input is limited to 128 KiB; result envelopes are limited to 32 KiB.
+- `circ_read_file` returns up to 8,192 characters a call, by default and at most; a longer file is read on from `nextOffset`.
 - Source and stores have their published caps; text/topology/diagnostic/Truth/verification results page with provenance-bound cursors.
 - Full topology is limited to a 4 MiB section, 32,768 components, and 65,536 connections.
 - Truth refuses RAM and projected work above 4,096 rows; filtered Truth requires its documented live-session scope.

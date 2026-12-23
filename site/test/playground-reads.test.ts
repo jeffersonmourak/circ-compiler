@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { listProjects, readFile, readProject, type WorkspaceSnapshot } from '../src/scripts/playground-reads.ts';
+import { DEFAULT_CHUNK_SIZE, MAX_CHUNK_SIZE, listProjects, readFile, readProject, type WorkspaceSnapshot } from '../src/scripts/playground-reads.ts';
 
 function snapshot(source = 'a\n😀b'): WorkspaceSnapshot {
   return {
@@ -58,5 +58,29 @@ describe('playground reads', () => {
     changed.projects[0].version.revision = 'project-2';
     expect(readProject(changed, { cursor: first.value.nextCursor! })).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
     expect(readFile(snapshot(), { name: 'main.circ', offset: 3, expectedSourceRevision: 'source-1' })).toMatchObject({ ok: false, code: 'INVALID_RANGE' });
+  });
+
+  test('one read returns up to 8,192 characters, and a refusal of a larger page says so', () => {
+    const long = `${'// line\n'.repeat(1100)}`; // 8,800 characters
+    const workspace = snapshot(long);
+    const first = readFile(workspace, { name: 'main.circ' });
+    expect(DEFAULT_CHUNK_SIZE).toBe(8192);
+    expect(MAX_CHUNK_SIZE).toBe(8192);
+    expect(first).toMatchObject({ ok: true, value: { endOffset: 8192, nextOffset: 8192, eof: false, totalCodeUnits: 8800 } });
+    // The SAP-1's largest file, 5,163 characters, now comes in one read.
+    expect(readFile(snapshot('x'.repeat(5163)), { name: 'main.circ' })).toMatchObject({ ok: true, value: { eof: true, nextOffset: null } });
+    expect(readFile(workspace, { name: 'main.circ', maxCodeUnits: 16384 })).toEqual({ ok: false, code: 'INVALID_RANGE', message: 'maxCodeUnits must be a whole number from 2 to 8192; received 16384. Leave it out to read 8192 characters, and read a longer file on from nextOffset.' });
+    expect(readFile(workspace, { name: 'main.circ', offset: 9000, expectedSourceRevision: 'source-1' })).toMatchObject({ ok: false, code: 'INVALID_RANGE', message: 'offset 9000 is past the end of the file, which is 8800 characters long.' });
+  });
+
+  test('a page that JSON would swell past the result cap comes back shorter, and reads on', () => {
+    const workspace = snapshot('\u0001'.repeat(8192));
+    const first = readFile(workspace, { name: 'main.circ' });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.value.endOffset).toBeLessThan(8192);
+    expect(new TextEncoder().encode(JSON.stringify(first.value)).byteLength).toBeLessThan(32 * 1024);
+    expect(first.value.nextOffset).toBe(first.value.endOffset);
+    expect(readFile(workspace, { name: 'main.circ', offset: first.value.endOffset, expectedSourceRevision: 'source-1' })).toMatchObject({ ok: true, value: { eof: true } });
   });
 });
