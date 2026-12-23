@@ -37,6 +37,20 @@ Without `CIRC_AGENT_URL`, or in any `astro build`, the page has no agent.
 When the agent work is in a git worktree and not in `../circ-compiler`, tell
 circ-services where it is: `export CIRC_COMPILER_DIR=<the worktree>`.
 
+## Seeing a blocked or connection state
+
+The words of each state are in `states.ts`. To see one in the panel, make the
+next call fail from the browser console; no service is needed for it:
+
+```js
+__circAgent.failNext('DAILY_LIMIT', { resetsAt: '2027-01-01T00:00:00Z' })
+__circAgent.failNext('RATE_LIMITED', { retryAfterSeconds: 18 })
+__circAgent.failNext('STREAM_DROPPED', { after: 'text' })   // after some text has streamed
+__circAgent.delayNext(4000)                                 // a service that is waking
+```
+
+Then send a message. Any code of `TurnErrorCode` may be given.
+
 ## What the two repositories share
 
 This repository owns the wire shape of a turn, the agent API version and the

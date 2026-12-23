@@ -65,6 +65,9 @@ export class AgentSession {
     return this.finish(await this.chat.retry(signal));
   }
 
+  /** Take back the last message, if the model never answered it; see `AgentChat.withdraw`. */
+  withdraw(): boolean { return !this.busy && this.chat.withdraw(); }
+
   /** End the current chat now or on its next model call; see `AgentChat.close`. */
   close(when: 'now' | 'next_call' | 'after_change'): void { this.chat.close(when); }
 
