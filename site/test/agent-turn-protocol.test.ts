@@ -221,3 +221,30 @@ describe('the closing flag', () => {
     expect(validateTurnRequest({ apiVersion: AGENT_API_VERSION, messages, model: 'x' }, names)).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
   });
 });
+
+describe('the hand-over flag', () => {
+  const names = new Set(['circ_get_status']);
+  const said = { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] };
+  const asked = { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'circ_get_status', input: {} }] };
+  const hi = { role: 'user', content: [{ type: 'text', text: 'Hi.' }] };
+  const request = (messages: unknown[], extra: Record<string, unknown> = { handover: true }) => validateTurnRequest({ apiVersion: AGENT_API_VERSION, messages, ...extra }, names);
+
+  test('asks for a call without tools, after the reader or after the model', () => {
+    expect(request([hi])).toMatchObject({ ok: true, closing: true, handover: true });
+    expect(request([hi, said])).toMatchObject({ ok: true, closing: true, handover: true });
+    expect(request([hi], {})).toMatchObject({ ok: true, closing: false, handover: false });
+  });
+
+  test('without it a conversation still ends with the user, and with it tool calls must be answered', () => {
+    expect(request([hi, said], {})).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+    expect(request([hi, asked])).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+    expect(request([hi], { handover: false })).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+  });
+
+  test('is not held to the tool rounds, since it runs no tool', () => {
+    const messages: unknown[] = [hi];
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) messages.push({ role: 'assistant', content: [{ type: 'tool_use', id: `t${round}`, name: 'circ_get_status', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${round}`, content: '{}' }] });
+    expect(request(messages, {})).toMatchObject({ ok: false, error: { code: 'TOOL_ROUND_CAP' } });
+    expect(request(messages)).toMatchObject({ ok: true, handover: true });
+  });
+});
