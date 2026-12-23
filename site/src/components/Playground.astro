@@ -106,8 +106,9 @@ const groups = displayGroups(catalogue, []);
         <span>Download .wasm</span>
         <span class="pg-rail-meta pg-more-size"></span>
       </button>
-      {/* Wide only, and only while the source column is away: the way back. */}
-      <button type="button" class="pg-rail-btn pg-code-show" aria-label="Show the code" title="Show the code (Ctrl+\ or ⌘\)" aria-controls="pg-pane-editor" aria-expanded="false" hidden>
+      {/* The source is a panel like the others. Wide only: stacked, the
+          code is a region of its own with a tab. */}
+      <button type="button" class="pg-rail-btn pg-code-show" data-side="code" title="Code (Ctrl+\ or ⌘\)" aria-pressed="true" aria-controls="pg-pane-editor">
         <svg class="pg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" set:html={ICONS.code} />
         <span>Code</span>
       </button>
@@ -254,6 +255,8 @@ const groups = displayGroups(catalogue, []);
           </fieldset>
         </div>
       </section>
+      {/* The open panel's width: Library, Agent and Settings share one. */}
+      <div class="pg-side-splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the side panel" aria-controls="pg-side"></div>
     </aside>
     <section class="pg-editor" id="pg-pane-editor">
       {/* The file strip (design file: 36px, the open file underlined in the
@@ -714,6 +717,7 @@ const groups = displayGroups(catalogue, []);
     PANEL_TABS,
     type PanelTab,
     type SidePanel,
+    MIN_SIDE_WIDTH,
   } from '../utils/playground-store.ts';
   import {
     ANALYZE_DEBOUNCE_MS,
@@ -1166,6 +1170,8 @@ const groups = displayGroups(catalogue, []);
       onRegion: null as null | ((region: string) => void),
       /** The rail's panel opened or closed: the dividers re-clamp. */
       onSideChange: null as null | (() => void),
+      setSide: null as null | ((next: SidePanel | null, opts?: { persist?: boolean; focus?: boolean }) => void),
+      side: null as null | (() => SidePanel | null),
       /** The Bench's Clock section; set once the clock is declared. */
       clockOpen: null as null | (() => boolean),
       setClockOpen: null as null | ((open: boolean) => void),
@@ -1423,21 +1429,16 @@ const groups = displayGroups(catalogue, []);
      *  room. Wide layout only: a phone reaches the code by its own tab, so
      *  the stylesheet ignores this there. */
     function setCodeHidden(hidden: boolean, opts: { persist?: boolean; focus?: boolean } = {}) {
-      el.dataset.code = hidden ? 'hidden' : 'shown';
-      codeHide.setAttribute('aria-expanded', String(!hidden));
-      codeShow.setAttribute('aria-expanded', String(!hidden));
-      codeShow.hidden = !hidden;
-      if (opts.persist !== false) store.update((draft) => { draft.layout.sourceHidden = hidden; });
-      if (opts.focus !== false) (hidden ? codeShow : codeHide).focus();
+      if (hidden) { if (hooks.side?.() === 'code') hooks.setSide?.(null, opts); }
+      else hooks.setSide?.('code', opts);
     }
     codeHide.addEventListener('click', () => setCodeHidden(true));
-    codeShow.addEventListener('click', () => setCodeHidden(false));
     // Ctrl+\ or ⌘\ from anywhere on the page, the editor included.
     document.addEventListener('keydown', (e) => {
       if (e.key !== '\\' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
       if (window.matchMedia('(max-width: 800px)').matches) return;
       e.preventDefault();
-      setCodeHidden(el.dataset.code !== 'hidden');
+      setCodeHidden(hooks.side?.() === 'code');
     });
     benchShow.addEventListener('click', () => setBenchHidden(false));
     const benchFlags = {
@@ -2883,29 +2884,39 @@ const groups = displayGroups(catalogue, []);
     // opening a project from it closes it again, so the editor has its room
     // back, and Escape inside any panel closes it and gives the focus back
     // to what opened it.
-    let side: SidePanel | null = null;
+    // The source is one of the panels. It keeps its own column and its own
+    // width, so the bottom panel stays under it; the others share the aside.
+    // Stacked, the code is a region with a tab, never away: closing a panel
+    // there lands on it.
+    let side: SidePanel | null = 'code';
+    let sideBeforeLibrary: SidePanel | null = 'code';
     function setSide(next: SidePanel | null, opts: { persist?: boolean; focus?: boolean } = {}) {
+      if (next === null && narrow.matches) next = 'code';
       if (next === side) return;
       const was = side;
+      if (next === 'library') sideBeforeLibrary = was;
       side = next;
-      sideEl.hidden = next === null;
+      sideEl.hidden = next === null || next === 'code';
+      el.dataset.code = next === 'code' ? 'shown' : 'hidden';
+      codeHide.setAttribute('aria-expanded', String(next === 'code'));
       for (const p of sidePanels) p.hidden = p.dataset.sidePanel !== next;
       for (const b of railButtons) b.setAttribute('aria-pressed', String(b.dataset.side === next));
       crumb.setAttribute('aria-expanded', String(next === 'library'));
       crumbChevron.innerHTML = iconMarkup(next === 'library' ? 'chevronUp' : 'chevronDown');
       crumbChevron.dataset.open = String(next === 'library');
-      if (opts.persist !== false) store.update((draft) => { draft.side = next; });
+      if (opts.persist !== false) store.update((draft) => { draft.side = next; draft.layout.sourceHidden = next !== 'code'; });
       if (was === 'library') { query = ''; switchQuery.value = ''; }
       if (was === 'library' || next === 'library') renderTree();
       hooks.onSideChange?.();
       if (next === 'agent') void renderAgentPreview();
       // Stacked, the panel is a region of its own: it shows when it opens,
       // and the code comes back when it closes.
-      if (narrow.matches && next !== null && el.dataset.mtab !== 'library') showRegion('library');
-      if (narrow.matches && next === null && el.dataset.mtab === 'library') showRegion('code');
+      if (narrow.matches && next !== 'code' && el.dataset.mtab !== 'library') showRegion('library');
+      if (narrow.matches && next === 'code' && el.dataset.mtab === 'library') showRegion('code');
       if (opts.focus === false) return;
       if (next === null) (was === 'library' ? crumb : railButtons.find((b) => b.dataset.side === was))?.focus();
       else if (next === 'library') { switchQuery.focus(); switchQuery.select(); }
+      else if (next === 'code') codeHide.focus();
       else sidePanels.find((p) => p.dataset.sidePanel === next)?.focus();
     }
     for (const b of el.querySelectorAll<HTMLButtonElement>('.pg-side-close')) {
@@ -2930,7 +2941,11 @@ const groups = displayGroups(catalogue, []);
       switchQuery.focus();
       switchQuery.select();
     }
-    function closeSwitcher(opts: { focus?: boolean } = {}) { if (side === 'library') setSide(null, opts); }
+    // The Library gives the slot back to what it took it from: picking a
+    // project lands on the code again when the code was what was open.
+    function closeSwitcher(opts: { focus?: boolean } = {}) { if (side === 'library') setSide(sideBeforeLibrary === 'library' ? null : sideBeforeLibrary, opts); }
+    hooks.setSide = setSide;
+    hooks.side = () => side;
     for (const b of railButtons) {
       b.addEventListener('click', () => {
         // Stacked, the rail is the More sheet: a row opens its panel and the
@@ -2952,8 +2967,8 @@ const groups = displayGroups(catalogue, []);
       delete el.dataset.msheet;
       el.dataset.mtab = region;
       for (const b of regionTabs) b.setAttribute('aria-pressed', String(b.dataset.mtab === region));
-      if (region === 'library' && side === null) setSide('library', { persist: false, focus: false });
-      if (region !== 'library' && side !== null && narrow.matches) setSide(null, { persist: false, focus: false });
+      if (region === 'library' && (side === null || side === 'code')) setSide('library', { persist: false, focus: false });
+      if (region !== 'library' && side !== 'code' && narrow.matches) setSide('code', { persist: false, focus: false });
       hooks.onRegion?.(region);
     }
     const moreSize = el.querySelector<HTMLElement>('.pg-more-size')!;
@@ -4175,7 +4190,6 @@ const groups = displayGroups(catalogue, []);
       setDataOpen(store.envelope.dataOpen, { persist: false, focus: false });
       for (const id of store.envelope.bench.collapsed) setBenchFolded(id, true, { persist: false });
       if (store.envelope.bench.hidden) setBenchHidden(true, { persist: false, focus: false });
-      if (store.envelope.layout.sourceHidden) setCodeHidden(true, { persist: false, focus: false });
       // After the rest of this script has run: the Clock panel is declared
       // below, and a link with no source reaches here without an await.
       if (restorePanels && intent.ui !== undefined) { const panels = intent.ui; queueMicrotask(() => hooks.restoreShareUi?.(panels)); }
@@ -4248,13 +4262,35 @@ const groups = displayGroups(catalogue, []);
       onCommit: (px) => store.update((draft) => { draft.layout.benchWidth = px; }),
     });
 
+    // The open panel's width, the envelope's `layout.sideWidth`: the Library,
+    // the Agent and Settings share it. The stage is what gives.
+    const sideSeparator = el.querySelector<HTMLElement>('.pg-side-splitter')!;
+    const sideSplitter = createSplitter({
+      container: body,
+      separator: sideSeparator,
+      unit: 'px',
+      property: '--pg-side-w',
+      initial: store.envelope.layout.sideWidth,
+      minPx: MIN_SIDE_WIDTH,
+      maxReservePx: 320,
+      stepPx: 16,
+      coarseStepPx: 64,
+      labels: ['panel', 'canvas'],
+      measure: () => {
+        const from = sideEl.getBoundingClientRect().left;
+        return { start: from, size: Math.max(0, outputPane.getBoundingClientRect().right - from) };
+      },
+      onCommit: (px) => store.update((draft) => { draft.layout.sideWidth = px; }),
+    });
+
     const applyBreakpoint = () => {
-      separator.hidden = benchSeparator.hidden = narrow.matches;
+      separator.hidden = benchSeparator.hidden = sideSeparator.hidden = narrow.matches;
       splitter.refresh();
+      sideSplitter.refresh();
       benchSplitter.refresh();
     };
     narrow.addEventListener('change', applyBreakpoint);
-    hooks.onSideChange = () => { splitter.refresh(); benchSplitter.refresh(); };
+    hooks.onSideChange = () => { splitter.refresh(); sideSplitter.refresh(); benchSplitter.refresh(); };
     applyBreakpoint();
 
     // The drawer's divider: the output panels' share of the pane, so the

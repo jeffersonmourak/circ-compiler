@@ -102,8 +102,9 @@ describe('playground store', () => {
     expect(env.bench).toEqual({ collapsed: [], hidden: false });
     expect(env.drawerHeight).toBe(320);
     expect(env.panel).toBe('console');
-    expect(env.side).toBeNull();
-    expect(env.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288, sourceHidden: false });
+    // The source is the panel a first visit opens on.
+    expect(env.side).toBe('code');
+    expect(env.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288, sourceHidden: false, sideWidth: 320 });
     // The reader's own projects open; every catalogue group starts shut, and
     // whichever one holds the open project is revealed at load.
     expect(env.ws).toEqual({ expanded: ['tour', 'examples', 'yours'] });
@@ -197,8 +198,9 @@ describe('playground store', () => {
     // The dock was open on its settings: the rail's Settings panel is.
     expect(envelope.side).toBe('settings');
     expect(envelope.panel).toBe('console');
-    // The main splitter's share is gone; the drawer's rides through.
-    expect(envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288, sourceHidden: false });
+    // The main splitter's share is gone; the drawer's rides through. Settings
+    // holds the side slot, so the source is not what is showing.
+    expect(envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288, sourceHidden: true, sideWidth: 320 });
     expect(envelope.drawerHeight).toBe(320);
     expect('tab' in envelope).toBe(false);
     expect('dock' in envelope).toBe(false);
@@ -285,13 +287,24 @@ describe('playground store', () => {
     // The panel's tab and the rail's panel are one of their names or the default.
     expect(normalize({ ...defaultEnvelope(), panel: 'problems' }).envelope.panel).toBe('problems');
     expect(normalize({ ...defaultEnvelope(), panel: 'memory' }).envelope.panel).toBe('console');
-    for (const side of ['library', 'agent', 'settings']) expect(normalize({ ...defaultEnvelope(), side }).envelope.side).toBe(side as never);
-    expect(normalize({ ...defaultEnvelope(), side: 'nope' }).envelope.side).toBeNull();
+    for (const side of ['code', 'library', 'agent', 'settings']) expect(normalize({ ...defaultEnvelope(), side }).envelope.side).toBe(side as never);
+    expect(normalize({ ...defaultEnvelope(), side: 'nope' }).envelope.side).toBe('code');
+    // An envelope from before the source was a panel kept the two apart:
+    // another panel wins the slot, and with none open the source has it
+    // unless it was hidden.
+    const legacy = (side: unknown, sourceHidden: boolean) => {
+      const { envelope } = normalize({ ...defaultEnvelope(), side, layout: { ...defaultEnvelope().layout, sourceHidden } });
+      return [envelope.side, envelope.layout.sourceHidden];
+    };
+    expect(legacy(null, false)).toEqual(['code', false]);
+    expect(legacy(null, true)).toEqual([null, true]);
+    expect(legacy('library', false)).toEqual(['library', true]);
+    expect(legacy('code', true)).toEqual(['code', false]);
     // The footer's open panel lands where it went.
     const v2 = (footer: unknown) => normalize({ ...defaultEnvelope(), version: 2, footer }).envelope;
-    expect(v2({ open: true, tab: 'diagnostics' })).toMatchObject({ panel: 'problems', side: null });
+    expect(v2({ open: true, tab: 'diagnostics' })).toMatchObject({ panel: 'problems', side: 'code' });
     expect(v2({ open: true, tab: 'settings' })).toMatchObject({ panel: 'console', side: 'settings' });
-    expect(v2({ open: false, tab: 'settings' })).toMatchObject({ panel: 'console', side: null });
+    expect(v2({ open: false, tab: 'settings' })).toMatchObject({ panel: 'console', side: 'code' });
     expect('footer' in v2({ open: true })).toBe(false);
 
     // The source column: whole pixels the bench can show, else the default.
@@ -304,12 +317,17 @@ describe('playground store', () => {
     expect(width(Number.NaN)).toBe(480);
     const noLayout = { ...defaultEnvelope() } as Record<string, unknown>;
     delete noLayout.layout;
-    expect(normalize(noLayout).envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288, sourceHidden: false });
-    // The source column is away only on an explicit true.
-    const hiddenSource = (v: unknown) => normalize({ ...defaultEnvelope(), layout: { ...defaultEnvelope().layout, sourceHidden: v } }).envelope.layout.sourceHidden;
+    expect(normalize(noLayout).envelope.layout).toEqual({ sourceWidth: 480, ratios: {}, benchWidth: 288, sourceHidden: false, sideWidth: 320 });
+    // With no panel open, the source is away only on an explicit true.
+    const hiddenSource = (v: unknown) => normalize({ ...defaultEnvelope(), side: null, layout: { ...defaultEnvelope().layout, sourceHidden: v } }).envelope.layout.sourceHidden;
     expect(hiddenSource(true)).toBe(true);
     expect(hiddenSource('yes')).toBe(false);
     expect(hiddenSource(undefined)).toBe(false);
+    // The side panel's width falls back like the others.
+    const sideWidth = (v: unknown) => normalize({ ...defaultEnvelope(), layout: { ...defaultEnvelope().layout, sideWidth: v } }).envelope.layout.sideWidth;
+    expect(sideWidth(412.4)).toBe(412);
+    expect(sideWidth(12)).toBe(320);
+    expect(sideWidth('wide')).toBe(320);
 
     // The explorer's expansion set: ids only, deduped, and defaulted when the
     // envelope predates it. An id naming nothing is harmless — it is never read.
