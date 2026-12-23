@@ -118,6 +118,7 @@ export class CheckpointLog {
    *  is, by elimination, the reader's doing. */
   private agentLeft: Checkpointed | null = null;
   private userEdited = false;
+  private toolRunning = false;
 
   constructor(private readonly read: () => Checkpointed) {}
 
@@ -131,12 +132,15 @@ export class CheckpointLog {
 
   /** Called before a tool runs: anything that changed since the last tool
    *  call was not the agent. */
-  beforeTool(): void { this.noticeUser(); }
+  beforeTool(): void { this.noticeUser(); this.toolRunning = true; }
 
   /** Called after a tool ran: what it left is the agent's. */
-  afterTool(): void { if (this.before) this.agentLeft = snapshot(this.read()); }
+  afterTool(): void { this.toolRunning = false; if (this.before) this.agentLeft = snapshot(this.read()); }
 
   private noticeUser(): void {
+    // While a tool runs, a change is taken as the tool's: asking in the middle
+    // of one (the panel does, to redraw) must not pin its edit on the reader.
+    if (this.toolRunning) return;
     if (this.before && this.agentLeft && !sameState(this.agentLeft, this.read())) {
       this.userEdited = true;
       // Fold the reader's edit in, so it is noticed once and the agent's next

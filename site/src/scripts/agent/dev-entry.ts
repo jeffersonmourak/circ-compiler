@@ -8,6 +8,7 @@ import { CheckpointLog, type CheckpointSummary, type Checkpointed } from './chec
 import type { Confirmation } from './confirm.ts';
 import { AgentChat, type EndReason, type LoopEvent, type ToolOutcome } from './loop.ts';
 import { pinnedDescriptors } from './model-tools.ts';
+import { mountPanel } from './panel.ts';
 import { fetchTurn } from './transport.ts';
 
 export interface AgentHost { read(): Checkpointed; restore(checkpoint: Checkpointed): void }
@@ -35,7 +36,7 @@ const describe = (confirmation: Confirmation): string => confirmation.kind === '
   ? `The agent wants to delete ${confirmation.files.join(', ')}. Allow it?`
   : `The agent wants to create a new project "${confirmation.name}"${confirmation.files.length ? ` with ${confirmation.files.join(', ')}` : ''}. Allow it?`;
 
-export function installAgent(options: { url: string; host: AgentHost; page: PlaygroundPageApi }): DevAgent {
+export function installAgent(options: { url: string; host: AgentHost; page: PlaygroundPageApi; panel?: HTMLElement | null }): DevAgent {
   const { host, page } = options;
   const checkpoint = new CheckpointLog(host.read);
   const events: LoopEvent[] = [];
@@ -73,5 +74,6 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     confirmWith: (next) => { ask = next; },
   };
   (window as unknown as { __circAgent?: DevAgent }).__circAgent = agent;
+  if (options.panel) mountPanel(options.panel, agent);
   return agent;
 }
