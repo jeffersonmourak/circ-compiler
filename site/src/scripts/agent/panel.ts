@@ -28,6 +28,8 @@ const STYLE = `
 .pg-chat-state[data-kind='error'] strong { color: var(--error, #c0392b); }
 .pg-chat-state span { color: var(--muted); }
 .pg-chat-msg[data-state='unsent'] { opacity: 0.55; }
+.pg-chat-handnote { color: var(--muted); font: 11px var(--font-mono); }
+.pg-chat-handnote pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pg-chat-card { display: flex; flex-direction: column; gap: 8px; padding: 9px; border: 1px solid var(--accent); border-radius: 8px; }
 .pg-chat-card p { margin: 0; }
 .pg-chat-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -294,6 +296,12 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     divider.dataset.chat = String(event.chats);
     add(divider);
     note(describeHandover(event)).dataset.handover = event.note === null ? 'no-note' : 'note';
+    // Development only: the note the new chat starts from, folded, for whoever is judging hand-overs.
+    if (agent.state().showNotes && event.note !== null) {
+      const folded = make('details', 'pg-chat-handnote');
+      folded.append(make('summary', '', 'Hand-over note (development)'), make('pre', '', event.note));
+      add(folded);
+    }
     refresh();
   });
 

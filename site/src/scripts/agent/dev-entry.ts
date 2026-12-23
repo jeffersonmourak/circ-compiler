@@ -31,8 +31,11 @@ export interface DevAgent {
   /** Set how a chat that reaches its limit ends, and where the limit is, and
    *  start a new conversation with it. Hand-over is on where the panel is
    *  mounted and off without it, until this says otherwise; the eval harness
-   *  sets it for every run and lowers the limit to force one. */
-  configure(options: { handover?: boolean; promptLimit?: number }): void;
+   *  sets it for every run and lowers the limit to force one. An option left
+   *  out keeps its value, but for the limit, which goes back to the default.
+   *  `showNotes` is for development: the panel then shows each hand-over
+   *  note, folded, under its divider. It is off by default. */
+  configure(options: { handover?: boolean; promptLimit?: number; showNotes?: boolean }): void;
   /** Take back the last message if the model never answered it, so a blocked
    *  message can be sent again later. False when there was nothing to take back. */
   withdraw(): boolean;
@@ -53,7 +56,7 @@ export interface DevAgent {
   onHandover(listener: (event: HandoverEvent) => void): () => void;
   /** The conversations of the chats a hand-over closed, oldest first. */
   closedChats(): unknown[][];
-  state(): { busy: boolean; full: boolean; handover: boolean; messages: number; chats: number; checkpoint: { open: boolean; readerChanges: boolean; summary: CheckpointSummary | null } };
+  state(): { busy: boolean; full: boolean; handover: boolean; showNotes: boolean; messages: number; chats: number; checkpoint: { open: boolean; readerChanges: boolean; summary: CheckpointSummary | null } };
   /** Every loop event since the page loaded, oldest first. */
   readonly events: LoopEvent[];
   on(listener: (event: LoopEvent) => void): () => void;
@@ -101,6 +104,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
   const tell = (event: HandoverEvent) => { for (const listener of handoverListeners) listener(event); };
   // A reader in the panel is never left at a full chat: the next one opens from its notes.
   let how: { handover?: boolean; promptLimit?: number } = { handover: !!options.panel };
+  let showNotes = false;
   const open = () => new AgentSession(deps, how, (handover) => { handovers.push(handover); tell({ phase: 'done', ...handover }); }, () => tell({ phase: 'writing' }));
   let chat = open();
   const fresh = () => { stopper = new AbortController(); return stopper.signal; };
@@ -119,7 +123,12 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
       return { reverted: target !== null, readerChanges };
     },
     newChat: () => { if (chat.busy) stopper.abort(); chat = open(); },
-    configure: (options) => { if (chat.busy) stopper.abort(); how = { ...options }; chat = open(); },
+    configure: (options) => {
+      if (chat.busy) stopper.abort();
+      how = { handover: options.handover ?? how.handover, promptLimit: options.promptLimit };
+      showNotes = options.showNotes ?? showNotes;
+      chat = open();
+    },
     withdraw: () => chat.withdraw(),
     failNext: (code, { retryAfterSeconds, resetsAt, after = 'start', message } = {}) => {
       failing = { after, error: { code, message: message ?? `A development hook failed this call with ${code}.`, retryable: RETRYABLE.has(code), ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }), ...(resetsAt === undefined ? {} : { resetsAt }) } };
@@ -129,7 +138,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     handovers,
     onHandover: (listener) => { handoverListeners.add(listener); return () => handoverListeners.delete(listener); },
     closedChats: () => chat.closed,
-    state: () => ({ busy: chat.busy, full: chat.full, handover: how.handover === true, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: checkpoint.open, readerChanges: checkpoint.userChanged, summary: checkpoint.summary() } }),
+    state: () => ({ busy: chat.busy, full: chat.full, handover: how.handover === true, showNotes, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: checkpoint.open, readerChanges: checkpoint.userChanged, summary: checkpoint.summary() } }),
     events,
     on: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     confirmWith: (next) => { ask = next; },
