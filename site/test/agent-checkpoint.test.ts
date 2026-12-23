@@ -211,6 +211,20 @@ describe('the life of a checkpoint', () => {
 describe('the reader\'s own edits', () => {
   const userEdit = (env: PlaygroundEnvelope, id: string, text: string, now: number) => applyOperations(env, id, [{ kind: 'edit', name: 'main.circ', edits: [{ from: 0, to: 0, text }] }], now);
 
+  test('asking in the middle of a tool call does not pin the tool\'s edit on the reader', () => {
+    const { env, id } = workspace();
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    log.beforeTool();
+    applyOperations(env, id, [{ kind: 'create', name: 'one.circ' }]);
+    // The panel redraws on every loop event, and reads this each time.
+    expect(log.userChanged).toBe(false);
+    log.afterTool();
+    expect(log.userChanged).toBe(false);
+    userEdit(env, id, '// mine\n', 2500);
+    expect(log.userChanged).toBe(true);
+  });
+
   test('an edit made while a turn is running is noticed, and survives the agent\'s next tool call', () => {
     const { env, id } = workspace();
     const log = new CheckpointLog(() => env);

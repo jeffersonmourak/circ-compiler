@@ -7245,7 +7245,7 @@ const groups = displayGroups(catalogue, []);
       const agentUrl = el.dataset.agentUrl ?? '';
       void import('../scripts/agent/dev-entry.ts').then(({ installAgent }) => {
         const page = (window as unknown as { circPlayground?: import('../scripts/playground-contract.ts').PlaygroundPageApi }).circPlayground;
-        if (page) installAgent({ url: agentUrl, host: agentHost, page });
+        if (page) installAgent({ url: agentUrl, host: agentHost, page, panel: el.querySelector<HTMLElement>('[data-side-panel="agent"] .pg-side-scroll') });
       });
     }
     agentInstallation = installPageApi(el, {

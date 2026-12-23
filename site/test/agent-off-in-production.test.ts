@@ -132,6 +132,9 @@ describe('the built site', () => {
    *  endpoint, and literals of the loop's modules that minifying keeps. */
   const AGENT_STRINGS = [
     '__circAgentHost',
+    'pg-chat',
+    'Chat (prototype)',
+    'Revert anyway',
     'data-agent-dev',
     'data-agent-url',
     'DECLINED_BY_READER',
