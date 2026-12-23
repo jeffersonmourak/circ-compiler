@@ -84,8 +84,15 @@ describe('the site cannot reach the key', () => {
 
   test('the local service reads its key from the environment and binds to loopback only', () => {
     const server = readFileSync(resolve(REPO, 'tools/agent/server.ts'), 'utf8');
-    expect(server).toContain('new Anthropic()');
-    expect(server).not.toMatch(/apiKey\s*:/);
+    // One file constructs the client, with no arguments: the SDK finds the key itself.
+    const call = readFileSync(resolve(REPO, 'tools/agent/model-call.ts'), 'utf8');
+    expect(call).toContain('new Anthropic()');
+    for (const path of walk(resolve(REPO, 'tools/agent'), (name) => name === 'node_modules' || name === '.runs')) {
+      if (!/\.(ts|mjs)$/.test(path)) continue;
+      const source = readFileSync(path, 'utf8');
+      expect({ path, passesKey: /apiKey\s*:|authToken\s*:/.test(source) }).toEqual({ path, passesKey: false });
+      if (!path.endsWith('model-call.ts')) expect({ path, constructs: source.includes('new Anthropic(') }).toEqual({ path, constructs: false });
+    }
     expect(server).toContain("hostname: '127.0.0.1'");
     expect(server).not.toContain('0.0.0.0');
   });
