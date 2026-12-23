@@ -72,8 +72,12 @@ export function readFile(snapshot: WorkspaceSnapshot, input: { projectId?: strin
   const offset = input.offset ?? 0;
   const size = input.maxCodeUnits ?? DEFAULT_CHUNK_SIZE;
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(size) || size < 2 || size > MAX_CHUNK_SIZE || offset > file.body.length || (offset > 0 && /[\uDC00-\uDFFF]/.test(file.body[offset] ?? ''))) return failure('INVALID_RANGE', 'offset or maxCodeUnits is outside the valid UTF-16 range.');
-  if (offset > 0 && input.expectedSourceRevision !== project.version.sourceRevision) return failure('REVISION_CONFLICT', 'Source changed; restart the file read.');
-  if (input.expectedSourceRevision !== undefined && input.expectedSourceRevision !== project.version.sourceRevision) return failure('REVISION_CONFLICT', 'Source changed; restart the file read.');
+  // A chunk after the first names the revision the read began at, so a file
+  // that changes between chunks is caught. The two refusals differ: one with
+  // no revision says one is required and gives the current one, and does not
+  // claim the source changed.
+  if (offset > 0 && input.expectedSourceRevision === undefined) return failure('INVALID_ARGUMENT', `A read from an offset must name the source revision of its first chunk as expectedSourceRevision. The source is at revision ${project.version.sourceRevision}.`);
+  if (input.expectedSourceRevision !== undefined && input.expectedSourceRevision !== project.version.sourceRevision) return failure('REVISION_CONFLICT', `Source changed since revision ${input.expectedSourceRevision}; it is now ${project.version.sourceRevision}. Read the file again from offset 0.`);
   let end = Math.min(file.body.length, offset + size);
   if (end < file.body.length && /[\uDC00-\uDFFF]/.test(file.body[end] ?? '')) end -= 1;
   const text = file.body.slice(offset, end);

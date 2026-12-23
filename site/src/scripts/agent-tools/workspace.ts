@@ -27,7 +27,7 @@ export const readProjectDescriptor: ToolDescriptor = {
 
 export const readFileDescriptor: ToolDescriptor = {
   name: 'circ_read_file',
-  description: 'Read an exact bounded UTF-16 source chunk without selecting a file or compiling.',
+  description: 'Read an exact bounded UTF-16 source chunk without selecting a file or compiling. A long file comes in chunks: read on from nextOffset until eof. Every chunk returns sourceRevision; a read from an offset must pass the first chunk\'s as expectedSourceRevision, and is refused if the source changed in between.',
   inputSchema: {
     type: 'object',
     properties: { projectId: { type: 'string' }, name: { type: 'string' }, expectedSourceRevision: { type: 'string' }, offset: { type: 'number' }, maxCodeUnits: { type: 'number' } },
