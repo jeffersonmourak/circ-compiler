@@ -8,7 +8,7 @@
 // `--border`) and button classes, so it follows the theme.
 import type { CheckpointSummary } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
-import type { DevAgent } from './dev-entry.ts';
+import type { DevAgent, HandoverEvent } from './dev-entry.ts';
 import type { EndReason, LoopEvent } from './loop.ts';
 
 const STYLE = `
@@ -20,6 +20,8 @@ const STYLE = `
 .pg-chat-step { margin: 0; color: var(--muted); font: 11px var(--font-mono); overflow-wrap: anywhere; }
 .pg-chat-step[data-state='failed'], .pg-chat-step[data-state='declined'], .pg-chat-note[data-kind='error'] { color: var(--error, #c0392b); }
 .pg-chat-note { margin: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); }
+.pg-chat-divider { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--muted); font: 11px var(--font-mono); }
+.pg-chat-divider::before, .pg-chat-divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
 .pg-chat-card { display: flex; flex-direction: column; gap: 8px; padding: 9px; border: 1px solid var(--accent); border-radius: 8px; }
 .pg-chat-card p { margin: 0; }
 .pg-chat-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -35,6 +37,21 @@ const END_NOTE: Partial<Record<EndReason, string>> = {
   output_cap: 'The reply was cut off at the output limit.',
   chat_full: 'This chat is full. Start a new chat to continue; the project keeps its changes.',
 };
+
+/** What the transcript says where one chat ends and the next begins. */
+export const HANDOVER_TEXT = {
+  writing: 'Writing notes for a new chat…',
+  ready: 'This chat is full. Your next message continues in a new chat.',
+  divider: 'Continued in a new chat',
+  withNote: 'This chat was full. The new one starts from notes on it and from the project.',
+  withoutNote: 'This chat was full, and its notes could not be written. The new one starts from the project alone, so say again anything it should know.',
+  carried: ' Your last request carries on there.',
+  tooLarge: 'This request did not fit in a new chat either. Ask for it in smaller steps.',
+};
+
+export function describeHandover(handover: { note: string | null; carried: boolean }): string {
+  return `${handover.note === null ? HANDOVER_TEXT.withoutNote : HANDOVER_TEXT.withNote}${handover.carried ? HANDOVER_TEXT.carried : ''}`;
+}
 
 const list = (names: string[]) => names.join(', ');
 
@@ -101,6 +118,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   root.prepend(block);
 
   let streaming: HTMLElement | null = null;
+  /** The line that says a chat's notes are being written, while it is shown. */
+  let writing: HTMLElement | null = null;
   let shown = '';
   let cost = 0;
   let priced = true;
@@ -174,17 +193,35 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       add(line);
     } else if (event.type === 'prompt_limit') {
       streaming = null;
-      note(`This chat has grown long: its last call read ${event.promptTokens.toLocaleString('en-US')} tokens, over the limit of ${event.limit.toLocaleString('en-US')}. It ends with this reply. Start a new chat to continue; the project keeps its changes.`, 'error');
+      // With hand-over on the reader is not asked to do anything: the divider says what happened when the next chat opens.
+      if (!agent.state().handover) note(`This chat has grown long: its last call read ${event.promptTokens.toLocaleString('en-US')} tokens, over the limit of ${event.limit.toLocaleString('en-US')}. It ends with this reply. Start a new chat to continue; the project keeps its changes.`, 'error');
     } else if (event.type === 'round') {
       streaming = null;
       rounds += 1;
       if (event.costUsd === null) priced = false; else cost += event.costUsd;
     } else {
       streaming = null;
+      // The note was written at the end of an answer: the new chat opens with the reader's next message.
+      if (writing) { writing.textContent = HANDOVER_TEXT.ready; writing.dataset.handover = 'ready'; }
       retry.hidden = !(event.reason === 'error' && event.error?.retryable);
       if (event.reason === 'error') note(event.error?.message ?? 'The agent service failed.', 'error');
+      else if (event.reason === 'chat_full' && agent.state().handover) note(HANDOVER_TEXT.tooLarge, 'error');
       else if (END_NOTE[event.reason]) note(END_NOTE[event.reason]!);
     }
+    refresh();
+  });
+
+  // One chat ends and the next begins in the same transcript: what was said stays readable above the line.
+  const offHandover = agent.onHandover((event: HandoverEvent) => {
+    streaming = null;
+    if (event.phase === 'writing') { writing ??= note(HANDOVER_TEXT.writing); writing.dataset.handover = 'writing'; return; }
+    writing?.remove();
+    writing = null;
+    const divider = make('div', 'pg-chat-divider', HANDOVER_TEXT.divider);
+    divider.setAttribute('role', 'separator');
+    divider.dataset.chat = String(event.chats);
+    add(divider);
+    note(describeHandover(event)).dataset.handover = event.note === null ? 'no-note' : 'note';
     refresh();
   });
 
@@ -220,12 +257,12 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   input.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit(); } });
   stop.addEventListener('click', () => { agent.stop(); if (!ask.hidden) { ask.querySelector<HTMLButtonElement>('[data-action="deny"]')?.click(); } });
   retry.addEventListener('click', () => { retry.hidden = true; const running = agent.retry(); refresh(); void running.catch(() => undefined).then(refresh); });
-  fresh.addEventListener('click', () => { agent.newChat(); log.replaceChildren(); steps.clear(); streaming = null; cost = 0; rounds = 0; priced = true; retry.hidden = true; refresh(); });
+  fresh.addEventListener('click', () => { agent.newChat(); log.replaceChildren(); steps.clear(); streaming = null; writing = null; cost = 0; rounds = 0; priced = true; retry.hidden = true; refresh(); });
   // The reader's own edits change what the review card must say; look again when they return to the panel.
   const onFocus = () => refresh();
   block.addEventListener('focusin', onFocus);
   block.addEventListener('pointerenter', onFocus);
   refresh();
 
-  return { destroy: () => { off(); block.remove(); } };
+  return { destroy: () => { off(); offHandover(); block.remove(); } };
 }

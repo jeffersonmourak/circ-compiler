@@ -1,6 +1,6 @@
 // The words the chat panel puts in front of the reader.
 import { describe, expect, test } from 'bun:test';
-import { describeChanges, describeConfirmation, describeTool } from '../src/scripts/agent/panel.ts';
+import { HANDOVER_TEXT, describeChanges, describeConfirmation, describeHandover, describeTool } from '../src/scripts/agent/panel.ts';
 
 const none = { projectsAdded: [], projectsRemoved: [], projectsChanged: [], projectSwitched: false, entryChanged: false, preloadsChanged: false, facesChanged: false };
 
@@ -31,5 +31,23 @@ describe('a tool step', () => {
     expect(describeTool('circ_read_file', { name: 'main.circ' })).toBe('read file main.circ');
     expect(describeTool('circ_set_module_face', { file: 'reg.circ', face: 'number' })).toBe('set module face reg.circ');
     expect(describeTool('circ_get_status', {})).toBe('get status');
+  });
+});
+
+describe('where one chat ends and the next begins', () => {
+  test('the line under the divider says what the new chat starts from', () => {
+    expect(describeHandover({ note: 'Building: an adder.', carried: false })).toBe('This chat was full. The new one starts from notes on it and from the project.');
+    expect(describeHandover({ note: 'Building: an adder.', carried: true })).toBe('This chat was full. The new one starts from notes on it and from the project. Your last request carries on there.');
+  });
+
+  test('a note that could not be written is said, with what to do about it', () => {
+    const text = describeHandover({ note: null, carried: false });
+    expect(text).toContain('its notes could not be written');
+    expect(text).toContain('say again anything it should know');
+  });
+
+  test('the divider reads as the boards have no word for it: plainly', () => {
+    expect(HANDOVER_TEXT.divider).toBe('Continued in a new chat');
+    expect(HANDOVER_TEXT.writing).toBe('Writing notes for a new chat…');
   });
 });
