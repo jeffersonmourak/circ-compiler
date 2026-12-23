@@ -60,7 +60,9 @@ const STYLE = `
 .pg-chat-rich code { padding: 1px 4px; border-radius: 4px; background: var(--pane-label-bg); font: 12px/1.5 var(--font-mono-strict); }
 .pg-chat-rich pre { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow-x: auto; white-space: pre; overflow-wrap: normal; }
 .pg-chat-rich pre code { padding: 0; background: none; }
-.pg-chat .pg-chat-rich :is(ul, ol) { padding-left: 20px; }
+/* Room for the marker inside the log, which clips what hangs outside it: a number, its dot and a space, up to two digits. */
+.pg-chat .pg-chat-rich ul { padding-left: 2.5ch; }
+.pg-chat .pg-chat-rich ol { padding-left: 4.5ch; }
 .pg-chat .pg-chat-rich li { margin: 2px 0 0; font-size: inherit; line-height: inherit; }
 .pg-chat .pg-chat-log .pg-chat-rich li > :is(p, ul, ol, pre) { margin: 4px 0 0; }
 .pg-chat-rich a { color: var(--accent); text-underline-offset: 2px; }
