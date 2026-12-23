@@ -55,7 +55,7 @@ export class AgentSession {
   }
 
   /** End the current chat now or on its next model call; see `AgentChat.close`. */
-  close(when: 'now' | 'next_call'): void { this.chat.close(when); }
+  close(when: 'now' | 'next_call' | 'after_change'): void { this.chat.close(when); }
 
   /** Forget every chat and start one with no note. */
   reset(): void {

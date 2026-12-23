@@ -29,9 +29,10 @@ export interface DevAgent {
    *  start a new conversation with it. Hand-over is off until this turns it
    *  on; the eval harness lowers the limit to force one. */
   configure(options: { handover?: boolean; promptLimit?: number }): void;
-  /** End the current chat before the next message (`before`) or on that
-   *  message's first model call (`during`), so the eval harness can place a hand-over. */
-  forceHandover(when: 'before' | 'during'): void;
+  /** End the current chat before the next message (`before`), on that
+   *  message's first model call (`during`), or on its first model call after
+   *  an edit was applied (`after_edit`), so the eval harness can place a hand-over. */
+  forceHandover(when: 'before' | 'during' | 'after_edit'): void;
   /** Every hand-over since the page loaded, oldest first. */
   readonly handovers: Handover[];
   /** The conversations of the chats a hand-over closed, oldest first. */
@@ -84,7 +85,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     },
     newChat: () => { if (chat.busy) stopper.abort(); chat = open(); },
     configure: (options) => { if (chat.busy) stopper.abort(); how = { ...options }; chat = open(); },
-    forceHandover: (when) => chat.close(when === 'before' ? 'now' : 'next_call'),
+    forceHandover: (when) => chat.close(when === 'before' ? 'now' : when === 'during' ? 'next_call' : 'after_change'),
     handovers,
     closedChats: () => chat.closed,
     state: () => ({ busy: chat.busy, full: chat.full, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: checkpoint.open, readerChanges: checkpoint.userChanged, summary: checkpoint.summary() } }),

@@ -512,7 +512,7 @@ describe('a chat that reaches its limit hands over to a new one', () => {
       yield { event: 'message', data: { message: { role: 'assistant', content: reply.content }, stopReason: reply.stopReason ?? 'end_turn', usage: reply.usage ?? usage, model: 'm', costUsd: 0.001 } };
     };
     const session = new AgentSession({ callTool: page.callTool, turn, tools: pinned, checkpoint, confirm: async () => true, emit: (event) => events.push(event) }, options, (handover) => handovers.push(handover));
-    return { session, requests, events, handovers, page, stop, turns: () => turns, send: (text: string) => session.send(text, stop.signal) };
+    return { session, requests, events, handovers, page, stop, checkpoint, turns: () => turns, send: (text: string) => session.send(text, stop.signal) };
   }
   const texts = (request: TurnRequest) => request.messages.at(-1)!.content.filter((block) => block.type === 'text').map((block) => (block as { text: string }).text);
   const ends = (events: LoopEvent[]) => events.filter((event) => event.type === 'end').map((event) => (event as { reason: string }).reason);
@@ -544,6 +544,37 @@ describe('a chat that reaches its limit hands over to a new one', () => {
     expect(t.session.closed[0].at(-1)!.role).toBe('user');
     expect(JSON.stringify(t.session.closed[0])).not.toContain('Building: a half adder');
     expect(t.session.messages.at(-1)).toEqual({ role: 'assistant', content: [{ type: 'text', text: 'The carry output is added.' }] });
+  });
+
+  test('a request closed on when partly applied is carried, finished once, and still reverts to before the message', async () => {
+    const t = talk([
+      use(['t1', 'circ_update_project', { operations: [{ kind: 'append', text: '// half\n' }] }]),
+      // The edit is in. The chat closes on the call that follows it.
+      use(['t2', 'circ_update_project', { operations: [{ kind: 'append', text: '// half\n' }] }]),
+      say(`${NOTE}\nFiles: main.circ has the half adder; the carry is not written.`),
+      use(['n1', 'circ_read_file', { name: 'main.circ' }]),
+      use(['n2', 'circ_update_project', { operations: [{ kind: 'append', text: '// carry\n' }] }]),
+      say('The carry is added to the half adder already there.'),
+    ]);
+    const source = () => (t.page.state.scratch[0] as { source: string }).source;
+    const original = source();
+    t.session.close('after_change');
+    expect(await t.send('Add a half adder and then its carry.')).toBe('done');
+    // The applied edit stayed, was not made again, and the rest followed it.
+    expect(source()).toBe(`${original}// half\n// carry\n`);
+    expect(t.page.log.filter((entry) => entry.name === 'circ_update_project')).toHaveLength(2);
+    expect(t.requests[2].handover).toBe(true);
+    expect(resultsOf(t.requests[2])[0].content.error).toMatchObject({ code: 'CHAT_FULL' });
+    expect(t.handovers).toEqual([{ note: expect.stringContaining('the carry is not written'), carried: true, chats: 2 }]);
+    // The new chat is told the request may be partly done.
+    expect(texts(t.requests[3])[0]).toContain('It may be partly done: check the project before you redo any of it.');
+    expect(texts(t.requests[3])[1]).toBe('Add a half adder and then its carry.');
+    // One message, one checkpoint: Revert undoes the work of both chats.
+    expect(t.turns()).toBe(1);
+    expect(ends(t.events)).toEqual(['done']);
+    expect(t.checkpoint.open).toBe(true);
+    const back = t.checkpoint.revert();
+    expect((back!.scratch[0] as { source: string }).source).toBe(original);
   });
 
   test('an answer that crossed the limit stands; the note is written then and the next message opens the new chat', async () => {
