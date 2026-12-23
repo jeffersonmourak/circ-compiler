@@ -4,8 +4,9 @@
 //
 // It is built in script and carries its own styles, so nothing of it is in
 // the page markup or the site stylesheet, and no production build holds it.
-// It reads the playground's own tokens (`--fg`, `--muted`, `--accent`,
-// `--border`) and button classes, so it follows the theme.
+// It reads the playground's own tokens and button classes, so it follows the
+// theme. Its look follows the design boards for the agent panel; its icons
+// are CSS masks, so the transcript stays text and is stored as before.
 import type { CheckpointSummary } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
 import type { TranscriptNode } from './chat-store.ts';
@@ -15,39 +16,159 @@ import { describeCheck, describeWork } from './steps.ts';
 import { COLD_START, describeError, describeRoundCap, describeStopped, isBlock, retryWait, sendAgainIn, type PanelState, type Standing } from './states.ts';
 
 const STYLE = `
-.pg-chat { display: flex; flex-direction: column; gap: 10px; }
-.pg-chat-log { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; }
-.pg-chat-log:empty::before { content: 'Ask for a circuit, a fix or an explanation. Changes appear in the editor as they are made.'; color: var(--muted); }
-.pg-chat-msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.pg-chat-msg[data-from='reader'] { align-self: flex-end; max-width: 92%; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; }
-.pg-chat-step { margin: 0; color: var(--muted); font: 11px var(--font-mono); overflow-wrap: anywhere; }
-.pg-chat-step[data-result]::after { content: attr(data-result); float: right; padding-left: 10px; }
-.pg-chat-work { margin: 0; color: var(--fg); font: 600 11px var(--font-mono); }
-.pg-chat-card strong { font-weight: 600; }
-.pg-chat-wait { margin: 0; color: var(--muted); font: 11px var(--font-mono); }
-.pg-chat-step[data-state='failed'], .pg-chat-step[data-state='declined'], .pg-chat-note[data-kind='error'] { color: var(--error, #c0392b); }
-.pg-chat-note { margin: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); }
-.pg-chat-divider { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--muted); font: 11px var(--font-mono); }
-.pg-chat-divider::before, .pg-chat-divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
-.pg-chat-state { display: flex; flex-direction: column; gap: 4px; }
-.pg-chat-state strong { color: var(--fg); font-weight: 600; }
-.pg-chat-state[data-kind='error'] strong { color: var(--error, #c0392b); }
-.pg-chat-state span { color: var(--muted); }
+.pg-chat { --chat-ink2: color-mix(in srgb, var(--fg) 80%, var(--bg)); --chat-line: color-mix(in srgb, var(--fg) 34%, var(--bg)); --chat-warn: #8e4a0e;
+  display: flex; flex-direction: column; gap: 10px; height: 100%; box-sizing: border-box; min-height: 360px; font: 13px/1.5 var(--font-mono); color: var(--fg); }
+[data-theme='dark'] .pg-chat { --chat-warn: #e0a45c; }
+.pg-chat [hidden] { display: none !important; }
+.pg-chat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pg-chat :is(.pg-chat-send, .pg-chat-stop, .pg-chat-new, .pg-chat-step, .pg-chat-state, .pg-chat-wait, [data-action='keep'], [data-action='continue'], .pg-chat-retry, .pg-chat-starter)::before { content: ''; flex: none; background: currentColor; -webkit-mask: var(--chat-icon) center / contain no-repeat; mask: var(--chat-icon) center / contain no-repeat; }
+
+/* the head: what this is, and a new chat */
+.pg-chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+.pg-chat-head .pg-side-title { margin: 0; }
+.pg-chat .pg-chat-new { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14'/%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E"); width: 26px; height: 26px; padding: 0; border-color: transparent; background: transparent; color: var(--chat-ink2); }
+.pg-chat-new::before { width: 16px; height: 16px; }
+.pg-chat .pg-chat-new:hover:not(:disabled) { background: var(--pane-label-bg); border-color: transparent; color: var(--fg); }
+
+/* the transcript: newest at the bottom, the composer under it */
+.pg-chat-log { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
+.pg-chat-log:empty { display: none; }
+/* A spacer keeps a short transcript at the bottom and gives way when it grows. */
+.pg-chat-log::before { content: ''; flex: 1 1 auto; }
+/* The page gives every paragraph of a side panel a bottom margin; here each piece sets its own distance from the one above. */
+.pg-chat .pg-chat-log > :is(p, div, details) { margin: 10px 0 0; }
+.pg-chat .pg-chat-log > :first-child { margin-top: 0; }
+.pg-chat-msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pg-chat-msg[data-from='reader'] { align-self: flex-end; max-width: 86%; padding: 8px 11px; border-radius: 10px 10px 2px 10px; background: var(--pane-label-bg); }
 .pg-chat-msg[data-state='unsent'] { opacity: 0.55; }
-.pg-chat-handnote { color: var(--muted); font: 11px var(--font-mono); }
-.pg-chat-handnote pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.pg-chat-card { display: flex; flex-direction: column; gap: 8px; padding: 9px; border: 1px solid var(--accent); border-radius: 8px; }
-.pg-chat-card p { margin: 0; }
-.pg-chat-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.pg-chat-input { width: 100%; min-height: 58px; resize: vertical; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; }
-.pg-chat-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pg-chat-meta { margin: 0; color: var(--muted); font: 11px var(--font-mono); }
-.pg-chat [hidden] { display: none; }
+
+/* before the first message */
+.pg-chat-empty { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.pg-chat-empty:has(+ .pg-chat-log:not(:empty)) { display: none; }
+.pg-chat-empty h4 { margin: 0 0 6px; font: 400 24px/1.2 var(--font-prose); letter-spacing: 0; color: var(--fg); }
+.pg-chat .pg-chat-empty p { margin: 0; color: var(--chat-ink2); }
+.pg-chat-starters { display: flex; flex-direction: column; gap: 8px; }
+.pg-chat-starter { display: grid; grid-template-columns: 16px 1fr; column-gap: 10px; align-items: start; width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--chat-line); border-radius: 8px; background: var(--bg); color: var(--fg); font: 13px/1.4 var(--font-mono); text-align: left; cursor: pointer; }
+.pg-chat-starter::before { width: 16px; height: 16px; margin-top: 1px; color: var(--accent); grid-row: span 2; }
+.pg-chat-starter[data-starter='explain'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'/%3E%3Cpath d='M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'/%3E%3C/svg%3E"); }
+.pg-chat-starter[data-starter='build'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14'/%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E"); }
+.pg-chat-starter[data-starter='table'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h16v14H4z'/%3E%3Cpath d='M4 10h16'/%3E%3Cpath d='M10 5v14'/%3E%3C/svg%3E"); }
+.pg-chat-starter span { grid-column: 2; font-size: 12px; color: var(--chat-ink2); }
+.pg-chat-starter:hover { border-color: var(--accent); }
+.pg-chat-starter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* the steps of one message: one bordered list, a line a step */
+.pg-chat-work, .pg-chat-step { padding: 0 10px; border: solid var(--border); border-width: 0 1px; background: var(--bg); font-size: 12px; }
+.pg-chat-work { display: flex; align-items: center; min-height: 28px; padding-top: 2px; border-top-width: 1px; border-radius: 8px 8px 0 0; color: var(--chat-ink2); }
+.pg-chat-step { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E"); display: flex; align-items: center; gap: 8px; min-height: 24px; overflow-wrap: anywhere; font-family: var(--font-mono-strict); font-size: 11.5px; }
+.pg-chat .pg-chat-log > .pg-chat-step { margin-top: 0; }
+.pg-chat .pg-chat-log > :not(.pg-chat-work):not(.pg-chat-step) + .pg-chat-step { margin-top: 10px; }
+:not(.pg-chat-work):not(.pg-chat-step) + .pg-chat-step, .pg-chat-step:first-child { padding-top: 4px; border-top-width: 1px; border-radius: 8px 8px 0 0; }
+.pg-chat-step:not(:has(+ .pg-chat-step)) { padding-bottom: 5px; border-bottom-width: 1px; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
+.pg-chat-step::before { width: 14px; height: 14px; color: var(--term-ok); }
+.pg-chat-step[data-result]::after { content: attr(data-result); flex: none; margin-left: auto; white-space: nowrap; color: var(--chat-ink2); font-family: var(--font-mono); }
+.pg-chat .pg-chat-step[data-state='running']::before, .pg-chat .pg-chat-wait::before, .pg-chat .pg-chat-state[data-state='cold_start']::before { background: none; -webkit-mask: none; mask: none; box-sizing: border-box; width: 12px; height: 12px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: pg-chat-spin 0.9s linear infinite; }
+.pg-chat-step[data-state='failed'], .pg-chat-step[data-state='declined'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 6l12 12'/%3E%3Cpath d='M18 6L6 18'/%3E%3C/svg%3E"); color: var(--danger); }
+.pg-chat-step[data-state='failed']::before, .pg-chat-step[data-state='declined']::before { color: var(--danger); }
+.pg-chat-step[data-state='not_run'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E"); color: var(--chat-ink2); }
+.pg-chat-step[data-state='not_run']::before { color: var(--chat-ink2); }
+@keyframes pg-chat-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pg-chat *::before { animation: none !important; } }
+
+/* notes and states: what happened, what stands, at most one thing to do */
+.pg-chat-note { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--chat-ink2); font-size: 12px; }
+.pg-chat-note[data-kind='error'] { border-color: var(--danger); color: var(--fg); }
+.pg-chat-state { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4l9 16H3z'/%3E%3Cpath d='M12 10v4'/%3E%3Cpath d='M12 17v.5'/%3E%3C/svg%3E"); position: relative; display: block; padding: 12px 12px 12px 37px; border-color: var(--chat-line); font-size: 13px; line-height: 1.45; color: var(--fg); }
+.pg-chat-state::before { position: absolute; left: 12px; top: 13px; width: 17px; height: 17px; color: var(--chat-line); }
+.pg-chat-state[data-kind='error'] { border-color: var(--danger); }
+.pg-chat-state[data-kind='error']::before { color: var(--danger); }
+.pg-chat-state:is([data-state='DAILY_LIMIT'], [data-state='MONTHLY_CEILING'], [data-state='FREE_TIER_EXHAUSTED'], [data-state='RATE_LIMITED']) { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E"); }
+.pg-chat-state:is([data-state='STREAM_DROPPED'], [data-state='interrupted']) { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 12a8 8 0 1 1-3-6.2'/%3E%3Cpath d='M20 4v5h-5'/%3E%3C/svg%3E"); }
+.pg-chat-state[data-state='stopped'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10H7z'/%3E%3C/svg%3E"); }
+.pg-chat-state:is([data-state='STREAM_DROPPED'], [data-state='interrupted'], [data-state='round_cap']) { border-color: var(--chat-warn); }
+.pg-chat-state:is([data-state='STREAM_DROPPED'], [data-state='interrupted'], [data-state='round_cap'])::before { color: var(--chat-warn); }
+.pg-chat-state[data-state='UNAUTHENTICATED'] { padding-left: 12px; border-color: var(--accent); }
+.pg-chat-state[data-state='UNAUTHENTICATED']::before { content: none; }
+.pg-chat-state strong { font-weight: 600; color: var(--fg); }
+.pg-chat-state strong + span { color: var(--fg); }
+.pg-chat-state strong + span::before { content: ' '; }
+.pg-chat-state span + span { display: block; margin: 8px 0 0 -25px; font-size: 12px; color: var(--chat-ink2); }
+.pg-chat-state[data-state='UNAUTHENTICATED'] strong { display: block; margin-bottom: 6px; }
+.pg-chat-state[data-state='UNAUTHENTICATED'] span { font-size: 12px; color: var(--chat-ink2); }
+.pg-chat-state[data-state='UNAUTHENTICATED'] strong + span::before { content: none; }
+.pg-chat-state[data-state='UNAUTHENTICATED'] span + span { margin-left: 0; }
+.pg-chat-state .pg-btn { margin: 10px 0 0 -25px; }
+.pg-chat-state[data-state='cold_start'] { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding: 0; border: 0; background: none; }
+.pg-chat-state[data-state='cold_start']::before { position: static; }
+.pg-chat-state[data-state='cold_start'] strong { font-weight: 400; white-space: nowrap; }
+.pg-chat-state[data-state='cold_start'] span { font-size: 12px; color: var(--chat-ink2); }
+.pg-chat-state[data-state='cold_start'] strong + span::before { content: none; }
+.pg-chat-divider { display: flex; align-items: center; gap: 8px; color: var(--chat-ink2); font-size: 11.5px; }
+.pg-chat-divider::before, .pg-chat-divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
+.pg-chat-handnote { color: var(--chat-ink2); font-size: 11.5px; }
+.pg-chat-handnote summary { cursor: pointer; }
+.pg-chat-handnote pre { margin: 6px 0 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.5 var(--font-mono-strict); }
+
+/* cards: a change to keep or revert, and the questions the agent must ask */
+.pg-chat-card { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--bg); }
+.pg-chat > .pg-chat-note { margin: 0; }
+.pg-chat .pg-chat-card p { margin: 0; color: var(--chat-ink2); font-size: 12px; }
+.pg-chat-card strong { font-weight: 600; font-size: 12.5px; overflow-wrap: anywhere; }
+.pg-chat-card[data-card='review'][data-warned='true'] { border-color: var(--chat-warn); }
+.pg-chat-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: none; }
+.pg-chat-row:not(:has(> :not([hidden]))) { display: none; }
+.pg-chat :is(.pg-chat-card, .pg-chat-state, .pg-chat-row) .pg-btn { height: 26px; padding: 0 10px; gap: 6px; font-size: 12.5px; }
+.pg-chat [data-action='keep'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E"); }
+.pg-chat :is([data-action='continue'], .pg-chat-retry) { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 12a8 8 0 1 1-3-6.2'/%3E%3Cpath d='M20 4v5h-5'/%3E%3C/svg%3E"); }
+.pg-chat :is([data-action='keep'], [data-action='continue'], .pg-chat-retry)::before { width: 14px; height: 14px; }
+.pg-chat .pg-chat-state [data-action='continue'], .pg-chat .pg-chat-retry { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.pg-chat-wait { display: flex; align-items: center; gap: 8px; }
+
+/* the composer */
+.pg-chat-composer { display: flex; align-items: flex-end; gap: 6px; flex: none; padding: 8px 8px 8px 10px; border: 1px solid var(--chat-line); border-radius: 8px; background: var(--bg); }
+.pg-chat-composer:focus-within { border-color: var(--accent); }
+.pg-chat-composer:has(.pg-chat-input:disabled) { background: var(--pane-label-bg); }
+.pg-chat-input { flex: 1; min-width: 0; min-height: 44px; max-height: 40vh; resize: none; field-sizing: content; box-sizing: border-box; padding: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; }
+.pg-chat-input::placeholder { color: var(--chat-ink2); opacity: 1; }
+.pg-chat .pg-chat-send, .pg-chat .pg-chat-stop { flex: none; min-width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; }
+.pg-chat-send { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5'/%3E%3Cpath d='M6 11l6-6 6 6'/%3E%3C/svg%3E"); }
+.pg-chat .pg-chat-stop { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10H7z'/%3E%3C/svg%3E"); background: var(--fg); color: var(--bg); }
+.pg-chat-send::before, .pg-chat-stop::before { width: 16px; height: 16px; }
+.pg-chat .pg-chat-send:disabled, .pg-chat-composer:has(.pg-chat-input:placeholder-shown) .pg-chat-send:not([data-wait]) { background: var(--chat-line); opacity: 1; }
+.pg-chat .pg-chat-send[data-wait] { padding: 0 10px; border: 1px solid var(--chat-line); background: var(--bg); color: var(--chat-ink2); font-size: 12.5px; }
+.pg-chat-send[data-wait]::before { content: none; }
+/* The countdown needs the width: it takes a line of its own under the message. */
+.pg-chat-composer:has(.pg-chat-send[data-wait]) { flex-wrap: wrap; justify-content: flex-end; }
+.pg-chat-composer:has(.pg-chat-send[data-wait]) .pg-chat-input { flex-basis: 100%; }
+.pg-chat-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; white-space: nowrap; flex: none; margin: -2px 0 0; color: var(--chat-ink2); font-size: 11.5px; }
+.pg-chat .pg-chat-foot p { margin: 0; color: inherit; font-size: inherit; }
 `;
 
 const END_NOTE: Partial<Record<EndReason, string>> = {
   output_cap: 'The reply was cut off at the output limit.',
   chat_full: 'This chat is full. Start a new chat to continue; the project keeps its changes.',
+};
+
+/** Before the first message: what the agent does, and three ways to begin. */
+export const EMPTY_TEXT = {
+  title: 'Describe a circuit. Watch it get built.',
+  body: 'The agent writes circ, compiles it, and reads the diagnostics. Every change comes with a checkpoint you can revert to.',
+  starters: [
+    { key: 'explain', title: 'Explain this circuit', hint: 'Walk the signal from the inputs to the outputs', prompt: 'Explain this circuit: walk the signal from the inputs to the outputs.' },
+    { key: 'build', title: 'Build a 4-bit counter', hint: 'A new project. It asks before creating one', prompt: 'Build a 4-bit counter in a new project.' },
+    { key: 'table', title: 'Check it against a truth table', hint: 'Paste or describe the table you expect', prompt: 'Check this circuit against this truth table: ' },
+  ],
+};
+
+/** Under the composer. */
+export const FOOT_TEXT = 'Keep or revert every change';
+
+/** The card that offers Keep and Revert, and the warning before a revert that costs the reader their own edits. */
+export const REVIEW_TEXT = {
+  title: 'Change applied',
+  body: 'Revert restores the project as it was.',
+  warnTitle: 'Revert your own edits too?',
+  warnBody: 'You have edited the project since the agent started. Reverting puts everything back to how it was before the agent began, and your own edits since then are lost too.',
 };
 
 /** What the panel says about where a chat is kept and who holds it. */
@@ -163,7 +284,24 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   style.textContent = STYLE;
   const block = make('div', 'pg-side-block pg-chat');
   block.dataset.agentChat = '';
+  /** A control drawn as an icon: its name stays in the page for a screen reader and for the checks. */
+  const hidden = (label: string) => make('span', 'pg-chat-sr', label);
+  const head = make('div', 'pg-chat-head');
   const title = make('h3', 'pg-side-title', 'Chat (prototype)');
+  const empty = make('div', 'pg-chat-empty');
+  const pitch = make('div', '');
+  pitch.append(make('h4', '', EMPTY_TEXT.title), make('p', '', EMPTY_TEXT.body));
+  const starters = make('div', 'pg-chat-starters');
+  for (const starter of EMPTY_TEXT.starters) {
+    const pick = make('button', 'pg-chat-starter', starter.title);
+    pick.type = 'button';
+    pick.dataset.starter = starter.key;
+    pick.append(make('span', '', starter.hint));
+    // A starter fills the composer and sends nothing: the reader finishes the sentence.
+    pick.addEventListener('click', () => { if (input.disabled) return; input.value = starter.prompt; input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
+    starters.append(pick);
+  }
+  empty.append(pitch, starters);
   const log = make('div', 'pg-chat-log');
   log.setAttribute('role', 'log');
   log.setAttribute('aria-live', 'polite');
@@ -181,18 +319,33 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   review.dataset.card = 'review';
   const input = make('textarea', 'pg-chat-input');
   input.setAttribute('aria-label', 'Message to the agent');
-  input.placeholder = 'Message the agent';
-  const send = button('Send', 'pg-btn pg-btn-primary');
+  input.placeholder = 'Ask, or describe a circuit…';
+  input.rows = 2;
+  const send = button('', 'pg-btn pg-btn-primary pg-chat-send');
   send.dataset.action = 'send';
-  const stop = button('Stop');
+  const sendLabel = hidden('Send');
+  send.append(sendLabel);
+  /** What Send reads. While a rate limit runs down the words are shown; otherwise the arrow stands for them. */
+  const labelSend = (text: string, waiting: boolean) => { sendLabel.textContent = text; sendLabel.className = waiting ? '' : 'pg-chat-sr'; if (waiting) send.dataset.wait = ''; else delete send.dataset.wait; send.title = waiting ? '' : text; };
+  labelSend('Send', false);
+  const stop = button('', 'pg-btn pg-chat-stop');
+  stop.append(hidden('Stop'));
+  stop.title = 'Stop';
   stop.hidden = true;
-  const retry = button('Try again');
+  const retry = button('Try again', 'pg-btn pg-chat-retry');
   retry.hidden = true;
-  const fresh = button('New chat');
+  const fresh = button('', 'pg-btn pg-chat-new');
+  fresh.append(hidden('New chat'));
+  fresh.title = 'New chat';
+  head.append(title, fresh);
   const controls = make('div', 'pg-chat-row');
-  controls.append(send, stop, retry, fresh);
+  controls.append(retry);
+  const composer = make('div', 'pg-chat-composer');
+  composer.append(input, send, stop);
+  const foot = make('div', 'pg-chat-foot');
   const meta = make('p', 'pg-chat-meta');
-  block.append(style, title, log, ask, leave, review, held, input, controls, meta);
+  foot.append(make('p', '', FOOT_TEXT), meta);
+  block.append(style, head, empty, log, ask, leave, review, held, controls, composer, foot);
   root.prepend(block);
 
   let streaming: HTMLElement | null = null;
@@ -228,12 +381,12 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   let waitTimer: ReturnType<typeof setInterval> | null = null;
   const standing = (): Standing => ({ changed: agent.state().checkpoint.open, check: lastCheck, unchecked });
   const awake = () => { if (wakeTimer !== null) clearTimeout(wakeTimer); wakeTimer = null; waking?.remove(); waking = null; };
-  const endWait = () => { if (waitTimer !== null) clearInterval(waitTimer); waitTimer = null; wait = 0; send.textContent = 'Send'; };
+  const endWait = () => { if (waitTimer !== null) clearInterval(waitTimer); waitTimer = null; wait = 0; labelSend('Send', false); };
   const startWait = (seconds: number) => {
     endWait();
     wait = seconds;
-    send.textContent = sendAgainIn(wait);
-    waitTimer = setInterval(() => { wait = Math.max(0, wait - 1); send.textContent = sendAgainIn(wait); if (wait === 0 && waitTimer !== null) { clearInterval(waitTimer); waitTimer = null; } refresh(); }, 1000);
+    labelSend(sendAgainIn(wait), true);
+    waitTimer = setInterval(() => { wait = Math.max(0, wait - 1); labelSend(sendAgainIn(wait), true); if (wait === 0 && waitTimer !== null) { clearInterval(waitTimer); waitTimer = null; } refresh(); }, 1000);
   };
   /** A state of the panel: a title, what it means, and at most one thing to do about it. */
   const showState = (state: PanelState, kind: 'info' | 'error'): HTMLElement => {
@@ -285,7 +438,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     revert.dataset.action = 'revert';
     const row = make('div', 'pg-chat-row');
     row.append(keep, revert);
-    review.replaceChildren(make('p', '', text), row);
+    review.replaceChildren(make('strong', '', REVIEW_TEXT.title), make('p', '', `${text} ${REVIEW_TEXT.body}`), row);
     keep.addEventListener('click', () => { agent.keep(); refresh(); });
     revert.addEventListener('click', () => {
       const outcome = agent.revert();
@@ -299,7 +452,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       cancel.dataset.action = 'cancel-revert';
       const choices = make('div', 'pg-chat-row');
       choices.append(cancel, anyway);
-      review.replaceChildren(make('p', '', 'You have edited the project since the agent started. Reverting puts everything back to how it was before the agent began, and your own edits since then are lost too.'), choices);
+      review.replaceChildren(make('strong', '', REVIEW_TEXT.warnTitle), make('p', '', REVIEW_TEXT.warnBody), choices);
       anyway.addEventListener('click', () => { agent.revert({ discardReaderChanges: true }); delete review.dataset.warned; refresh(); });
       cancel.addEventListener('click', () => { delete review.dataset.warned; review.hidden = true; refresh(); });
     });

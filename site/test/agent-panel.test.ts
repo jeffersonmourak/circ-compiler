@@ -1,6 +1,6 @@
 // The words the chat panel puts in front of the reader.
 import { describe, expect, test } from 'bun:test';
-import { HANDOVER_TEXT, KEEPING_TEXT, describeChanges, describeLeaving, describeConfirmation, describeHandover, describeTool } from '../src/scripts/agent/panel.ts';
+import { EMPTY_TEXT, FOOT_TEXT, REVIEW_TEXT, HANDOVER_TEXT, KEEPING_TEXT, describeChanges, describeLeaving, describeConfirmation, describeHandover, describeTool } from '../src/scripts/agent/panel.ts';
 
 const none = { projectsAdded: [], projectsRemoved: [], projectsChanged: [], projectSwitched: false, entryChanged: false, preloadsChanged: false, facesChanged: false };
 
@@ -82,5 +82,23 @@ describe('where a chat is kept, and leaving it', () => {
     expect(KEEPING_TEXT.checkpointDropped).toBe('The undo point for this project was dropped to make room. The change stands.');
     expect(KEEPING_TEXT.interrupted.title).toBe('The reply was interrupted.');
     expect(KEEPING_TEXT.notKept).toBe('The chat you had here could not be kept. This project’s chat is open in another tab, and a project has one chat.');
+  });
+});
+
+describe('the words around the transcript', () => {
+  test('each way to begin fills the composer with a sentence of its own', () => {
+    expect(EMPTY_TEXT.starters.map((starter) => starter.key)).toEqual(['explain', 'build', 'table']);
+    expect(new Set(EMPTY_TEXT.starters.map((starter) => starter.prompt)).size).toBe(3);
+    for (const starter of EMPTY_TEXT.starters) expect(starter.prompt.length).toBeGreaterThan(starter.title.length);
+  });
+
+  test('the empty state and the footer promise only what the checkpoint does', () => {
+    expect(EMPTY_TEXT.body).toContain('checkpoint you can revert to');
+    expect(FOOT_TEXT).toBe('Keep or revert every change');
+  });
+
+  test('the revert warning says the reader\'s own edits go too', () => {
+    expect(REVIEW_TEXT.warnBody).toContain('your own edits since then are lost too');
+    expect(REVIEW_TEXT.body).toBe('Revert restores the project as it was.');
   });
 });
