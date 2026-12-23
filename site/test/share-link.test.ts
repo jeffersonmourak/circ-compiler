@@ -23,6 +23,8 @@ import {
 } from '../src/utils/share-link.ts';
 import { examples } from '../src/content/examples.ts';
 import { tour } from '../src/content/tour.ts';
+import { SAP1_FRAGMENT } from '../src/content/sap1-link.ts';
+import { entryIndex, fromSource } from '../src/scripts/file-tabs.ts';
 
 const zlibCodec: DeflateCodec = {
   deflateRaw: async (bytes) => new Uint8Array(deflateRawSync(bytes)),
@@ -390,5 +392,93 @@ describe('open panels in a link', () => {
     expect(await encodeShare(source, null, fits.chars + text.length - 1, undefined, ui)).toEqual({
       ok: false, reason: 'too-large', key: 'src0', chars: fits.chars + text.length, cap: fits.chars + text.length - 1,
     });
+  });
+});
+
+describe('the entry file in a link', () => {
+  const two = '// half.circ\ninput a\ninput b\noutput s = a xor b\n\n// main.circ\nimport "half.circ" as half\ninput x\ninput y\noutput z = half(x, y).s\n';
+
+  test('a link names the entry it is given, and the reader opens on it', async () => {
+    const encoded = await encodeShare(two, zlibCodec, SHARE_CAP, undefined, undefined, '', 'half.circ');
+    if (!encoded.ok) throw new Error('expected a link');
+    expect(encoded.fragment.endsWith('&entry=half.circ')).toBe(true);
+    expect(encoded.entryChars).toBe('half.circ'.length);
+    const intent = readHash(encoded.fragment);
+    expect(intent.entry).toBe('half.circ');
+    const decoded = await decodeShare(encoded.fragment, zlibCodec);
+    if (!decoded.ok) throw new Error('expected a source');
+    const tabs = fromSource(decoded.source);
+    expect(tabs.files[entryIndex(tabs, intent.entry)].name).toBe('half.circ');
+  });
+
+  test('a link with no entry is the link it always was', async () => {
+    const plain = await encodeShare(two, zlibCodec);
+    const none = await encodeShare(two, zlibCodec, SHARE_CAP, undefined, undefined, '', undefined);
+    if (!plain.ok || !none.ok) throw new Error('expected links');
+    expect(none.fragment).toBe(plain.fragment);
+    expect(none.fragment).not.toContain('entry=');
+    expect(none.chars).toBe(plain.chars);
+  });
+
+  test('the entry counts toward the cap', async () => {
+    const plain = await encodeShare(two, zlibCodec);
+    if (!plain.ok) throw new Error('expected a link');
+    const over = await encodeShare(two, zlibCodec, plain.chars + 'half.circ'.length - 1, undefined, undefined, '', 'half.circ');
+    expect(over.ok).toBe(false);
+    const fits = await encodeShare(two, zlibCodec, plain.chars + 'half.circ'.length, undefined, undefined, '', 'half.circ');
+    expect(fits.ok).toBe(true);
+  });
+
+  test('a name the marker format cannot hold is neither written nor read', async () => {
+    for (const bad of ['', 'half', 'a/b.circ', 'half.circ&pick=x', '<builtin>/xor.circ', 'half.circ ']) {
+      const encoded = await encodeShare(two, zlibCodec, SHARE_CAP, undefined, undefined, '', bad);
+      if (!encoded.ok) throw new Error('expected a link');
+      expect(encoded.fragment).not.toContain('entry=');
+    }
+    // Read back, `&` ends a key, so that one is not a name a reader can see.
+    for (const bad of ['', 'half', 'a/b.circ', '<builtin>/xor.circ', 'half.circ%20', '../half.circ']) {
+      expect(readHash(`#src0=AAAA&entry=${bad}`).entry).toBeUndefined();
+    }
+  });
+
+  test('an entry the project does not have falls back to the last file', () => {
+    const tabs = fromSource(two);
+    expect(entryIndex(tabs, 'gone.circ')).toBe(1);
+    expect(entryIndex(tabs, undefined)).toBe(1);
+    expect(entryIndex(tabs, null)).toBe(1);
+  });
+});
+
+describe('links made before the entry key existed still open', () => {
+  // Written by hand in the format the site shipped before `entry`: plain
+  // base64url under `src0`, then the panels. Nothing here is produced by the
+  // encoder under test.
+  const OLD_PLAIN = '#src0=Ly8gaGFsZi5jaXJjCmlucHV0IGEKaW5wdXQgYgpvdXRwdXQgcyA9IGEgeG9yIGIKCi8vIG1haW4uY2lyYwppbXBvcnQgImhhbGYuY2lyYyIgYXMgaGFsZgppbnB1dCB4CmlucHV0IHkKb3V0cHV0IHogPSBoYWxmKHgsIHkpLnMK&ui=truth,data,hex';
+
+  test('a hand-written old link decodes, keeps its panels, and opens on the last file', async () => {
+    const intent = readHash(OLD_PLAIN);
+    expect(intent.entry).toBeUndefined();
+    expect(intent.unknown).toBeUndefined();
+    expect(decodeShareUi(intent.ui)).toEqual({ view: 'truth', data: true, base: 'hex' });
+    const decoded = await decodeShare(OLD_PLAIN, zlibCodec);
+    if (!decoded.ok) throw new Error('expected a source');
+    const tabs = fromSource(decoded.source);
+    expect(tabs.files.map((file) => file.name)).toEqual(['half.circ', 'main.circ']);
+    expect(tabs.files[entryIndex(tabs, intent.entry)].name).toBe('main.circ');
+  });
+
+  test('the committed SAP-1 link, generated before the key existed, opens as it did', async () => {
+    const intent = readHash(SAP1_FRAGMENT);
+    expect(intent.entry).toBeUndefined();
+    expect(intent.unknown).toBeUndefined();
+    expect(intent.img).toBeDefined();
+    expect(intent.face).toBeDefined();
+    const decoded = await decodeShare(SAP1_FRAGMENT, zlibCodec);
+    if (!decoded.ok) throw new Error('expected a source');
+    const tabs = fromSource(decoded.source);
+    expect(tabs.files.length).toBeGreaterThan(1);
+    expect(entryIndex(tabs, intent.entry)).toBe(tabs.files.length - 1);
+    const images = await decodeShareImages(SAP1_FRAGMENT, zlibCodec);
+    expect(images?.ok).toBe(true);
   });
 });

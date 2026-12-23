@@ -235,7 +235,7 @@ export function fromBase64Url(s: string): Uint8Array | null {
 }
 
 export type EncodeResult =
-  | { ok: true; key: ShareKey; payload: string; fragment: string; chars: number; imageChars: number; uiChars: number; faceChars: number }
+  | { ok: true; key: ShareKey; payload: string; fragment: string; chars: number; imageChars: number; uiChars: number; faceChars: number; entryChars: number }
   | { ok: false; reason: 'too-large'; key: ShareKey; chars: number; cap: number };
 
 export type ImageDecodeResult =
@@ -295,8 +295,15 @@ async function pack(text: string, codec?: DeflateCodec | null): Promise<{ deflat
  * `images` are the project's kept memory images, by file name. They ride in a
  * second key, and `ui` is the sharer's open panels, in a third. `faces` is the
  * project's chip faces, already as text (`encodeShareFaces`), in a fourth.
- * `chars` counts all four, because the cap is on the link.
+ * `entry` is the file the sharer had selected as the compilation entry, in a
+ * fifth; a caller leaves it out when that is the last file, which is what a
+ * link without the key opens on. `chars` counts all five, because the cap is
+ * on the link.
  */
+/** A file name as the marker format allows it (`utils/split-files.ts`), so the
+ *  key needs no escaping. */
+const ENTRY_NAME = /^[\w.-]+\.circ$/;
+
 export async function encodeShare(
   source: string,
   codec?: DeflateCodec | null,
@@ -304,6 +311,7 @@ export async function encodeShare(
   images?: ShareImages,
   ui?: ShareUi,
   faces: string = '',
+  entry?: string,
 ): Promise<EncodeResult> {
   const src = await pack(source, codec);
   const key: ShareKey = src.deflated ? 'src' : 'src0';
@@ -311,10 +319,11 @@ export async function encodeShare(
   const img = tidy ? await pack(JSON.stringify(tidy), codec) : null;
   const imageChars = img ? img.payload.length : 0;
   const panels = encodeShareUi(ui);
-  const chars = src.payload.length + imageChars + panels.length + faces.length;
+  const file = entry !== undefined && ENTRY_NAME.test(entry) ? entry : '';
+  const chars = src.payload.length + imageChars + panels.length + faces.length + file.length;
   if (chars > cap) return { ok: false, reason: 'too-large', key, chars, cap };
-  const tail = (img ? `&${img.deflated ? 'img' : 'img0'}=${img.payload}` : '') + (panels ? `&ui=${panels}` : '') + (faces ? `&face=${faces}` : '');
-  return { ok: true, key, payload: src.payload, fragment: `#${key}=${src.payload}${tail}`, chars, imageChars, uiChars: panels.length, faceChars: faces.length };
+  const tail = (img ? `&${img.deflated ? 'img' : 'img0'}=${img.payload}` : '') + (panels ? `&ui=${panels}` : '') + (faces ? `&face=${faces}` : '') + (file ? `&entry=${file}` : '');
+  return { ok: true, key, payload: src.payload, fragment: `#${key}=${src.payload}${tail}`, chars, imageChars, uiChars: panels.length, faceChars: faces.length, entryChars: file.length };
 }
 
 /**
@@ -335,6 +344,9 @@ export interface HashIntent {
   ui?: string;
   /** The project's chip faces, as written; `decodeShareFaces` reads it. */
   face?: string;
+  /** The sharer's entry file. Absent in a link made before the key existed,
+   *  and in one whose entry is the last file: both open on the last file. */
+  entry?: string;
   /** Present but unrecognised; still owed a fall-through note. */
   unknown?: readonly string[];
 }
@@ -359,6 +371,7 @@ export function readHash(hash: string): HashIntent {
     else if (name === 'pick') intent.pick = decodeURIComponent(value);
     else if (name === 'ui') intent.ui = value;
     else if (name === 'face') intent.face = value;
+    else if (name === 'entry') { if (ENTRY_NAME.test(value)) intent.entry = value; }
     else unknown.push(name);
   }
   // `#src=` wins; `#src0=` only fills in when it is absent.
@@ -370,7 +383,7 @@ export function readHash(hash: string): HashIntent {
 
 /** What a fragment counts toward the cap: the sum `encodeShare` checks. */
 export function shareChars(intent: HashIntent): number {
-  return (intent.src?.payload.length ?? 0) + (intent.img?.payload.length ?? 0) + (intent.ui?.length ?? 0) + (intent.face?.length ?? 0);
+  return (intent.src?.payload.length ?? 0) + (intent.img?.payload.length ?? 0) + (intent.ui?.length ?? 0) + (intent.face?.length ?? 0) + (intent.entry?.length ?? 0);
 }
 
 export async function decodeShare(hash: string, codec?: DeflateCodec | null, limits: DecodeLimits = {}): Promise<DecodeResult> {

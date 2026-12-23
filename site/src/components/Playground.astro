@@ -734,6 +734,7 @@ const groups = displayGroups(catalogue, []);
     moveFile,
     nameError,
     renameFile,
+    entryIndex,
     rootIndex,
     select as selectTab,
     setBody,
@@ -2048,13 +2049,16 @@ const groups = displayGroups(catalogue, []);
     // ---- the workspace ----
     /** Load a project by id. A switch replaces the whole document registry, so
      *  the previous project's text is never one Ctrl-Z away. */
+    /** The entry file a share link should name: none when it is the last
+     *  file, which a link opens on anyway. */
+    function shareEntry(): string | undefined {
+      return state.tabs.active === rootIndex(state.tabs) ? undefined : activeFile(state.tabs).name;
+    }
     function loadProject(id: string, opts: { restoreFile?: string | null } = {}) {
       const text = resolveSource(id, catalogue, store.envelope.scratch);
       if (text === null) return false;
       state.tabs = fromSource(text);
-      const wanted = opts.restoreFile;
-      const index = wanted ? state.tabs.files.findIndex((f) => f.name === wanted) : -1;
-      state.tabs = selectTab(state.tabs, index >= 0 ? index : rootIndex(state.tabs));
+      state.tabs = selectTab(state.tabs, entryIndex(state.tabs, opts.restoreFile));
       source.value = toSource(state.tabs);
       editor?.setDocuments(state.tabs.files.map((f) => f.body), state.tabs.active);
       if (store.envelope.activeId !== id) {
@@ -3054,7 +3058,7 @@ const groups = displayGroups(catalogue, []);
       shareBtn.disabled = true;
       try {
         const source = toSource(state.tabs);
-        const result = await encodeShare(source, webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText());
+        const result = await encodeShare(source, webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText(), shareEntry());
         if (!result.ok) {
           // Past the cap the link is useless, so offer the thing that is not.
           const copied = await copyText(source);
@@ -4152,7 +4156,8 @@ const groups = displayGroups(catalogue, []);
         });
         if (created) {
           restorePanels = true;
-          loadProject(created);
+          // The sharer's entry file; a link without one opens on the last file.
+          loadProject(created, { restoreFile: intent.entry });
           status.textContent = !sharedImages ? 'Opened the shared circuit as a new project.'
             : sharedImages.ok ? 'Opened the shared circuit and its memory images as a new project.'
             : 'Opened the shared circuit as a new project; its memory images could not be read.';
@@ -7123,9 +7128,9 @@ const groups = displayGroups(catalogue, []);
     }
     async function createShareLinkForAgent(input: any) {
       const blocked = exactTarget(input); if (blocked) return blocked;
-      const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText());
+      const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText(), shareEntry());
       if (!result.ok) return agentError('SHARE_TOO_LARGE', `The encoded share payload has ${result.chars} characters; the cap is ${result.cap}.`, false, { chars: String(result.chars), cap: String(result.cap), key: result.key });
-      return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: SHARE_CAP, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source', ...(result.uiChars > 0 ? ['open panels'] : []), ...(result.faceChars > 0 ? ['chip faces'] : [])], omissions: SOURCE_OMISSIONS } };
+      return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: SHARE_CAP, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source', ...(result.uiChars > 0 ? ['open panels'] : []), ...(result.faceChars > 0 ? ['chip faces'] : []), ...(result.entryChars > 0 ? ['entry file'] : [])], omissions: SOURCE_OMISSIONS } };
     }
     function downloadArtifactForAgent(input: any) {
       if (!state.artifact || input.expectedArtifactId !== state.artifact.id) return agentError('ARTIFACT_CONFLICT', 'The artifact changed; reread status.');
