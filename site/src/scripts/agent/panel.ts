@@ -7,6 +7,7 @@
 // It reads the playground's own tokens and button classes, so it follows the
 // theme. Its look follows the design boards for the agent panel; its icons
 // are CSS masks, so the transcript stays text and is stored as before.
+import { mountAccount, type AccountView } from './account.ts';
 import { drawMarkdown, parseMarkdown } from './markdown.ts';
 import type { CheckpointSummary } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
@@ -27,7 +28,52 @@ const STYLE = `
 /* the head: what this is. New chat sits in the panel's own header, beside Close. */
 .pg-chat-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex: none; margin: -4px 0 0; border-bottom: 1px solid var(--border); }
 .pg-chat-head .pg-side-title { margin: 0 0 -1px; padding: 0 2px 7px; border-bottom: 2px solid var(--accent); color: var(--accent); font: 600 12.5px/1.4 var(--font-mono); letter-spacing: 0; text-transform: none; }
-.pg-chat-head span { color: var(--chat-ink2); font-size: 11.5px; }
+.pg-chat-head span { margin-left: auto; color: var(--chat-ink2); font-size: 11.5px; }
+.pg-chat-tab { margin: 0 0 -1px; padding: 0 2px 7px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--chat-ink2); font: 12.5px/1.4 var(--font-mono); cursor: pointer; }
+.pg-chat-head .pg-side-title .pg-chat-tab { margin: 0; padding: 0; border: 0; color: inherit; font: inherit; }
+.pg-chat-tab:hover { color: var(--fg); }
+.pg-chat-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pg-chat[data-view='account'] .pg-chat-head .pg-side-title { border-bottom-color: transparent; color: var(--chat-ink2); font-weight: 400; }
+.pg-chat[data-view='account'] .pg-chat-tab[data-tab='account'] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
+.pg-chat[data-view='account'] > :not(style, .pg-chat-head, .pg-chat-account) { display: none !important; }
+.pg-chat:not([data-view='account']) > .pg-chat-account { display: none; }
+
+/* sign-in, the terms and the account: the reader's standing with the service, never part of a chat */
+.pg-chat-gate { display: flex; flex-direction: column; gap: 12px; flex: none; }
+.pg-chat .pg-chat-gate p { margin: 0; color: var(--chat-ink2); font-size: 12px; }
+.pg-chat-gate h4 { margin: 0; font: 400 24px/1.2 var(--font-prose); letter-spacing: 0; color: var(--fg); }
+.pg-chat[data-auth='signed_out'] .pg-chat-empty, .pg-chat[data-auth='consent'] .pg-chat-empty { flex: none; }
+.pg-chat[data-auth='signed_out'] .pg-chat-starters, .pg-chat[data-auth='consent'] .pg-chat-empty > * { display: none; }
+.pg-chat:is([data-auth='signed_out'], [data-auth='consent']) .pg-chat-log:empty { display: none; }
+.pg-chat:is([data-auth='signed_out'], [data-auth='consent']) .pg-chat-gate { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.pg-chat-signin strong { font-size: 13px; }
+.pg-chat-providers { display: flex; flex-direction: column; gap: 8px; }
+.pg-chat-provider { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'/%3E%3Cpath d='M4 20c1.6-3.4 4.4-5 8-5s6.4 1.6 8 5'/%3E%3C/svg%3E"); display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 38px; }
+.pg-chat-provider::before, .pg-chat-avatar::before { content: ''; flex: none; width: 15px; height: 15px; background: currentColor; -webkit-mask: var(--chat-icon) center / contain no-repeat; mask: var(--chat-icon) center / contain no-repeat; }
+.pg-chat-provider:disabled { opacity: 0.6; cursor: progress; }
+.pg-chat-provider[data-busy]::before { -webkit-mask: none; mask: none; background: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; box-sizing: border-box; animation: pg-chat-turn 0.8s linear infinite; }
+@keyframes pg-chat-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .pg-chat-provider[data-busy]::before { animation: none; } }
+.pg-chat .pg-chat-gate .pg-chat-signin-failed { color: var(--chat-warn); }
+.pg-chat-about { display: flex; flex-direction: column; gap: 6px; }
+.pg-chat-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.pg-chat-told { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--chat-line); border-radius: 8px; background: var(--bg); }
+.pg-chat-told strong { font-weight: 600; font-size: 12px; }
+.pg-chat-told p + strong { margin-top: 6px; }
+.pg-chat-check { display: grid; grid-template-columns: 18px 1fr; column-gap: 10px; align-items: start; cursor: pointer; }
+.pg-chat-check input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.pg-chat-check small { display: block; color: var(--chat-ink2); font-size: 11.5px; }
+.pg-chat-account { display: flex; flex-direction: column; gap: 14px; flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.pg-chat .pg-chat-account p { margin: 0; color: var(--chat-ink2); font-size: 12px; }
+.pg-chat-section { display: flex; flex-direction: column; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.pg-chat-section .pg-side-title { margin: 0; }
+.pg-chat-who { display: flex; align-items: center; gap: 8px; }
+.pg-chat-who strong { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.pg-chat-avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; border: 1px solid var(--chat-line); border-radius: 50%; color: var(--accent); --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'/%3E%3Cpath d='M4 20c1.6-3.4 4.4-5 8-5s6.4 1.6 8 5'/%3E%3C/svg%3E"); }
+.pg-chat-facts { display: grid; grid-template-columns: 76px 1fr; gap: 6px 8px; margin: 0; font-size: 12px; }
+.pg-chat-facts dt { color: var(--chat-ink2); }
+.pg-chat-facts dd { margin: 0; overflow-wrap: anywhere; }
+.pg-chat .pg-chat-account .pg-chat-standin { font-size: 11.5px; }
 .pg-chat-new { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14'/%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E"); display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; margin-left: auto; padding: 0; border: 0; border-radius: 6px; background: transparent; color: color-mix(in srgb, var(--fg) 80%, var(--bg)); cursor: pointer; }
 .pg-chat-new::before { content: ''; width: 17px; height: 17px; background: currentColor; -webkit-mask: var(--chat-icon) center / contain no-repeat; mask: var(--chat-icon) center / contain no-repeat; }
 .pg-chat-new:hover:not(:disabled) { background: var(--pane-label-bg); color: var(--fg); }
@@ -336,7 +382,10 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   /** A control drawn as an icon: its name stays in the page for a screen reader and for the checks. */
   const hidden = (label: string) => make('span', 'pg-chat-sr', label);
   const head = make('div', 'pg-chat-head');
-  const title = make('h3', 'pg-side-title', 'Chat');
+  const title = make('h3', 'pg-side-title');
+  const chatTab = button('Chat', 'pg-chat-tab');
+  chatTab.dataset.tab = 'chat';
+  title.append(chatTab);
   title.setAttribute('aria-label', 'Chat (prototype)');
   const empty = make('div', 'pg-chat-empty');
   const pitch = make('div', '');
@@ -387,7 +436,12 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   const fresh = button('', 'pg-chat-new');
   fresh.append(hidden('New chat'));
   fresh.title = 'New chat';
-  head.append(title, make('span', '', 'prototype'));
+  // Sign-in, when the agent has it: its card and the terms sit under the transcript, the account on a tab of its own.
+  const showView = (view: 'chat' | 'account') => { if (view === 'account') block.dataset.view = 'account'; else delete block.dataset.view; };
+  const account: AccountView | null = agent.auth ? mountAccount(doc, agent.auth, { showChat: () => showView('chat'), showAccount: () => showView('account'), onChange: () => refresh(), connectOutside: null }) : null;
+  chatTab.addEventListener('click', () => showView('chat'));
+  let locked = false;
+  head.append(title, ...(account ? [account.tab] : []), make('span', '', 'prototype'));
   // New chat belongs with the panel's own controls, beside Close; a panel without that header keeps it here.
   const close = root.closest('[data-side-panel]')?.querySelector('.pg-side-head .pg-side-close');
   if (close) close.before(fresh); else head.append(fresh);
@@ -398,7 +452,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   const foot = make('div', 'pg-chat-foot');
   const meta = make('p', 'pg-chat-meta');
   foot.append(make('p', '', FOOT_TEXT), meta);
-  block.append(style, head, empty, log, ask, leave, review, held, controls, composer, foot);
+  block.append(style, head, empty, log, ...(account ? [account.gate] : []), ask, leave, review, held, controls, composer, foot, ...(account ? [account.page] : []));
   root.prepend(block);
 
   // Replies are drawn as rich text beside the plain text they arrived as. The
@@ -503,8 +557,15 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     send.hidden = state.busy;
     stop.hidden = !state.busy;
     const closed = state.readOnly || state.loading;
-    input.disabled = state.full || closed;
-    send.disabled = state.full || wait > 0 || closed;
+    // Signed out, or not yet agreed: the composer waits, and says for what.
+    const lock = account ? account.sync() : null;
+    const auth = agent.auth?.state().status ?? 'off';
+    if (auth === 'off') delete block.dataset.auth; else block.dataset.auth = auth;
+    if (auth !== 'signed_in') showView('chat');
+    if (lock) input.placeholder = lock.placeholder; else if (locked) input.placeholder = PLACEHOLDER;
+    locked = lock !== null;
+    input.disabled = state.full || closed || locked;
+    send.disabled = state.full || wait > 0 || closed || locked;
     fresh.disabled = state.busy || closed;
     retry.disabled = closed;
     // Where the chat is kept is said only when it is not where the reader would expect.
@@ -512,7 +573,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     held.hidden = keeping === '';
     held.textContent = keeping;
     held.dataset.keeping = state.readOnly ? 'other-tab' : keeping ? 'memory' : '';
-    meta.textContent = rounds === 0 ? '' : `${rounds} model call${rounds === 1 ? '' : 's'}${priced ? ` · $${cost.toFixed(4)}` : ''}`;
+    meta.textContent = lock ? lock.foot : rounds === 0 ? '' : `${rounds} model call${rounds === 1 ? '' : 's'}${priced ? ` · $${cost.toFixed(4)}` : ''}`;
     renderReview(state.busy, state.checkpoint);
   }
 
@@ -623,7 +684,9 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
         const kept = isBlock(error.code) && answered === 0 && pending !== null && agent.withdraw();
         if (kept && pending) { pending.bubble.dataset.state = 'unsent'; if (input.value.trim() === '') input.value = pending.text; }
         const state = describeError(error, { kept, standing: standing(), now: Date.now() });
-        showState(state, 'error');
+        // With sign-in in force the card under the transcript says it, with the way back in.
+        const signedOut = error.code === 'UNAUTHENTICATED' && agent.auth !== undefined && agent.auth.state().status === 'signed_in';
+        if (signedOut) agent.auth?.expire(); else showState(state, 'error');
         if (state.action === 'retry') { retry.textContent = error.code === 'STREAM_DROPPED' ? 'Retry' : 'Try again'; retry.hidden = false; }
         const seconds = error.code === 'RATE_LIMITED' ? retryWait(error) : null;
         if (kept && seconds !== null && seconds > 0) startWait(seconds);
@@ -752,5 +815,5 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   block.addEventListener('pointerenter', onFocus);
   refresh();
 
-  return { destroy: () => { off(); offHandover(); offChange(); awake(); endWait(); watcher.disconnect(); follow?.disconnect(); fresh.remove(); block.remove(); } };
+  return { destroy: () => { off(); offHandover(); offChange(); awake(); endWait(); watcher.disconnect(); follow?.disconnect(); fresh.remove(); account?.destroy(); block.remove(); } };
 }

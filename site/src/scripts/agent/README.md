@@ -76,3 +76,22 @@ tool definitions; circ-services keeps copies. `site/test/agent-wire-shape.test.t
 fails when any of them changes, and says what to do: raise `AGENT_API_VERSION`
 when the change is not compatible, renew the hash, and run `bun run sync` in
 circ-services.
+
+## Sign-in (a stand-in)
+
+The service has no sign-in yet, so the panel's sign-in, consent, account and
+session-ended screens run against a stand-in (`auth.ts`): it talks to no
+server, proves nothing about anyone and sends nothing with a turn. It is off
+until asked for, and the panel then behaves as it does without it.
+
+```js
+__circAgent.auth.enable()        // sign-in in force: the composer waits for it
+__circAgent.auth.failNext()      // the next "Continue with…" fails
+__circAgent.failNext('UNAUTHENTICATED')   // the next turn ends the session
+__circAgent.auth.reset()         // a first visit again, the agreement forgotten
+__circAgent.auth.enable(false)   // off
+```
+
+`account.ts` draws the screens from the `Auth` interface alone. A real
+sign-in replaces `createStandInAuth` and keeps that interface; how a session
+is carried on `POST /v1/agent/turn` is still to be decided with the service.
