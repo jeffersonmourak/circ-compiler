@@ -12,8 +12,8 @@
 //   3. No model key is in the tree or the build, and the code that holds one
 //      is in another repository (circ-services), which the site cannot import.
 import { describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { agentApiOrigin } from '../src/utils/agent-flag.mjs';
 
@@ -65,7 +65,12 @@ describe('the gate in the page', () => {
     expect(start).toBeGreaterThan(0);
     expect(island.slice(start, orElse)).not.toContain('__circAgent');
     const entry = readFileSync(resolve(SITE, 'src/scripts/agent/entry.ts'), 'utf8');
-    expect(entry).toContain("credentials: 'include', auth: null, expose: false");
+    expect(entry).toContain("credentials: 'include', expose: false });");
+    // The module both builds share makes no sign-in of its own, and the hosted entry imports no stand-in.
+    const shared = readFileSync(resolve(SITE, 'src/scripts/agent/dev-entry.ts'), 'utf8');
+    expect(shared).not.toContain('createStandInAuth');
+    expect(shared).toContain("import type { Auth } from './auth.ts';");
+    expect(entry).not.toMatch(/from '\.\/auth\.ts'/);
   });
 
   test('every mention of the agent in the page script sits inside the branch', () => {
@@ -84,7 +89,7 @@ describe('the gate in the page', () => {
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
     const dynamic = [...island.matchAll(/import\('[^']*scripts\/agent\/[^']*'\)/g)];
-    expect(dynamic.map((match) => match[0])).toEqual(["import('../scripts/agent/entry.ts')", "import('../scripts/agent/dev-entry.ts')"]);
+    expect(dynamic.map((match) => match[0])).toEqual(["import('../scripts/agent/entry.ts')", "import('../scripts/agent/dev-entry.ts')", "import('../scripts/agent/auth.ts')"]);
     for (const one of dynamic) {
       expect(one.index).toBeGreaterThan(start);
       expect(one.index).toBeLessThan(end);
@@ -191,5 +196,50 @@ describe('the built site', () => {
     const page = readFileSync(resolve(DIST, 'playground/index.html'), 'utf8');
     expect(page).toContain('data-libcirc-wasm');
     expect(page).not.toContain('agent-dev');
+  });
+});
+
+describe('a build made for the hosted service', () => {
+  // Built here, into a folder of its own, with the flag set: about three seconds.
+  const out = resolve(SITE, '.hosted-check');
+  let built: { ok: boolean; log: string } | null = null;
+  const build = () => {
+    if (built) return built;
+    rmSync(out, { recursive: true, force: true });
+    // As a deploy builds it: `bun test` sets NODE_ENV to test, under which Vite keeps the development branches.
+    const env: Record<string, string | undefined> = Object.assign({}, process.env, { CIRC_AGENT_API: 'https://api.circ-lang.org', NODE_ENV: 'production' });
+    delete env.CIRC_AGENT_URL;
+    const run = spawnSync('bunx', ['--bun', 'astro', 'build', '--outDir', out], { cwd: SITE, env: env as NodeJS.ProcessEnv, encoding: 'utf8' });
+    built = { ok: run.status === 0, log: `${run.stdout}${run.stderr}`.slice(-2000) };
+    return built;
+  };
+  const scripts = () => walk(resolve(out, '_astro')).filter((path) => path.endsWith('.js')).map((path) => readFileSync(path, 'utf8')).join('\n');
+
+  test('holds the agent, sends the cookie, and names the service', () => {
+    expect(build()).toMatchObject({ ok: true });
+    const page = readFileSync(resolve(out, 'playground/index.html'), 'utf8');
+    expect(page).toContain('data-agent-api="https://api.circ-lang.org"');
+    expect(page).not.toContain('data-agent-dev');
+    const code = scripts();
+    expect(code).toContain('/v1/agent/turn');
+    expect(code).toContain('credentials:"include"');
+  }, 120_000);
+
+  test('holds no stand-in sign-in, no development global and no prototype badge', () => {
+    expect(build()).toMatchObject({ ok: true });
+    const everything = `${scripts()}\n${walk(out).filter((path) => path.endsWith('.html')).map((path) => readFileSync(path, 'utf8')).join('\n')}`;
+    for (const absent of ['circ.agent.auth.stand-in', 'This is a stand-in', 'Ada L.', 'ada@example.org', '__circAgent', '__circAgentHost', '"prototype"', 'Chat (prototype)']) expect({ absent, found: everything.includes(absent) }).toEqual({ absent, found: false });
+    expect(KEY_SHAPED.test(everything)).toBe(false);
+    rmSync(out, { recursive: true, force: true });
+  }, 120_000);
+
+  test('the development build keeps all three', () => {
+    const panel = readFileSync(resolve(SITE, 'src/scripts/agent/panel.ts'), 'utf8');
+    expect(panel).toContain("...(agent.badge ? [make('span', '', agent.badge)] : [])");
+    expect(panel).not.toContain("'prototype'");
+    const island = readFileSync(resolve(SITE, 'src/components/Playground.astro'), 'utf8');
+    const dev = island.slice(island.indexOf('} else if (import.meta.env.DEV) {'), island.indexOf('agentInstallation = installPageApi(el, {'));
+    expect(dev).toContain('__circAgentHost');
+    expect(dev).toContain("auth: createStandInAuth({ storage }), badge: 'prototype' });");
   });
 });

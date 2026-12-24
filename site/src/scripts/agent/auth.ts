@@ -19,6 +19,8 @@ export type AuthState =
   | { status: 'expired' };
 
 export interface Auth {
+  /** Of the stand-in alone: what the account page says so that nobody takes it for real. */
+  readonly standIn?: string;
   state(): AuthState;
   onChange(listener: () => void): () => void;
   /** Resolves once the provider has answered. Rejects when it could not. */
@@ -37,6 +39,7 @@ export interface Auth {
 export interface StandInRecord { on: boolean; status: 'signed_out' | 'consent' | 'signed_in' | 'expired'; provider: AuthProvider | null; agreed: boolean; shareText: boolean }
 
 export const STAND_IN_KEY = 'circ.agent.auth.stand-in';
+export const STAND_IN_NOTE = 'This is a stand-in. No account exists and nothing here is sent anywhere.';
 export const STAND_IN_USER = { name: 'Ada L.', email: 'ada@example.org', plan: 'Free' };
 
 const blank = (): StandInRecord => ({ on: false, status: 'signed_out', provider: null, agreed: false, shareText: false });
@@ -55,6 +58,7 @@ export function readStandIn(raw: string | null): StandInRecord {
 }
 
 export interface StandInAuth extends Auth {
+  readonly standIn: string;
   /** Put sign-in in force, or take it away again. Off, the panel asks for nothing. */
   enable(on?: boolean): void;
   /** Forget everything, the agreement included, as a first visit. */
@@ -85,6 +89,7 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
       if (record.status === 'signed_in') return { status: 'signed_in', user: user(), shareText: record.shareText };
       return { status: record.status };
     },
+    standIn: STAND_IN_NOTE,
     onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     signIn: (provider) => new Promise<void>((resolve, reject) => {
       setTimeout(() => {

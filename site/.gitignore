@@ -27,3 +27,4 @@ scripts/.compiled.json
 # regenerating the previews. Ignored so a regeneration never offers them up to
 # be committed.
 public/wasm/tour-*.wasm
+.hosted-check/

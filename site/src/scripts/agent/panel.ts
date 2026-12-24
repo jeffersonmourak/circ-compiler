@@ -386,7 +386,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   const chatTab = button('Chat', 'pg-chat-tab');
   chatTab.dataset.tab = 'chat';
   title.append(chatTab);
-  title.setAttribute('aria-label', 'Chat (prototype)');
+  title.setAttribute('aria-label', agent.badge ? `Chat (${agent.badge})` : 'Chat');
   const empty = make('div', 'pg-chat-empty');
   const pitch = make('div', '');
   pitch.append(make('h4', '', EMPTY_TEXT.title), make('p', '', EMPTY_TEXT.body));
@@ -441,7 +441,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   const account: AccountView | null = agent.auth ? mountAccount(doc, agent.auth, { showChat: () => showView('chat'), showAccount: () => showView('account'), onChange: () => refresh(), connectOutside: null }) : null;
   chatTab.addEventListener('click', () => showView('chat'));
   let locked = false;
-  head.append(title, ...(account ? [account.tab] : []), make('span', '', 'prototype'));
+  // The development page says what it is. The hosted build is given no badge.
+  head.append(title, ...(account ? [account.tab] : []), ...(agent.badge ? [make('span', '', agent.badge)] : []));
   // New chat belongs with the panel's own controls, beside Close; a panel without that header keeps it here.
   const close = root.closest('[data-side-panel]')?.querySelector('.pg-side-head .pg-side-close');
   if (close) close.before(fresh); else head.append(fresh);

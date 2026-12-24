@@ -13,7 +13,6 @@ export const ACCOUNT_TEXT = {
   outsideLink: 'Connect an outside agent',
   consent: { title: 'Before you start', sentTitle: 'Sent to the model provider', keptTitle: 'Kept by circ', agree: 'I agree to the Terms and the Privacy policy', agreeHint: 'Needed to use the agent.', share: 'Share my message text to improve the agent', shareHint: 'Optional. You can change it later under Account.', start: 'Start', cancel: 'Cancel and sign out' },
   account: { share: 'Share my message text to improve the agent', shareOff: 'Off: only token counts, tool names and outcomes are recorded.', shareOn: 'On: the text of your messages is recorded too.', signOut: 'Sign out' },
-  standIn: 'This is a stand-in. No account exists and nothing here is sent anywhere.',
   failed: 'The sign-in did not finish. Try again.',
 };
 
@@ -146,7 +145,8 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     account.append(make('h4', 'pg-side-title', 'Account'), who, facts);
     const privacy = make('section', 'pg-chat-section');
     privacy.append(make('h4', 'pg-side-title', 'Privacy'), make('p', '', ACCOUNT_TEXT.kept), share.row);
-    page.append(account, privacy, make('p', 'pg-chat-standin', ACCOUNT_TEXT.standIn));
+    page.append(account, privacy);
+    if (auth.standIn) page.append(make('p', 'pg-chat-standin', auth.standIn));
   }
 
   const sync = (): { placeholder: string; foot: string } | null => {

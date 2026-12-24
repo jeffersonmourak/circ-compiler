@@ -13,7 +13,7 @@ import { pinnedDescriptors } from './model-tools.ts';
 import { describeResult, lineDelta, touchedFiles } from './steps.ts';
 import { uniqueName } from '../../utils/playground-store.ts';
 import { browserLocks, chatLockName, type Held, type TabLocks } from './tab-lock.ts';
-import { createStandInAuth, type StandInAuth } from './auth.ts';
+import type { Auth } from './auth.ts';
 import { mountPanel } from './panel.ts';
 import { fetchTurn } from './transport.ts';
 import type { TurnError, TurnErrorCode, TurnEvent, TurnMessage, TurnRequest } from './turn-protocol.ts';
@@ -97,8 +97,10 @@ export interface DevAgent {
   closedChats(): unknown[][];
   /** The panel's side of storing and switching chats. */
   attachPanel(hooks: PanelHooks): void;
-  /** Sign-in. A stand-in until the service has one: off unless `auth.enable()` is called, and it never reaches the service. */
-  readonly auth?: StandInAuth;
+  /** Sign-in, when the page was given one. In development it is the stand-in: off unless `auth.enable()` is called, and it never reaches the service. In the hosted build it is the real one. */
+  readonly auth?: Auth;
+  /** What the panel's head calls this page, beside its title. Null in a build made for the hosted service. */
+  readonly badge: string | null;
   /** Resolves when the open project's stored chat, if any, has been loaded. */
   ready(): Promise<void>;
   /** Told when anything `state()` reports about the chat's place changes: the project, its owner, where it is kept. */
@@ -121,10 +123,13 @@ const describe = (confirmation: Confirmation): string => confirmation.kind === '
   ? `The agent wants to delete ${confirmation.files.join(', ')}. Allow it?`
   : `The agent wants to create a new project "${confirmation.name}"${confirmation.files.length ? ` with ${confirmation.files.join(', ')}` : ''}. Allow it?`;
 
-/** `credentials`, `auth` and `expose` are the hosted build's (`entry.ts`):
- *  the session cookie goes with each turn, no stand-in sign-in is made
- *  (`auth: null`), and the agent is not put on `window` (`expose: false`). */
-export function installAgent(options: { url: string; host: AgentHost; page: PlaygroundPageApi; panel?: HTMLElement | null; store?: ChatStore; locks?: TabLocks | null; credentials?: RequestCredentials; auth?: StandInAuth | null; expose?: boolean }): DevAgent {
+/** `auth` is the page's sign-in: the stand-in in development, the real one
+ *  in the hosted build. This module makes neither, so that the hosted build
+ *  holds no stand-in. `credentials` and `expose` are the hosted build's
+ *  (`entry.ts`): the session cookie goes with each turn, and the agent is not
+ *  put on `window`. `badge` is the development page's: the word beside the
+ *  panel's title. */
+export function installAgent(options: { url: string; host: AgentHost; page: PlaygroundPageApi; panel?: HTMLElement | null; store?: ChatStore; locks?: TabLocks | null; credentials?: RequestCredentials; auth?: Auth | null; expose?: boolean; badge?: string }): DevAgent {
   const { host, page } = options;
   const events: LoopEvent[] = [];
   const listeners = new Set<(event: LoopEvent) => void>();
@@ -449,7 +454,8 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     onHandover: (listener) => { handoverListeners.add(listener); return () => handoverListeners.delete(listener); },
     closedChats: () => chat.closed,
     attachPanel: (hooks) => { panel = hooks; },
-    ...(options.auth === null ? {} : { auth: options.auth ?? createStandInAuth({ storage: (() => { try { return window.localStorage; } catch { return null; } })() }) }),
+    ...(options.auth ? { auth: options.auth } : {}),
+    badge: options.badge ?? null,
     ready: () => loaded.then(() => writes).then(() => undefined),
     onChange: (listener) => { changeListeners.add(listener); return () => changeListeners.delete(listener); },
     state: () => ({ busy: chat.busy, full: chat.full, handover: how.handover === true, showNotes, project: projectId, readOnly, loading, kept, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: !readOnly && checkpoint.open, readerChanges: !readOnly && checkpoint.userChanged, summary: readOnly ? null : checkpoint.summary() } }),

@@ -7272,9 +7272,11 @@ const groups = displayGroups(catalogue, []);
         // Development only: the checks and the eval harness reach the page through this.
         (window as unknown as { __circAgentHost?: unknown }).__circAgentHost = agentHost;
         const agentUrl = el.dataset.agentUrl ?? '';
-        void import('../scripts/agent/dev-entry.ts').then(({ installAgent }) => {
+        // The stand-in sign-in is development's alone, so it is made here and not in the module both share.
+        void Promise.all([import('../scripts/agent/dev-entry.ts'), import('../scripts/agent/auth.ts')]).then(([{ installAgent }, { createStandInAuth }]) => {
           const page = agentPage();
-          if (page) installAgent({ url: agentUrl, host: agentHost, page, panel: agentPanel });
+          const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+          if (page) installAgent({ url: agentUrl, host: agentHost, page, panel: agentPanel, auth: createStandInAuth({ storage }), badge: 'prototype' });
         });
       }
     }

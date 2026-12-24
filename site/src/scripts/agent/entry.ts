@@ -7,5 +7,5 @@ import type { PlaygroundPageApi } from '../playground-contract.ts';
 import { installAgent, type AgentHost, type DevAgent } from './dev-entry.ts';
 
 export function installHostedAgent(options: { api: string; host: AgentHost; page: PlaygroundPageApi; panel?: HTMLElement | null }): DevAgent {
-  return installAgent({ url: options.api, host: options.host, page: options.page, panel: options.panel, credentials: 'include', auth: null, expose: false });
+  return installAgent({ url: options.api, host: options.host, page: options.page, panel: options.panel, credentials: 'include', expose: false });
 }
