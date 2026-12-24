@@ -8,8 +8,9 @@ dev page started with the address of a turn service.
 This directory is the page side: the loop (`loop.ts`), the chats of one page
 and the hand-over between them (`session.ts`, `handover.ts`), the panel
 (`panel.ts`), Keep and Revert (`checkpoint.ts`), the confirmations
-(`confirm.ts`), the tools the model is given (`model-tools.ts`), and the wire
-shape of one turn (`turn-protocol.ts`).
+(`confirm.ts`), the tools the model is given (`model-tools.ts`), the wire
+shape of one turn (`turn-protocol.ts`), and the account as the page and the
+service spell it (`account-protocol.ts`).
 
 The service side is not in this repository. The process that holds the model
 key, the system prompt and the eval harness live in
