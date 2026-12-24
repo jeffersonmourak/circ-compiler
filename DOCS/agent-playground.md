@@ -35,9 +35,11 @@ For the acceptance fixture, use the frozen corpus records `ref:language:parametr
 
 1. Discover schemas and call `circ_get_status`; compare the returned project, selected entry, view, and session state with the visible page.
 2. Use `circ_help` to read the reference and diagnostic, then retrieve the named tour and examples. Help is read-only and does not select, compile, or simulate a project.
-3. Create/open a scratch project, read the manifest, and make only revision-guarded edits. Wait for `circ_compile`, read file-local diagnostics, repair, and compile a current artifact.
-4. Call `circ_prepare_simulation`, wait if necessary, then use `circ_drive` with current artifact/session/live-state provenance. Its `assignments` array contains `{ pin, value, defined? }` items and `queries` contains pin-name strings; assignments settle one at a time. `circ_update_memory.action` is exactly one of `{ kind: 'poke', address, value, defined? }`, `{ kind: 'clear' }`, or `{ kind: 'load', hex }`.
-5. Use `circ_run_verification` for isolated bounded vectors. It never changes the live session, UI, or console.
+3. Create/open a scratch project, read the manifest, and make only revision-guarded edits. A `circ_update_project` operation is one of `edit` (ranges), `replace` (the whole text of a file), `create`, `rename` or `delete`; an edit offset past the end of the file means the end. Wait for `circ_compile`, read file-local diagnostics, repair, and compile a current artifact.
+4. Call `circ_prepare_simulation`, wait if necessary, then use `circ_drive` with current artifact/session/live-state provenance. Its `assignments` array contains `{ pin, value, defined? }` items and `queries` contains pin-name strings; assignments settle one at a time. `circ_update_memory.action` is exactly one of `{ kind: 'poke', address, value, defined? }`, `{ kind: 'clear' }`, or `{ kind: 'load', hex }`. A pin value, a memory value and an address are text in decimal (`5`), binary (`0b101`) or hexadecimal (`0x5`); results are always canonical hexadecimal.
+5. Use `circ_run_verification` for isolated bounded vectors. It never changes the live session, UI, or console. A case is `{ id, initialization: 'floating' | 'low', sourcePreloads: 'current' | 'none', steps }`, and a step is `{ id, actions, expect }`: actions are `drive`, `poke`, `clear`, `load` or `reset`, and an expectation is `{ kind: 'pin', name, value }` or `{ kind: 'memory', name, address, value }`. The tool's schema spells out each shape. Read the result with `circ_get_verification`.
+
+A refused tool input says where it went wrong, what belongs there, and what was received.
 6. Request/read schematic and Truth results, read bounded topology, set supported workbench/view state, and apply then clear a source highlight. Confirm each changed state in the visible workbench.
 7. Use `circ_export_source`, `circ_create_share_link`, and `circ_get_transcript` for bounded handoff. Source/share omit images, live RAM, live pins, settings, transcript, and artifacts as applicable. A share link records the selected tab and the open panels in its `ui` key, as the Share button does; opening it restores them and never starts the clock.
 8. `circ_download_artifact` and `circ_download_memory` prove dispatch only. Capture browser downloads outside the tool channel to prove completion; compare one captured filename and byte length with each receipt and record SHA-256. WASM validation includes topology/provenance decoding and vectors; source/live memory bytes compare against their source/readback.
@@ -53,6 +55,7 @@ Page, project, source, target, artifact, image, session, operation, result, curs
 Project/files/entry/settings/source preloads use the documented local-storage envelope when persistence succeeds. Sessions, live pins/RAM, highlights, operations, result stores, and page IDs are memory-only. Storage failure is reported as `memory_only` or refusal; never modify local storage behind the app to manufacture a pass.
 
 - Tool input is limited to 128 KiB; result envelopes are limited to 32 KiB.
+- `circ_read_file` returns up to 8,192 characters a call, by default and at most; a longer file is read on from `nextOffset`.
 - Source and stores have their published caps; text/topology/diagnostic/Truth/verification results page with provenance-bound cursors.
 - Full topology is limited to a 4 MiB section, 32,768 components, and 65,536 connections.
 - Truth refuses RAM and projected work above 4,096 rows; filtered Truth requires its documented live-session scope.

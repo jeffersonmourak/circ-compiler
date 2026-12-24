@@ -434,5 +434,6 @@ stored 16 bytes
 - `DOCS/language.md` §6.5 — the `rom`/`ram` reference: ports, X rules, the edge rule, and how contents get in.
 - `DOCS/wasm-api.md` — every export and import on the compiled artifact, plus the topology custom-section layout.
 - `DOCS/sim-protocol.md` — the `--sim` drive protocol, including `--mem` preloads and the memory verbs.
+- circ-test (<https://github.com/jeffersonmourak/circ-test>) — tests for a circuit in your own test runner, driven by pin name over `--sim`; see "Driving a circuit from a script" in `DOCS/sim-protocol.md`.
 - `DOCS/architecture.md` and `DOCS/decisions/` — design rationale, useful when contributing.
 - `tests/fixtures/circuits/` and `tests/fixtures/projects/` — copy-and-modify templates for common circuit patterns.

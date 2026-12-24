@@ -39,6 +39,14 @@ export function toSource(state: FileTabsState): string {
 
 export const rootIndex = (state: FileTabsState): number => state.files.length - 1;
 
+/** The tab a project opens on: the named file when the project has it, and
+ *  the last file otherwise, which is where a project with no stated entry (a
+ *  share link made before links carried one, say) has always opened. */
+export function entryIndex(state: FileTabsState, wanted: string | null | undefined): number {
+  const index = wanted ? state.files.findIndex((file) => file.name === wanted) : -1;
+  return index >= 0 ? index : rootIndex(state);
+}
+
 export const activeFile = (state: FileTabsState): FileTab => state.files[state.active];
 
 const clampIndex = (state: FileTabsState, index: number): number =>

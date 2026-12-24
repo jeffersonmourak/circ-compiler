@@ -271,6 +271,59 @@ load code nope.bin
 err E_IO nope.bin: FileNotFound
 ```
 
+## Driving a circuit from a script: circ-test
+
+circ-test is a test harness built on this protocol. It starts
+`circ-compile <file>.circ --sim`, reads the handshake, and drives the circuit by
+pin name from a test in your own test runner, so an expectation runs against
+the compiled circuit and not against a model of it. Use it before you write a
+driver of your own.
+
+It lives at <https://github.com/jeffersonmourak/circ-test>; install it from the
+repository as its README describes. It needs `circ-compile` on `PATH`, or
+`CIRC_COMPILE_BIN` set to the binary. Two bindings ship, TypeScript and Zig.
+
+A TypeScript test, for any runner (bun:test, vitest, node:test):
+
+```ts
+import { test, expect } from "bun:test";
+import { load } from "circ-test";
+
+test("and gate", async () => {
+  const dut = await load("circuits/and.circ");
+  try {
+    await dut.set("a", 1);
+    await dut.set("b", 1);
+    await dut.settle();
+    expect(await dut.getInt("out")).toBe(1n);
+  } finally {
+    await dut.close();
+  }
+});
+```
+
+The calls map onto the commands above:
+
+| Call | Command | |
+| --- | --- | --- |
+| `load(path, options?)` | starts the process | Resolves once the `ready` block is read. `{ engine: "compiled" }` selects the compiled engine. |
+| `set(name, value, mask?)` | `set` | Drives a top-level input. `setUndefined(name)` drives it undefined. |
+| `settle()` | `run` | Redundant after `set`; kept for tests that read better with it. |
+| `get(name)` | `get` | Returns the value and the defined mask. `getInt(name)` returns the value as a `bigint` and throws if any bit is undefined; `isUndefined(name)` asks only that. |
+| `eval(assigns, queries)` | `eval` | One vector: assignments, then the pins to read. |
+| `reset()` | `reset` | Back to the state after load. |
+| `faults()` | `faults` | What the compiled engine has to report. |
+| `close()` | `quit` | Ends the process. Call it in `finally`. |
+
+The Zig binding has the same calls on `circ.Dut` (`Dut.load(allocator, path)`,
+`set`, `setMask`, `settle`, `get`, `getInt`, `close`), with `u64` values.
+
+The protocol is the contract and the bindings are reference implementations of
+it. Any language that can start a process and read and write lines can drive a
+circuit the same way: start `circ-compile <file>.circ --sim`, read the `ready`
+block, then send one command a line and read its reply. The repository's
+`docs/writing-a-binding.md` walks through a new binding.
+
 ## The protocol in the browser
 
 In Live and Truth, the playground's console sits in the drawer below the

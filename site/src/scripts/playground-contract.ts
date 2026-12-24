@@ -174,6 +174,7 @@ export interface WorkspaceChangeResult {
 export type TextEdit = { from: number; to: number; text: string };
 export type FileMutation =
   | { kind: 'edit'; name: string; edits: TextEdit[] }
+  | { kind: 'replace'; name: string; body: string }
   | { kind: 'create'; name: string; body?: string; before?: string | null }
   | { kind: 'rename'; name: string; newName: string }
   | { kind: 'delete'; name: string };

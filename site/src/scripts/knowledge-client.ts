@@ -3,6 +3,8 @@ import type { CompilerIdentity, CorpusRecord, HelpContext, KnowledgeIndex, Knowl
 import { decodeCursor, encodeCursor, search } from './knowledge-search.ts';
 
 const encoder = new TextEncoder();
+/** A received value, as a refusal repeats it. */
+const show = (value: unknown): string => { const text = typeof value === 'string' ? JSON.stringify(value) : String(value); return text.length > 40 ? `${text.slice(0, 40)}…` : text; };
 const error = (code: AgentError['code'], message: string, retryable = false): DomainResult<never> => ({ ok: false, error: { code, message, retryable } });
 const sha256 = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text)))].map((x) => x.toString(16).padStart(2, '0')).join('');
 const safePath = (path: string) => path.startsWith('/agent-reference/assets/') && !path.includes('..') && !path.includes('//');
@@ -76,7 +78,7 @@ export class KnowledgeClient {
     try {
       if (input.expectedCorpusId && input.expectedCorpusId !== this.options.corpusId) return error('HELP_CORPUS_CHANGED', 'The requested corpus is not installed on this page.');
       if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 512) return error('INVALID_ARGUMENT', 'query must be a nonempty string up to 512 code units.');
-      if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 10)) return error('INVALID_RANGE', 'limit must be an integer from 1 through 10.');
+      if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 10)) return error('INVALID_RANGE', `limit must be a whole number from 1 to 10; received ${show(input.limit)}. Leave it out for 5 matches, and use nextCursor for more.`);
       const { manifest, index } = await this.ready(); let offset = 0;
       if (input.cursor) { const cursor = decodeCursor(input.cursor); if (!cursor || cursor[0] !== manifest.corpusId || cursor[1] !== input.query.normalize('NFKC').toLowerCase() || cursor[2] !== (input.kind ?? null)) return error('HELP_CORPUS_CHANGED', 'The cursor belongs to another corpus or query.'); offset = cursor[3]; }
       const records = search(index, input.query, input.kind); const limit = input.limit ?? 5; const matches: unknown[] = [];
@@ -93,11 +95,12 @@ export class KnowledgeClient {
     try {
       if (input.expectedCorpusId && input.expectedCorpusId !== this.options.corpusId) return error('HELP_CORPUS_CHANGED', 'The requested corpus is not installed on this page.');
       const offset = input.offset ?? 0; const budget = input.maxCodeUnits ?? 4096;
-      if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(budget) || budget < 2 || budget > 4096) return error('INVALID_RANGE', 'offset and maxCodeUnits are outside their allowed range.');
+      if (!Number.isInteger(budget) || budget < 2 || budget > 4096) return error('INVALID_RANGE', `maxCodeUnits must be a whole number from 2 to 4096; received ${show(input.maxCodeUnits)}. Leave it out to read 4096 characters, and read a longer record on from the nextOffset the result gives.`);
+      if (!Number.isInteger(offset) || offset < 0) return error('INVALID_RANGE', `offset must be a whole number from 0; received ${show(input.offset)}.`);
       if (offset && !input.expectedCorpusId) return error('INVALID_ARGUMENT', 'expectedCorpusId is required when offset is nonzero.');
       const record = await this.record(input.id); if (!record) return error('HELP_NOT_FOUND', 'The requested reference record was not found.');
       if (record.kind === 'example') return error('INVALID_ARGUMENT', 'Use action: example to retrieve a complete example project.');
-      const text = record.text; if (offset > text.length || (offset && /[\uDC00-\uDFFF]/.test(text[offset]))) return error('INVALID_RANGE', 'offset is outside the record or splits a Unicode character.');
+      const text = record.text; if (offset > text.length || (offset && /[\uDC00-\uDFFF]/.test(text[offset]))) return error('INVALID_RANGE', offset > text.length ? `offset ${offset} is past the end of the record, which is ${text.length} characters long. Valid offsets are 0 to ${text.length}.` : `offset ${offset} falls inside a character. Use the nextOffset a read returned.`);
       let end = Math.min(text.length, offset + budget); if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--; if (record.format === 'hex') { if (offset % 2) return error('INVALID_RANGE', 'hex reads must start on a byte boundary.'); if ((end - offset) % 2) end--; }
       if (end === offset && offset < text.length) return error('RESULT_TOO_LARGE', 'The response metadata leaves no room for a complete character.');
       const { manifest } = await this.ready(); const chunk = text.slice(offset, end);

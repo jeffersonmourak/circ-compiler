@@ -655,7 +655,7 @@ const groups = displayGroups(catalogue, []);
    import { copyFaces, decodeShareFaces, dropFaces, moveFace } from '../utils/module-faces.ts';
    import { showShareRefusal } from '../scripts/share-refusal.ts';
   import { ChipFaces } from '../scripts/chip-faces.ts';
-   import { canonical, imageBytes, memoryShape, pinValue, parseHex, signal, validateDrive } from '../scripts/playground-simulation.ts';
+   import { addressProblem, canonical, imageBytes, memoryShape, parseDriveValue, pinValue, parseHex, signal, validateDrive, valueProblem } from '../scripts/playground-simulation.ts';
     import { VerificationResults, executeVerification, validateVerification } from '../scripts/playground-verification.ts';
     import { SchematicResults, TruthResults, schematicDimensions } from '../scripts/playground-inspection.ts';
     import { decodeTopology } from '../scripts/playground-topology.ts';
@@ -734,6 +734,7 @@ const groups = displayGroups(catalogue, []);
     moveFile,
     nameError,
     renameFile,
+    entryIndex,
     rootIndex,
     select as selectTab,
     setBody,
@@ -2048,13 +2049,16 @@ const groups = displayGroups(catalogue, []);
     // ---- the workspace ----
     /** Load a project by id. A switch replaces the whole document registry, so
      *  the previous project's text is never one Ctrl-Z away. */
+    /** The entry file a share link should name: none when it is the last
+     *  file, which a link opens on anyway. */
+    function shareEntry(): string | undefined {
+      return state.tabs.active === rootIndex(state.tabs) ? undefined : activeFile(state.tabs).name;
+    }
     function loadProject(id: string, opts: { restoreFile?: string | null } = {}) {
       const text = resolveSource(id, catalogue, store.envelope.scratch);
       if (text === null) return false;
       state.tabs = fromSource(text);
-      const wanted = opts.restoreFile;
-      const index = wanted ? state.tabs.files.findIndex((f) => f.name === wanted) : -1;
-      state.tabs = selectTab(state.tabs, index >= 0 ? index : rootIndex(state.tabs));
+      state.tabs = selectTab(state.tabs, entryIndex(state.tabs, opts.restoreFile));
       source.value = toSource(state.tabs);
       editor?.setDocuments(state.tabs.files.map((f) => f.body), state.tabs.active);
       if (store.envelope.activeId !== id) {
@@ -3054,7 +3058,7 @@ const groups = displayGroups(catalogue, []);
       shareBtn.disabled = true;
       try {
         const source = toSource(state.tabs);
-        const result = await encodeShare(source, webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText());
+        const result = await encodeShare(source, webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText(), shareEntry());
         if (!result.ok) {
           // Past the cap the link is useless, so offer the thing that is not.
           const copied = await copyText(source);
@@ -4152,7 +4156,8 @@ const groups = displayGroups(catalogue, []);
         });
         if (created) {
           restorePanels = true;
-          loadProject(created);
+          // The sharer's entry file; a link without one opens on the last file.
+          loadProject(created, { restoreFile: intent.entry });
           status.textContent = !sharedImages ? 'Opened the shared circuit as a new project.'
             : sharedImages.ok ? 'Opened the shared circuit and its memory images as a new project.'
             : 'Opened the shared circuit as a new project; its memory images could not be read.';
@@ -6883,7 +6888,7 @@ const groups = displayGroups(catalogue, []);
       const checked = validateDrive(session, input.assignments, queries);
       if (!checked.ok) {
         const failure = checked.failure;
-        return failure ? simulationError('SIMULATION_REFUSED', 'Simulation refused a pin operation.', false, { simCode: failure.code, arg: failure.arg }) : simulationError('INVALID_ARGUMENT', checked.message ?? 'Drive input is invalid.');
+        return failure ? simulationError('SIMULATION_REFUSED', checked.message ?? 'Simulation refused a pin operation.', false, { simCode: failure.code, arg: failure.arg }) : simulationError('INVALID_ARGUMENT', checked.message ?? 'Drive input is invalid.');
       }
       try {
         const result = session.eval(checked.assignments, queries);
@@ -6909,9 +6914,11 @@ const groups = displayGroups(catalogue, []);
       if (input.expectedSessionId !== sim.id) return simulationError('SESSION_CONFLICT', 'The simulation session changed; reread it.');
       const mem = sim.session.mems.find((item) => item.name === input.memory);
       if (!mem) return sourceMemory(activeFile(state.tabs).name, input.memory) ? simulationError('MEMORY_NOT_ROOT', 'That memory is not a root live memory.') : simulationError('SIMULATION_REFUSED', 'Simulation refused the memory name.', false, { simCode: 'E_NOMEM', arg: String(input.memory) });
-      const start = input.start === undefined ? 0n : parseHex(input.start);
+      const startProblem = input.start === undefined ? null : addressProblem(mem.name, mem.addrWidth, input.start);
+      if (startProblem !== null) return simulationError('INVALID_ARGUMENT', startProblem.replace('the address', 'the start'));
+      const start = input.start === undefined ? 0n : parseDriveValue(input.start)!;
       const count = input.count ?? 64;
-      if (start === null || !Number.isSafeInteger(count) || count < 1 || count > 256) return simulationError('INVALID_ARGUMENT', 'Memory start or count is invalid.');
+      if (!Number.isSafeInteger(count) || count < 1 || count > 256) return simulationError('INVALID_ARGUMENT', `Memory count must be a whole number from 1 to 256; received ${JSON.stringify(input.count)}.`);
       const page = sim.session.dumpMem(mem.name, start, BigInt(count));
       if (!page.ok) return simulationError('SIMULATION_REFUSED', 'Simulation refused the memory read.', false, { simCode: page.code, arg: page.arg });
       const ref = currentSimulationRef(); if (!ref) return simulationError('SESSION_CONFLICT', 'The session changed while reading.');
@@ -6924,7 +6931,7 @@ const groups = displayGroups(catalogue, []);
       if (!mem) return simulationError('SIMULATION_REFUSED', 'Simulation refused the memory name.', false, { simCode: 'E_NOMEM', arg: input.memory });
       let result: any; let words: number | null = null;
       if (!input.action || typeof input.action !== 'object') return simulationError('INVALID_ARGUMENT', 'Memory action is invalid.');
-      if (input.action.kind === 'poke') { const address = parseHex(input.action.address); const value = parseHex(input.action.value, mem.width); const defined = input.action.defined === undefined ? undefined : parseHex(input.action.defined, mem.width); if (address === null || value === null || (input.action.defined !== undefined && defined === null)) return simulationError('INVALID_ARGUMENT', 'Memory poke is invalid.'); result = session.poke(mem.name, address, value, defined ?? undefined); }
+      if (input.action.kind === 'poke') { const problem = addressProblem(mem.name, mem.addrWidth, input.action.address) ?? valueProblem(`Memory ${mem.name}`, mem.width, 'value', input.action.value) ?? (input.action.defined === undefined ? null : valueProblem(`Memory ${mem.name}`, mem.width, 'defined', input.action.defined)); if (problem !== null) return simulationError('INVALID_ARGUMENT', problem); result = session.poke(mem.name, parseDriveValue(input.action.address)!, parseDriveValue(input.action.value)!, input.action.defined === undefined ? undefined : parseDriveValue(input.action.defined)!); }
       else if (input.action.kind === 'clear') result = session.clear(mem.name);
       else if (input.action.kind === 'load') { const bytes = imageBytes(input.action.hex, mem); if (!bytes.ok) return simulationError('INVALID_ARGUMENT', bytes.message); result = session.loadImage(mem.name, bytes.bytes); if (result.ok) words = result.words; }
       else return simulationError('INVALID_ARGUMENT', 'Memory action is invalid.');
@@ -7123,9 +7130,9 @@ const groups = displayGroups(catalogue, []);
     }
     async function createShareLinkForAgent(input: any) {
       const blocked = exactTarget(input); if (blocked) return blocked;
-      const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText());
+      const target = revisions.currentTarget!; const result = await encodeShare(joinFiles(state.tabs.files), webStreamsCodec(), SHARE_CAP, shareImages(), shareUi(), chipFaces.shareText(), shareEntry());
       if (!result.ok) return agentError('SHARE_TOO_LARGE', `The encoded share payload has ${result.chars} characters; the cap is ${result.cap}.`, false, { chars: String(result.chars), cap: String(result.cap), key: result.key });
-      return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: SHARE_CAP, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source', ...(result.uiChars > 0 ? ['open panels'] : []), ...(result.faceChars > 0 ? ['chip faces'] : [])], omissions: SOURCE_OMISSIONS } };
+      return { ok: true as const, value: { url: shareUrl(location.href, result.fragment), key: result.key, payloadChars: result.chars, cap: SHARE_CAP, provenance: { target, sourceRevision: target.sourceRevision, sessionId: sim.id }, contents: ['combined marker source', ...(result.uiChars > 0 ? ['open panels'] : []), ...(result.faceChars > 0 ? ['chip faces'] : []), ...(result.entryChars > 0 ? ['entry file'] : [])], omissions: SOURCE_OMISSIONS } };
     }
     function downloadArtifactForAgent(input: any) {
       if (!state.artifact || input.expectedArtifactId !== state.artifact.id) return agentError('ARTIFACT_CONFLICT', 'The artifact changed; reread status.');

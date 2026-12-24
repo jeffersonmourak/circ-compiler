@@ -1,10 +1,17 @@
-import type { FileChunk, ProjectManifest, ProjectSummary, ProjectVersion } from './playground-contract.ts';
+import { MAX_TOOL_RESULT_BYTES, type FileChunk, type ProjectManifest, type ProjectSummary, type ProjectVersion } from './playground-contract.ts';
 import type { SourceFile } from './playground-revisions.ts';
 
 export const DEFAULT_PAGE_LIMIT = 20;
 export const MAX_PAGE_LIMIT = 50;
-export const DEFAULT_CHUNK_SIZE = 2048;
-export const MAX_CHUNK_SIZE = 4096;
+// One page holds most source files whole: a caller that reads a file in
+// pieces spends a call, and a model a whole round, on each piece. The page
+// is the default and the most, so a caller need not ask for it. 8,192 code
+// units are at most 24,576 bytes of UTF-8, inside the 32 KiB result cap.
+const encoder = new TextEncoder();
+/** What the text of one page may weigh as JSON, leaving room for the rest of the result envelope. */
+const PAGE_BYTE_BUDGET = MAX_TOOL_RESULT_BYTES - 2048;
+export const DEFAULT_CHUNK_SIZE = 8192;
+export const MAX_CHUNK_SIZE = 8192;
 
 export interface ReadProject {
   id: string; name: string; kind: 'example' | 'tour' | 'scratch'; active: boolean;
@@ -71,11 +78,22 @@ export function readFile(snapshot: WorkspaceSnapshot, input: { projectId?: strin
   if (!file) return failure('FILE_NOT_FOUND', 'The requested file is not available.');
   const offset = input.offset ?? 0;
   const size = input.maxCodeUnits ?? DEFAULT_CHUNK_SIZE;
-  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(size) || size < 2 || size > MAX_CHUNK_SIZE || offset > file.body.length || (offset > 0 && /[\uDC00-\uDFFF]/.test(file.body[offset] ?? ''))) return failure('INVALID_RANGE', 'offset or maxCodeUnits is outside the valid UTF-16 range.');
-  if (offset > 0 && input.expectedSourceRevision !== project.version.sourceRevision) return failure('REVISION_CONFLICT', 'Source changed; restart the file read.');
-  if (input.expectedSourceRevision !== undefined && input.expectedSourceRevision !== project.version.sourceRevision) return failure('REVISION_CONFLICT', 'Source changed; restart the file read.');
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(size) || size < 2 || size > MAX_CHUNK_SIZE || offset > file.body.length || (offset > 0 && /[\uDC00-\uDFFF]/.test(file.body[offset] ?? ''))) return failure('INVALID_RANGE', !Number.isSafeInteger(size) || size < 2 || size > MAX_CHUNK_SIZE ? `maxCodeUnits must be a whole number from 2 to ${MAX_CHUNK_SIZE}; received ${String(input.maxCodeUnits)}. Leave it out to read ${DEFAULT_CHUNK_SIZE} characters, and read a longer file on from nextOffset.` : offset > file.body.length ? `offset ${String(input.offset)} is past the end of the file, which is ${file.body.length} characters long.` : `offset ${String(input.offset)} must be a whole number from 0 that does not fall inside a character. Use the nextOffset a read returned.`);
+  // A chunk after the first names the revision the read began at, so a file
+  // that changes between chunks is caught. The two refusals differ: one with
+  // no revision says one is required and gives the current one, and does not
+  // claim the source changed.
+  if (offset > 0 && input.expectedSourceRevision === undefined) return failure('INVALID_ARGUMENT', `A read from an offset must name the source revision of its first chunk as expectedSourceRevision. The source is at revision ${project.version.sourceRevision}.`);
+  if (input.expectedSourceRevision !== undefined && input.expectedSourceRevision !== project.version.sourceRevision) return failure('REVISION_CONFLICT', `Source changed since revision ${input.expectedSourceRevision}; it is now ${project.version.sourceRevision}. Read the file again from offset 0.`);
   let end = Math.min(file.body.length, offset + size);
   if (end < file.body.length && /[\uDC00-\uDFFF]/.test(file.body[end] ?? '')) end -= 1;
+  // A page of text that JSON must escape heavily (control characters) can
+  // outgrow the result cap, and the registry would refuse it whole. Give a
+  // shorter page instead: the caller reads on from nextOffset as usual.
+  while (end - offset > 2 && encoder.encode(JSON.stringify(file.body.slice(offset, end))).byteLength > PAGE_BYTE_BUDGET) {
+    end = offset + Math.floor((end - offset) * 0.75);
+    if (/[\uDC00-\uDFFF]/.test(file.body[end] ?? '')) end -= 1;
+  }
   const text = file.body.slice(offset, end);
   const eof = end === file.body.length;
   return { ok: true, value: { projectId: project.id, sourceRevision: project.version.sourceRevision, name: file.name, encoding: 'utf16', offset, endOffset: end, totalCodeUnits: file.body.length, text, nextOffset: eof ? null : end, eof } };
