@@ -150,6 +150,48 @@ describe('what is left', () => {
   });
 });
 
+describe('export and delete, on the stand-in', () => {
+  test('there is a file only for someone signed in, and it says it is made up', async () => {
+    const auth = createStandInAuth({ storage: memory(), wait: 0 });
+    auth.enable();
+    expect(await auth.exportData()).toBeNull();
+    await auth.signIn('github', { shareText: true });
+    const file = await auth.exportData();
+    expect(file?.name).toBe('circ-account-stand-in.json');
+    expect(JSON.parse(file!.text)).toMatchObject({ note: expect.stringContaining('stand-in'), traceText: true });
+  });
+
+  test('deleting signs out and says so once; the next sign-in starts from nothing', async () => {
+    const auth = createStandInAuth({ storage: memory(), wait: 0 });
+    auth.enable();
+    expect(await auth.deleteAccount()).toBe(false);
+    await auth.signIn('github', { shareText: true });
+    auth.setLeft(3);
+    expect(await auth.deleteAccount()).toBe(true);
+    expect(auth.state()).toEqual({ status: 'signed_out', deleted: true });
+    await auth.signIn('github');
+    expect(auth.state()).toMatchObject({ status: 'signed_in', shareText: false });
+    expect(auth.usage()?.today.left).toBe(30);
+    auth.signOut();
+    expect(auth.state()).toEqual({ status: 'signed_out' });
+  });
+});
+
+describe('what deleting says it removes and keeps', () => {
+  test('the lists are whole sentences, and the hash is kept until a day the page names when it knows it', async () => {
+    const { ACCOUNT_TEXT } = await import('../src/scripts/agent/account.ts');
+    const text = ACCOUNT_TEXT.data;
+    expect(text.removed).toHaveLength(4);
+    expect(text.kept('Jan 1')).toHaveLength(5);
+    expect(text.kept('Jan 1')[0]).toContain(', until Jan 1.');
+    expect(text.kept(null)[0]).toContain(', until the month ends.');
+    for (const line of [...text.removed, ...text.kept('Jan 1'), text.final]) expect(line).toMatch(/^[A-Z].*\.$/);
+    // What deletion cannot reach is said, not left out.
+    const kept = text.kept(null).join(' ');
+    for (const word of ['Backups', 'PostHog', 'this browser']) expect(kept).toContain(word);
+  });
+});
+
 describe('what the screens say', () => {
   test('there is a line for every reason a sign-in fails and every change that did not happen', async () => {
     const { ACCOUNT_TEXT } = await import('../src/scripts/agent/account.ts');

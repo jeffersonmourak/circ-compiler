@@ -14,6 +14,36 @@ export const ACCOUNT_TEXT = {
   outsideLink: 'Connect an outside agent',
   consent: { title: 'Before you start', again: 'The privacy policy changed', cancelBefore: 'Cancel', sentTitle: 'Sent to the model provider', keptTitle: 'Kept by circ', agree: 'I agree to the Terms and the Privacy policy', agreeHint: 'Needed to use the agent.', share: 'Share my message text to improve the agent', shareHint: 'Optional. You can change it later under Account.', start: 'Start', cancel: 'Cancel and sign out' },
   account: { share: 'Share my message text to improve the agent', shareOff: 'Off: only token counts, tool names and outcomes are recorded.', shareOn: 'On: the text of your messages is recorded too, with PostHog, the analytics provider.', signOut: 'Sign out' },
+  /** Export and delete, on the account page. */
+  data: {
+    title: 'Your data',
+    about: 'Download everything circ’s server holds about your account, or delete the account.',
+    export: 'Download my data',
+    exporting: 'Preparing…',
+    remove: 'Delete my account…',
+    confirmTitle: 'Delete your account?',
+    removedTitle: 'Removed from circ’s server, at once',
+    removed: [
+      'Your account: your email, your name and the GitHub and Google sign-ins linked to it.',
+      'Every session. You are signed out on every device.',
+      'Your usage records: the token counts, costs and daily counts of your messages.',
+      'Your agreement to the privacy policy and your choice about sharing message text.',
+    ],
+    keptTitle: 'Kept',
+    /** `until` is the day the month's allowance starts again, or null when the page does not know it. */
+    kept: (until: string | null): string[] => [
+      `What you used this month and today, as three numbers under a keyed hash, with no email, name or id${until ? `, until ${until}` : ', until the month ends'}. If you sign up again before then, the new account starts from them.`,
+      'Totals across all accounts. They name nobody.',
+      'Backups of the database made before now, until they expire.',
+      'Analytics events already sent to PostHog: counts and outcomes, and the text of your messages if you had turned sharing on. They are not filed under your email or name.',
+      'Chats and projects in this browser. They were never on circ’s server; clear them here if you want them gone.',
+    ],
+    final: 'This cannot be undone.',
+    confirm: 'Delete my account',
+    deleting: 'Deleting…',
+    cancel: 'Keep my account',
+    deleted: 'Your account was deleted.',
+  },
   checking: { placeholder: 'Checking your sign-in…', foot: 'checking' },
   /** Why a sign-in did not happen: one line for each reason the service or the page gives. */
   reasons: {
@@ -31,6 +61,8 @@ export const ACCOUNT_TEXT = {
     sign_out: 'Signing out did not finish. You are still signed in. Try again.',
     share: 'That change was not saved. Try again.',
     consent: 'Your agreement was not saved. Try again.',
+    export: 'Your data could not be fetched. Try again.',
+    delete: 'Your account was not deleted. Nothing was removed. Try again.',
   } satisfies Record<AuthProblem, string>,
   failed: 'The sign-in did not finish. Try again.',
 };
@@ -131,11 +163,12 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     return { row, box, hint: small };
   }
 
-  function signInCard(again: boolean, reason?: AuthReason): HTMLElement {
+  function signInCard(again: boolean, reason?: AuthReason, deleted = false): HTMLElement {
     const text = again ? ACCOUNT_TEXT.again : ACCOUNT_TEXT.signIn;
     const card = make('div', 'pg-chat-card pg-chat-signin');
     card.dataset.card = again ? 'sign-in-again' : 'sign-in';
     card.append(make('strong', '', text.title), make('p', '', text.body), providers());
+    if (deleted) { const gone = make('p', '', ACCOUNT_TEXT.data.deleted); gone.setAttribute('role', 'status'); gone.dataset.notice = 'deleted'; card.append(gone); }
     if (reason) { const sorry = make('p', 'pg-chat-signin-failed', ACCOUNT_TEXT.reasons[reason] ?? ACCOUNT_TEXT.failed); sorry.setAttribute('role', 'alert'); sorry.dataset.reason = reason; card.append(sorry); }
     if (!again) card.append(make('p', '', ACCOUNT_TEXT.signIn.terms));
     return card;
@@ -155,7 +188,7 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
       }
       about.append(make('p', '', ACCOUNT_TEXT.sent), make('p', '', ACCOUNT_TEXT.kept));
       if (hooks.connectOutside) about.append(outside);
-      gate.append(signInCard(false, state.reason), about);
+      gate.append(signInCard(false, state.reason, state.deleted === true), about);
     } else if (state.status === 'expired') {
       gate.append(signInCard(true));
     } else if (state.status === 'consent') {
@@ -195,6 +228,79 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     return nodes;
   }
 
+  /** Whether the question "delete your account?" is open, and whether a request is on its way. */
+  let confirming = false;
+  let working: 'export' | 'delete' | null = null;
+
+  /** Hand the reader a file. */
+  function download(file: { name: string; text: string }): void {
+    const view = doc.defaultView;
+    if (!view) return;
+    const address = view.URL.createObjectURL(new view.Blob([file.text], { type: 'application/json' }));
+    const link = doc.createElement('a');
+    link.href = address;
+    link.download = file.name;
+    link.hidden = true;
+    doc.body.append(link);
+    link.click();
+    link.remove();
+    view.setTimeout(() => view.URL.revokeObjectURL(address), 1000);
+  }
+
+  /** The "Your data" section: the two buttons, or the question that deleting asks first. */
+  function dataSection(until: string | null, problem: AuthProblem | undefined): HTMLElement {
+    const text = ACCOUNT_TEXT.data;
+    const section = make('section', 'pg-chat-section');
+    section.dataset.section = 'data';
+    const done = () => { working = null; redraw(); };
+    if (!confirming) {
+      const save = button(working === 'export' ? text.exporting : text.export);
+      save.dataset.action = 'export';
+      save.disabled = working !== null;
+      save.addEventListener('click', () => {
+        working = 'export';
+        redraw();
+        auth.exportData().then((file) => { if (file) download(file); }).then(done, done);
+      });
+      const remove = button(text.remove);
+      remove.dataset.action = 'delete';
+      remove.disabled = working !== null;
+      remove.addEventListener('click', () => { confirming = true; redraw(); });
+      const row = make('div', 'pg-chat-row');
+      row.append(save, remove);
+      section.append(make('h4', 'pg-side-title', text.title), make('p', '', text.about), row);
+      if (problem === 'export' || problem === 'delete') section.append(problemLine(problem));
+      return section;
+    }
+    section.dataset.confirm = 'delete';
+    section.setAttribute('role', 'group');
+    section.setAttribute('aria-label', text.confirmTitle);
+    const list = (items: string[], kind: string) => {
+      const ul = make('ul', '');
+      ul.dataset.list = kind;
+      for (const item of items) ul.append(make('li', '', item));
+      return ul;
+    };
+    const yes = button(working === 'delete' ? text.deleting : text.confirm);
+    yes.dataset.action = 'confirm-delete';
+    yes.disabled = working !== null;
+    yes.addEventListener('click', () => {
+      working = 'delete';
+      redraw();
+      // Deleted or not, the question closes: the card that follows, or the problem line, says which.
+      const after = () => { confirming = false; done(); };
+      auth.deleteAccount().then(after, after);
+    });
+    const no = button(text.cancel);
+    no.dataset.action = 'cancel-delete';
+    no.disabled = working !== null;
+    no.addEventListener('click', () => { confirming = false; redraw(); });
+    const row = make('div', 'pg-chat-row');
+    row.append(no, yes);
+    section.append(make('h4', 'pg-side-title', text.confirmTitle), make('strong', '', text.removedTitle), list(text.removed, 'removed'), make('strong', '', text.keptTitle), list(text.kept(until), 'kept'), make('p', '', text.final), row);
+    return section;
+  }
+
   function problemLine(problem: AuthProblem): HTMLElement {
     const line = make('p', 'pg-chat-signin-failed', ACCOUNT_TEXT.problems[problem]);
     line.setAttribute('role', 'alert');
@@ -228,8 +334,9 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     account.append(make('h4', 'pg-side-title', 'Account'), who, facts);
     const privacy = make('section', 'pg-chat-section');
     privacy.append(make('h4', 'pg-side-title', 'Privacy'), make('p', '', ACCOUNT_TEXT.kept), share.row);
-    if (state.problem) privacy.append(problemLine(state.problem));
-    page.append(account, privacy);
+    if (state.problem === 'share' || state.problem === 'sign_out' || state.problem === 'consent') privacy.append(problemLine(state.problem));
+    const monthEnd = usage ? Date.parse(usage.month.resetsAt) : Number.NaN;
+    page.append(account, privacy, dataSection(Number.isFinite(monthEnd) ? describeDay(monthEnd) : null, state.problem));
     if (auth.standIn) page.append(make('p', 'pg-chat-standin', auth.standIn));
   }
 
@@ -237,7 +344,9 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     const state = auth.state();
     // A provider picked while signed out is forgotten once that is no longer the state.
     if (state.status !== 'signed_out') picked = null;
-    const key = `${JSON.stringify(state)}|${busy ?? ''}|${picked ?? ''}|${JSON.stringify(auth.usage())}`;
+    // The question about deleting is asked of someone signed in, and does not outlive that.
+    if (state.status !== 'signed_in') { confirming = false; working = null; }
+    const key = `${JSON.stringify(state)}|${busy ?? ''}|${picked ?? ''}|${JSON.stringify(auth.usage())}|${confirming}|${working ?? ''}`;
     if (key !== drawn) {
       // Drawn again only when what it says changes: a box replaced under the pointer loses its tick.
       drawn = key;

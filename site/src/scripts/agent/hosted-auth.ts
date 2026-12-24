@@ -155,6 +155,37 @@ export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: Auth
         if (!ended && status() === 'signed_out' && before.me) known(before.me, 'sign_out');
       })();
     },
+    exportData: async () => {
+      if (state.status !== 'signed_in' || !me) return null;
+      const before = me;
+      let text: string | null = null;
+      try {
+        const response = await deps.fetch(`${api}${ACCOUNT_PATHS.export}`, { credentials: 'include' });
+        if (response.status === 401) { me = null; set({ status: 'expired' }); return null; }
+        if (response.ok) text = await response.text();
+      } catch { text = null; }
+      if (text === null) { if (status() === 'signed_in') known(before, 'export'); return null; }
+      // A problem shown for an earlier try is over.
+      if (status() === 'signed_in' && 'problem' in state) known(before);
+      // The name is made here: a page on another origin is not shown the one the service gives.
+      return { name: `circ-account-${new Date().toISOString().slice(0, 10)}.json`, text };
+    },
+    deleteAccount: async () => {
+      if (state.status !== 'signed_in' || !me) return false;
+      const before = me;
+      let gone = false;
+      try {
+        const response = await deps.fetch(`${api}${ACCOUNT_PATHS.me}`, { method: 'DELETE', credentials: 'include' });
+        // A session that ended is not a deleted account: the reader must sign in to delete it.
+        if (response.status === 401) { me = null; set({ status: 'expired' }); return false; }
+        gone = response.status === 204;
+      } catch { gone = false; }
+      if (!gone) { if (status() === 'signed_in') known(before, 'delete'); return false; }
+      me = null;
+      try { deps.storage?.removeItem(SIGN_IN_CARRY_KEY); } catch { /* nothing was carried */ }
+      set({ status: 'signed_out', deleted: true });
+      return true;
+    },
     expire: () => { if (state.status === 'signed_in') { me = null; set({ status: 'expired' }); } },
     needConsent: () => { if (state.status === 'signed_in') set({ status: 'consent', user: state.user }); },
   };

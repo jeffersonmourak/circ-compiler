@@ -26,6 +26,8 @@ function world(options: { search?: string; me?: Me | null; carried?: unknown; do
     if (service.down) throw new TypeError('fetch failed');
     if (service.refuse.has(`${method} ${path}`)) return new Response('{}', { status: 500 });
     if (path === '/auth/logout') { service.me = null; return new Response(null, { status: 204 }); }
+    if (path === '/v1/me/export') return service.me ? new Response('{"user":{"email":"ada@example.org"}}', { status: 200, headers: { 'content-disposition': 'attachment; filename="from-the-service.json"' } }) : new Response('{}', { status: 401 });
+    if (path === '/v1/me' && method === 'DELETE') { if (!service.me) return new Response('{}', { status: 401 }); service.me = null; return new Response(null, { status: 204 }); }
     if (!service.me) return new Response('{"error":{"code":"UNAUTHENTICATED"}}', { status: 401 });
     if (method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { traceText?: boolean; consent?: string };
@@ -232,6 +234,65 @@ describe('while signed in', () => {
     w.service.me = null;
     await w.auth.refresh();
     expect(w.auth.state()).toEqual({ status: 'expired' });
+  });
+});
+
+describe('export and delete', () => {
+  test('the export is the service’s text under a name the page makes', async () => {
+    const w = world({ me: account() });
+    await w.auth.ready;
+    const file = await w.auth.exportData();
+    expect(file?.text).toBe('{"user":{"email":"ada@example.org"}}');
+    expect(file?.name).toMatch(/^circ-account-\d{4}-\d{2}-\d{2}\.json$/);
+    expect(w.service.calls.at(-1)).toEqual({ method: 'GET', path: '/v1/me/export', body: null, credentials: 'include' });
+  });
+
+  test('an export that fails says so and changes nothing; the next one that works clears it', async () => {
+    const w = world({ me: account() });
+    await w.auth.ready;
+    w.service.refuse.add('GET /v1/me/export');
+    expect(await w.auth.exportData()).toBeNull();
+    expect(w.auth.state()).toMatchObject({ status: 'signed_in', problem: 'export' });
+    w.service.refuse.clear();
+    expect(await w.auth.exportData()).not.toBeNull();
+    expect(w.auth.state()).not.toHaveProperty('problem');
+  });
+
+  test('deleting leaves the reader signed out, told that it happened, with nothing carried', async () => {
+    const w = world({ me: account() });
+    await w.auth.ready;
+    expect(await w.auth.deleteAccount()).toBe(true);
+    expect(w.service.calls.at(-1)).toEqual({ method: 'DELETE', path: '/v1/me', body: null, credentials: 'include' });
+    expect(w.auth.state()).toEqual({ status: 'signed_out', deleted: true });
+    expect(w.auth.me()).toBeNull();
+    expect(w.auth.usage()).toBeNull();
+  });
+
+  test('a delete the service did not make leaves the account as it was, and says so', async () => {
+    const refused = world({ me: account() });
+    await refused.auth.ready;
+    refused.service.refuse.add('DELETE /v1/me');
+    expect(await refused.auth.deleteAccount()).toBe(false);
+    expect(refused.auth.state()).toMatchObject({ status: 'signed_in', problem: 'delete' });
+    expect(refused.service.me).not.toBeNull();
+    const down = world({ me: account() });
+    await down.auth.ready;
+    down.service.down = true;
+    expect(await down.auth.deleteAccount()).toBe(false);
+    expect(down.auth.state()).toMatchObject({ status: 'signed_in', problem: 'delete' });
+  });
+
+  test('neither is done for someone whose session ended: they are asked to sign in again', async () => {
+    const w = world({ me: account() });
+    await w.auth.ready;
+    w.service.me = null;
+    expect(await w.auth.deleteAccount()).toBe(false);
+    expect(w.auth.state()).toEqual({ status: 'expired' });
+    expect(await w.auth.exportData()).toBeNull();
+    const out = world();
+    await out.auth.ready;
+    expect(await out.auth.deleteAccount()).toBe(false);
+    expect(out.service.calls.map((call) => call.method)).toEqual(['GET']);
   });
 });
 

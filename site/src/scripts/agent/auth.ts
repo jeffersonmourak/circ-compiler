@@ -19,14 +19,17 @@ export interface AuthUser { name: string; email: string; providers: AuthProvider
  *  not answer. */
 export type AuthReason = SignInFailure | 'session' | 'unreachable';
 /** A change the reader asked for that did not happen; what they see is as it was before. */
-export type AuthProblem = 'sign_out' | 'share' | 'consent';
+export type AuthProblem = 'sign_out' | 'share' | 'consent' | 'export' | 'delete';
+/** A copy of what the service holds about the account: a file's name and its text. */
+export interface AuthExport { name: string; text: string }
 
 export type AuthState =
   /** Sign-in is not in force: the panel behaves as it does without it. */
   | { status: 'off' }
   /** The service is being asked who this is. Nothing can be sent yet. */
   | { status: 'checking' }
-  | { status: 'signed_out'; reason?: AuthReason }
+  /** `deleted`: the reader has just deleted their account. */
+  | { status: 'signed_out'; reason?: AuthReason; deleted?: true }
   /** Signed in, on an earlier policy than the one in force: the terms are to be agreed again. */
   | { status: 'consent'; user: AuthUser; problem?: AuthProblem }
   | { status: 'signed_in'; user: AuthUser; shareText: boolean; problem?: AuthProblem }
@@ -46,6 +49,10 @@ export interface Auth {
   usage(): AuthUsage | null;
   /** Ask the service again. The panel calls it when a message ends, so the count is the service's and not a guess. */
   refresh(): Promise<void>;
+  /** Everything the service holds about the account. Null, with the `export` problem on the state, when it could not be fetched. */
+  exportData(): Promise<AuthExport | null>;
+  /** Delete the account at the service. True leaves the reader signed out, with `deleted`; false leaves them signed in, with the `delete` problem. */
+  deleteAccount(): Promise<boolean>;
   state(): AuthState;
   onChange(listener: () => void): () => void;
   /** Of the stand-in alone: what the account page says so that nobody takes it for real. */
@@ -111,10 +118,13 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
   let left = 30;
   /** Why the last sign-in failed. Not stored: a visit later starts clean. */
   let reason: AuthReason | undefined;
+  /** The account was just deleted. Not stored either. */
+  let deleted = false;
   const listeners = new Set<() => void>();
   const commit = (next: StandInRecord, why?: AuthReason) => {
     record = next;
     reason = why;
+    deleted = false;
     try { storage?.setItem(STAND_IN_KEY, JSON.stringify(record)); } catch { /* A full or closed store loses the stand-in's place, nothing more. */ }
     for (const listener of Array.from(listeners)) listener();
   };
@@ -124,7 +134,7 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
       if (!record.on) return { status: 'off' };
       if (record.status === 'consent') return { status: 'consent', user: user() };
       if (record.status === 'signed_in') return { status: 'signed_in', user: user(), shareText: record.shareText };
-      if (record.status === 'signed_out') return reason ? { status: 'signed_out', reason } : { status: 'signed_out' };
+      if (record.status === 'signed_out') return reason ? { status: 'signed_out', reason } : deleted ? { status: 'signed_out', deleted: true } : { status: 'signed_out' };
       return { status: record.status };
     },
     standIn: STAND_IN_NOTE,
@@ -135,6 +145,15 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
       return { today: { left, limit: 30, resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString() }, month: { used: (30 - left) / 300, resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString() } };
     },
     refresh: async () => {},
+    exportData: async () => (record.on && record.status === 'signed_in' ? { name: 'circ-account-stand-in.json', text: `${JSON.stringify({ note: STAND_IN_NOTE, user: user(), traceText: record.shareText }, null, 2)}\n` } : null),
+    deleteAccount: async () => {
+      if (!record.on || record.status !== 'signed_in') return false;
+      left = 30;
+      commit({ ...record, status: 'signed_out', provider: null, agreed: false, shareText: false });
+      deleted = true;
+      for (const listener of Array.from(listeners)) listener();
+      return true;
+    },
     setLeft: (value) => { left = Math.max(0, Math.min(30, Math.floor(value))); for (const listener of Array.from(listeners)) listener(); },
     onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     signIn: (provider, choices) => new Promise<void>((resolve) => {
