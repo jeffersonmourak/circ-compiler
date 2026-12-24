@@ -110,6 +110,46 @@ describe('the stand-in for sign-in', () => {
   });
 });
 
+describe('what is left', () => {
+  const usage = (left: number, used = 0.031) => ({ today: { left, limit: 30, resetsAt: '2026-12-25T00:00:00.000Z' }, month: { used, resetsAt: '2027-01-01T00:00:00.000Z' } });
+  const NOON = Date.parse('2026-12-24T12:00:00Z');
+
+  test('the footer counts down, and says when the count starts again only once none is left', async () => {
+    const { describeLeft } = await import('../src/scripts/agent/account.ts');
+    expect(describeLeft(usage(27), NOON)).toBe('27 left today');
+    expect(describeLeft(usage(1), NOON)).toBe('1 left today');
+    expect(describeLeft(usage(0), NOON)).toBe('0 left today · resets in 12 h 0 min');
+    // A reset time already past, or unreadable, is not counted down to.
+    expect(describeLeft(usage(0), Date.parse('2026-12-25T00:00:01Z'))).toBe('0 left today');
+    expect(describeLeft({ ...usage(0), today: { left: 0, limit: 30, resetsAt: 'soon' } }, NOON)).toBe('0 left today');
+  });
+
+  test('the account page gives the day and the month, each with its reset', async () => {
+    const { describeUsage } = await import('../src/scripts/agent/account.ts');
+    expect(describeUsage(usage(27), NOON)).toEqual({ today: '27 of 30 messages left · resets in 12 h 0 min', month: '3% of the monthly allowance used · resets on Jan 1' });
+    // A little is never shown as nothing, and nearly all is never shown as all.
+    expect(describeUsage(usage(27, 0.001), NOON).month).toStartWith('1% ');
+    expect(describeUsage(usage(27, 0.999), NOON).month).toStartWith('99% ');
+    expect(describeUsage(usage(27, 0), NOON).month).toStartWith('0% ');
+    expect(describeUsage(usage(0, 1), NOON).month).toStartWith('100% ');
+  });
+
+  test('the stand-in has a count only for someone signed in, and it can be set', async () => {
+    const auth = createStandInAuth({ storage: memory(), wait: 0 });
+    expect(auth.usage()).toBeNull();
+    auth.enable();
+    expect(auth.usage()).toBeNull();
+    await auth.signIn('github', { shareText: false });
+    expect(auth.usage()).toMatchObject({ today: { left: 30, limit: 30 }, month: { used: 0 } });
+    let told = 0;
+    auth.onChange(() => { told += 1; });
+    auth.setLeft(0);
+    expect(auth.usage()?.today.left).toBe(0);
+    expect(told).toBe(1);
+    await auth.refresh();
+  });
+});
+
 describe('what the screens say', () => {
   test('there is a line for every reason a sign-in fails and every change that did not happen', async () => {
     const { ACCOUNT_TEXT } = await import('../src/scripts/agent/account.ts');

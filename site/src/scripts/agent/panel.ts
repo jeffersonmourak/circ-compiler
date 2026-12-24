@@ -7,7 +7,7 @@
 // It reads the playground's own tokens and button classes, so it follows the
 // theme. Its look follows the design boards for the agent panel; its icons
 // are CSS masks, so the transcript stays text and is stored as before.
-import { mountAccount, type AccountView } from './account.ts';
+import { describeLeft, mountAccount, type AccountView } from './account.ts';
 import { drawMarkdown, parseMarkdown } from './markdown.ts';
 import type { CheckpointSummary } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
@@ -426,6 +426,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   const review = make('div', 'pg-chat-card');
   review.hidden = true;
   review.dataset.card = 'review';
+  let wasBusy = false;
   const input = make('textarea', 'pg-chat-input');
   // A sign-in leaves the page. What was being written waits in the tab's storage and is put back on return.
   const tabStorage = (): Storage | null => { try { return doc.defaultView?.sessionStorage ?? null; } catch { return null; } };
@@ -595,7 +596,13 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     held.hidden = keeping === '';
     held.textContent = keeping;
     held.dataset.keeping = state.readOnly ? 'other-tab' : keeping ? 'memory' : '';
-    meta.textContent = lock ? lock.foot : rounds === 0 ? '' : `${rounds} model call${rounds === 1 ? '' : 's'}${priced ? ` · $${cost.toFixed(4)}` : ''}`;
+    // The service's count is asked for again when a message ends, however it ended.
+    if (wasBusy && !state.busy) void agent.auth?.refresh();
+    wasBusy = state.busy;
+    const usage = agent.auth?.usage() ?? null;
+    const calls = rounds === 0 ? '' : `${rounds} model call${rounds === 1 ? '' : 's'}${priced ? ` · $${cost.toFixed(4)}` : ''}`;
+    meta.textContent = lock ? lock.foot : [usage ? describeLeft(usage, Date.now()) : '', calls].filter((part) => part !== '').join(' · ');
+    if (usage && !lock) meta.dataset.left = String(usage.today.left); else delete meta.dataset.left;
     renderReview(state.busy, state.checkpoint);
   }
 
@@ -705,7 +712,10 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
         // Blocked before the model saw it: the message goes back to the reader, to send when the block lifts.
         const kept = isBlock(error.code) && answered === 0 && pending !== null && agent.withdraw();
         if (kept && pending) { pending.bubble.dataset.state = 'unsent'; if (input.value.trim() === '') input.value = pending.text; }
-        const state = describeError(error, { kept, standing: standing(), now: Date.now() });
+        // A limit the service named no time for: the account's own times, if the page has them.
+        const known = agent.auth?.usage() ?? null;
+        const timed = error.resetsAt === undefined && known && (error.code === 'DAILY_LIMIT' || error.code === 'MONTHLY_CEILING') ? { ...error, resetsAt: error.code === 'DAILY_LIMIT' ? known.today.resetsAt : known.month.resetsAt } : error;
+        const state = describeError(timed, { kept, standing: standing(), now: Date.now() });
         // With sign-in in force the card under the transcript says it, with the way back in.
         const signedOut = error.code === 'UNAUTHENTICATED' && agent.auth !== undefined && agent.auth.state().status === 'signed_in';
         // And an account on an earlier policy is shown the terms again, there too.

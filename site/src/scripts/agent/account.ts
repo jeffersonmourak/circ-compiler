@@ -1,7 +1,8 @@
 // The panel's sign-in, consent and account screens, drawn from an `Auth`.
 // None of it is in the transcript: it is the reader's standing with the
 // service, not part of a chat, so nothing here is stored with one.
-import type { Auth, AuthProblem, AuthProvider, AuthReason, AuthState } from './auth.ts';
+import type { Auth, AuthProblem, AuthProvider, AuthReason, AuthState, AuthUsage } from './auth.ts';
+import { describeDay, describeWait } from './states.ts';
 
 /** What the screens say. The numbers and the provider are the service's promises, written once here. */
 export const ACCOUNT_TEXT = {
@@ -37,6 +38,25 @@ export const ACCOUNT_TEXT = {
 export const PROVIDER_NAME: Record<AuthProvider, string> = { github: 'GitHub', google: 'Google' };
 
 /** What the composer and the footer say while the reader may not send. Null when they may. */
+/** "27 left today", and when none is left, when the count starts again. */
+export function describeLeft(usage: AuthUsage, now: number): string {
+  const resets = Date.parse(usage.today.resetsAt);
+  if (usage.today.left > 0 || !Number.isFinite(resets) || resets <= now) return `${usage.today.left} left today`;
+  return `0 left today · resets in ${describeWait(resets - now)}`;
+}
+
+/** The two lines of the account page: today's messages and the month's allowance. */
+export function describeUsage(usage: AuthUsage, now: number): { today: string; month: string } {
+  const day = Date.parse(usage.today.resetsAt);
+  const month = Date.parse(usage.month.resetsAt);
+  const share = Math.round(usage.month.used * 100);
+  return {
+    today: `${usage.today.left} of ${usage.today.limit} messages left${Number.isFinite(day) && day > now ? ` · resets in ${describeWait(day - now)}` : ''}`,
+    // Anything used shows as at least 1%, and only an allowance used up shows as 100%.
+    month: `${usage.month.used > 0 && share === 0 ? 1 : usage.month.used < 1 && share === 100 ? 99 : share}% of the monthly allowance used${Number.isFinite(month) ? ` · resets on ${describeDay(month)}` : ''}`,
+  };
+}
+
 export function describeLock(state: AuthState): { placeholder: string; foot: string } | null {
   if (state.status === 'signed_out') return { placeholder: 'Sign in to ask…', foot: 'not signed in' };
   if (state.status === 'expired') return { placeholder: 'Sign in again to ask…', foot: 'not signed in' };
@@ -196,6 +216,15 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     const share = check(text.share, state.shareText ? text.shareOn : text.shareOff, state.shareText, 'share');
     share.box.addEventListener('change', () => auth.setShareText(share.box.checked));
     const account = make('section', 'pg-chat-section');
+    const usage = auth.usage();
+    if (usage) {
+      const lines = describeUsage(usage, Date.now());
+      for (const [name, value, key] of [['Today', lines.today, 'today'], ['This month', lines.month, 'month']] as const) {
+        const told = make('dd', '', value);
+        told.dataset.usage = key;
+        facts.append(make('dt', '', name), told);
+      }
+    }
     account.append(make('h4', 'pg-side-title', 'Account'), who, facts);
     const privacy = make('section', 'pg-chat-section');
     privacy.append(make('h4', 'pg-side-title', 'Privacy'), make('p', '', ACCOUNT_TEXT.kept), share.row);
@@ -208,7 +237,7 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     const state = auth.state();
     // A provider picked while signed out is forgotten once that is no longer the state.
     if (state.status !== 'signed_out') picked = null;
-    const key = `${JSON.stringify(state)}|${busy ?? ''}|${picked ?? ''}`;
+    const key = `${JSON.stringify(state)}|${busy ?? ''}|${picked ?? ''}|${JSON.stringify(auth.usage())}`;
     if (key !== drawn) {
       // Drawn again only when what it says changes: a box replaced under the pointer loses its tick.
       drawn = key;

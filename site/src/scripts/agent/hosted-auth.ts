@@ -12,7 +12,7 @@
 // taken out on return: the reader's choice about sharing message text, made
 // on the terms they agreed to before leaving.
 import { ACCOUNT_PATHS, POLICY_VERSION, readSignInReturn, signInAddress, type Me, type MePatch } from './account-protocol.ts';
-import type { Auth, AuthProblem, AuthProvider, AuthState, AuthUser } from './auth.ts';
+import type { Auth, AuthProblem, AuthProvider, AuthState, AuthUsage, AuthUser } from './auth.ts';
 
 /** The tab's session storage key for what a sign-in carries over the trip. */
 export const SIGN_IN_CARRY_KEY = 'circ.agent.sign-in';
@@ -40,10 +40,13 @@ export interface HostedAuth extends Auth {
   readonly ready: Promise<void>;
   /** What the service last said about the account. Null when nobody is signed in. */
   me(): Me | null;
-  /** Ask the service again: after a turn, for the day's count. */
-  refresh(): Promise<void>;
 }
 
+/** The account's counts, as the panel shows them. */
+export const usageOf = (me: Me): AuthUsage => ({
+  today: { left: Math.max(0, me.today.left), limit: me.today.limit, resetsAt: me.today.resetsAt },
+  month: { used: me.month.limitMicros > 0 ? Math.min(1, Math.max(0, me.month.usedMicros / me.month.limitMicros)) : 0, resetsAt: me.month.resetsAt },
+});
 const userOf = (me: Me): AuthUser => ({ name: me.user.displayName, email: me.user.email, providers: me.user.providers, plan: PLAN });
 
 export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: AuthPage; storage: Storage | null }): HostedAuth {
@@ -108,6 +111,7 @@ export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: Auth
     onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     ready,
     me: () => me,
+    usage: () => (me && (state.status === 'signed_in' || state.status === 'consent') ? usageOf(me) : null),
     refresh: async () => {
       if (state.status !== 'signed_in' && state.status !== 'consent') return;
       const account = await ask();

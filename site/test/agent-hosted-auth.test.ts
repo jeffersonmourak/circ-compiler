@@ -58,6 +58,7 @@ describe('a page load finds out who it is', () => {
     await w.auth.ready;
     expect(w.auth.state()).toEqual({ status: 'signed_out' });
     expect(w.auth.me()).toBeNull();
+    expect(w.auth.usage()).toBeNull();
   });
 
   test('a service that does not answer, or answers an error, is signed out and says it could not be reached', async () => {
@@ -227,6 +228,7 @@ describe('while signed in', () => {
     w.service.me = account({ today: { limit: 30, used: 4, left: 26, resetsAt: '2026-12-24T00:00:00.000Z' } });
     await w.auth.refresh();
     expect(w.auth.me()?.today.left).toBe(26);
+    expect(w.auth.usage()).toEqual({ today: { left: 26, limit: 30, resetsAt: '2026-12-24T00:00:00.000Z' }, month: { used: 0.005, resetsAt: '2027-01-01T00:00:00.000Z' } });
     w.service.me = null;
     await w.auth.refresh();
     expect(w.auth.state()).toEqual({ status: 'expired' });

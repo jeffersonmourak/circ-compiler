@@ -33,7 +33,19 @@ export type AuthState =
   /** The session ended while the tab was open. The chat stays; a new sign-in continues it. */
   | { status: 'expired' };
 
+/** What the account has used, as the service counts it. */
+export interface AuthUsage {
+  /** Messages. `resetsAt` is an ISO time. */
+  today: { left: number; limit: number; resetsAt: string };
+  /** The month's allowance: the part used, from 0 to 1, and the ISO time it starts again. */
+  month: { used: number; resetsAt: string };
+}
+
 export interface Auth {
+  /** What is left, for someone signed in, once the service has said. */
+  usage(): AuthUsage | null;
+  /** Ask the service again. The panel calls it when a message ends, so the count is the service's and not a guess. */
+  refresh(): Promise<void>;
   state(): AuthState;
   onChange(listener: () => void): () => void;
   /** Of the stand-in alone: what the account page says so that nobody takes it for real. */
@@ -77,6 +89,8 @@ export function readStandIn(raw: string | null): StandInRecord {
 
 export interface StandInAuth extends Auth {
   readonly standIn: string;
+  /** Pretend this many messages are left today, of 30. */
+  setLeft(left: number): void;
   /** Put sign-in in force, or take it away again. Off, the panel asks for nothing. */
   enable(on?: boolean): void;
   /** Forget everything, the agreement included, as a first visit. */
@@ -93,6 +107,8 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
   const wait = options.wait ?? 500;
   let record = readStandIn(storage?.getItem(STAND_IN_KEY) ?? null);
   let failing = false;
+  /** Messages left today, of 30. Made up, and not stored. */
+  let left = 30;
   /** Why the last sign-in failed. Not stored: a visit later starts clean. */
   let reason: AuthReason | undefined;
   const listeners = new Set<() => void>();
@@ -112,6 +128,14 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
       return { status: record.status };
     },
     standIn: STAND_IN_NOTE,
+    usage: () => {
+      if (!record.on || record.status !== 'signed_in') return null;
+      const now = new Date();
+      // As the service counts: the day ends at midnight UTC, the month on its first day.
+      return { today: { left, limit: 30, resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString() }, month: { used: (30 - left) / 300, resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString() } };
+    },
+    refresh: async () => {},
+    setLeft: (value) => { left = Math.max(0, Math.min(30, Math.floor(value))); for (const listener of Array.from(listeners)) listener(); },
     onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     signIn: (provider, choices) => new Promise<void>((resolve) => {
       setTimeout(() => {
