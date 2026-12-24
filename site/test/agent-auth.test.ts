@@ -101,3 +101,10 @@ describe('what the composer says while the reader may not send', () => {
     expect(describeLock({ status: 'consent', user: { name: '', email: '', providers: [], plan: '' } })?.foot).toBe('not started');
   });
 });
+
+describe('the words for a sign-in that is still being checked', () => {
+  test('one line for the panel, and what the composer and the footer say meanwhile', async () => {
+    const { ACCOUNT_TEXT } = await import('../src/scripts/agent/account.ts');
+    expect(ACCOUNT_TEXT.checking).toEqual({ line: 'Checking whether you are signed in…', placeholder: 'Checking sign-in…', foot: 'checking sign-in' });
+  });
+});
