@@ -38,6 +38,19 @@ describe('the stand-in for sign-in', () => {
     expect(auth.state().status).toBe('consent');
   });
 
+  test('a policy that changed asks for the agreement again, keeps the choice about message text, and only of someone signed in', async () => {
+    const auth = createStandInAuth({ storage: memory(), wait: 0 });
+    auth.enable();
+    auth.needConsent();
+    expect(auth.state().status).toBe('signed_out');
+    await auth.signIn('github');
+    auth.accept({ shareText: true });
+    auth.needConsent();
+    expect(auth.state().status).toBe('consent');
+    auth.accept({ shareText: true });
+    expect(auth.state()).toMatchObject({ status: 'signed_in', shareText: true });
+  });
+
   test('a session that ends keeps the agreement: signing in again goes straight back', async () => {
     const auth = createStandInAuth({ storage: memory(), wait: 0 });
     auth.enable();

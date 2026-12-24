@@ -55,8 +55,13 @@ describe('a blocked message, in the words of the boards', () => {
   });
 
   test('the codes that hold a message back are the five the boards name and the off switch', () => {
-    const all: TurnErrorCode[] = ['INVALID_REQUEST', 'VERSION_MISMATCH', 'CONVERSATION_TOO_LONG', 'TOOL_ROUND_CAP', 'UNAUTHENTICATED', 'DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'REFUSED', 'UPSTREAM_UNAVAILABLE', 'STREAM_DROPPED', 'INTERNAL_ERROR', 'AGENT_OFF'];
-    expect(all.filter(isBlock)).toEqual(['UNAUTHENTICATED', 'DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'AGENT_OFF']);
+    const all: TurnErrorCode[] = ['INVALID_REQUEST', 'VERSION_MISMATCH', 'CONVERSATION_TOO_LONG', 'TOOL_ROUND_CAP', 'UNAUTHENTICATED', 'DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'REFUSED', 'UPSTREAM_UNAVAILABLE', 'STREAM_DROPPED', 'INTERNAL_ERROR', 'AGENT_OFF', 'CONSENT_REQUIRED'];
+    expect(all.filter(isBlock)).toEqual(['UNAUTHENTICATED', 'DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'AGENT_OFF', 'CONSENT_REQUIRED']);
+  });
+
+  test('an account on an earlier policy is told the policy changed, and its message is kept', () => {
+    expect(describeError(err('CONSENT_REQUIRED'), { kept: true, standing: clean, now: NOW })).toEqual({ key: 'CONSENT_REQUIRED', title: 'The privacy policy changed.', lines: ['Agree to the new one to go on.', 'Your message is kept below.'] });
+    expect(isBlock('CONSENT_REQUIRED')).toBe(true);
   });
 
   test('a service that is switched off says so, and that it is not about this reader', () => {

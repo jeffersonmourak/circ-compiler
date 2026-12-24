@@ -24,7 +24,7 @@ export interface PanelState {
 
 /** The codes that stop a message before the model has seen it, for a reason
  *  that sending again at once will not cure. */
-const BLOCKS: ReadonlySet<TurnErrorCode> = new Set(['DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'UNAUTHENTICATED', 'AGENT_OFF']);
+const BLOCKS: ReadonlySet<TurnErrorCode> = new Set(['DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'UNAUTHENTICATED', 'AGENT_OFF', 'CONSENT_REQUIRED']);
 export const isBlock = (code: TurnErrorCode): boolean => BLOCKS.has(code);
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -85,6 +85,8 @@ export function describeError(error: TurnError, how: { kept: boolean; standing: 
       return { key: error.code, title: 'Sign in again to continue', lines: [`Your session ended. ${kept ? 'This chat and your message are kept in this tab.' : 'This chat is kept in this tab.'}`] };
     case 'AGENT_OFF':
       return { key: error.code, title: 'The agent is switched off for now.', lines: ['It is off for everyone, not only for you.', `${kept ? 'Your message is kept below.' : partWay} Everything else in the playground still works.`] };
+    case 'CONSENT_REQUIRED':
+      return { key: error.code, title: 'The privacy policy changed.', lines: ['Agree to the new one to go on.', kept ? 'Your message is kept below.' : partWay] };
     case 'STREAM_DROPPED':
       return { key: error.code, title: 'Connection lost.', lines: [partWay, 'Retry continues the same message.'], action: 'retry' };
     default:

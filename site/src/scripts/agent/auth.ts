@@ -29,6 +29,8 @@ export interface Auth {
   signOut(): void;
   /** The service said the session is over. Nothing happens unless someone was signed in. */
   expire(): void;
+  /** The service said the account agreed to an earlier policy than the one in force: the terms are to be agreed again. Nothing happens unless someone was signed in. */
+  needConsent(): void;
 }
 
 /** What the stand-in keeps between visits: whether it is in force, and where the reader had got to. */
@@ -95,6 +97,7 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
     setShareText: (share) => { if (record.status === 'signed_in') commit({ ...record, shareText: share }); },
     signOut: () => commit({ ...record, status: 'signed_out', provider: null }),
     expire: () => { if (record.status === 'signed_in') commit({ ...record, status: 'expired' }); },
+    needConsent: () => { if (record.status === 'signed_in') commit({ ...record, status: 'consent', agreed: false }); },
     enable: (on = true) => commit({ ...record, on }),
     reset: () => commit({ ...blank(), on: record.on }),
     failNext: () => { failing = true; },

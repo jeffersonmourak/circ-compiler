@@ -686,7 +686,9 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
         const state = describeError(error, { kept, standing: standing(), now: Date.now() });
         // With sign-in in force the card under the transcript says it, with the way back in.
         const signedOut = error.code === 'UNAUTHENTICATED' && agent.auth !== undefined && agent.auth.state().status === 'signed_in';
-        if (signedOut) agent.auth?.expire(); else showState(state, 'error');
+        // And an account on an earlier policy is shown the terms again, there too.
+        const consentDue = error.code === 'CONSENT_REQUIRED' && agent.auth !== undefined && agent.auth.state().status === 'signed_in';
+        if (signedOut) agent.auth?.expire(); else if (consentDue) agent.auth?.needConsent(); else showState(state, 'error');
         if (state.action === 'retry') { retry.textContent = error.code === 'STREAM_DROPPED' ? 'Retry' : 'Try again'; retry.hidden = false; }
         const seconds = error.code === 'RATE_LIMITED' ? retryWait(error) : null;
         if (kept && seconds !== null && seconds > 0) startWait(seconds);

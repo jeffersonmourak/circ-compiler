@@ -90,7 +90,8 @@ export type TurnErrorCode =
   | 'UPSTREAM_UNAVAILABLE'
   | 'STREAM_DROPPED'
   | 'INTERNAL_ERROR'
-  | 'AGENT_OFF';
+  | 'AGENT_OFF'
+  | 'CONSENT_REQUIRED';
 
 /** `retryAfterSeconds` is how long to wait before sending again, where the
  *  service knows (a rate limit). `resetsAt` is when a limit lifts, as an ISO
@@ -102,7 +103,11 @@ export type TurnErrorCode =
  *  cannot be reached at all is `UPSTREAM_UNAVAILABLE`.
  *
  *  `AGENT_OFF` is the service saying it is switched off for everyone: no
- *  message is taken until it is switched on again, whoever sends it. */
+ *  message is taken until it is switched on again, whoever sends it.
+ *
+ *  `CONSENT_REQUIRED` is for an account that is signed in but agreed to an
+ *  earlier privacy policy than the one in force. The page shows the policy
+ *  and, once agreed, the same message can be sent. */
 export interface TurnError { code: TurnErrorCode; message: string; retryable: boolean; retryAfterSeconds?: number; resetsAt?: string }
 
 export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
@@ -120,6 +125,7 @@ export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
   STREAM_DROPPED: 502,
   INTERNAL_ERROR: 500,
   AGENT_OFF: 503,
+  CONSENT_REQUIRED: 403,
 };
 
 /** `closing` marks the one call a message gets after its tool rounds are
