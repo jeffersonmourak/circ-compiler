@@ -248,6 +248,16 @@ export const EMPTY_TEXT = {
 
 /** In the empty composer. */
 export const PLACEHOLDER = 'Ask, or describe a circuit…';
+/** The tab's session storage key for a message being written when a sign-in took the reader off the page. */
+export const DRAFT_KEY = 'circ.agent.draft';
+/** A stored draft, if it is for this project. */
+export function readDraft(raw: string | null, project: string): string | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as { project?: unknown; text?: unknown } | null;
+    return value && value.project === project && typeof value.text === 'string' && value.text !== '' ? value.text : null;
+  } catch { return null; }
+}
 
 /** Under the composer. */
 export const FOOT_TEXT = 'Keep or revert every change';
@@ -417,6 +427,17 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   review.hidden = true;
   review.dataset.card = 'review';
   const input = make('textarea', 'pg-chat-input');
+  // A sign-in leaves the page. What was being written waits in the tab's storage and is put back on return.
+  const tabStorage = (): Storage | null => { try { return doc.defaultView?.sessionStorage ?? null; } catch { return null; } };
+  const keepDraft = () => { try { if (input.value.trim() !== '') tabStorage()?.setItem(DRAFT_KEY, JSON.stringify({ project: agent.state().project, text: input.value })); } catch { /* the draft is lost, nothing more */ } };
+  const takeDraft = () => {
+    try {
+      const draft = readDraft(tabStorage()?.getItem(DRAFT_KEY) ?? null, agent.state().project);
+      tabStorage()?.removeItem(DRAFT_KEY);
+      if (draft !== null && input.value === '') input.value = draft;
+    } catch { /* no storage, no draft */ }
+  };
+  takeDraft();
   input.setAttribute('aria-label', 'Message to the agent');
   input.placeholder = PLACEHOLDER;
   input.rows = 2;
@@ -438,7 +459,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   fresh.title = 'New chat';
   // Sign-in, when the agent has it: its card and the terms sit under the transcript, the account on a tab of its own.
   const showView = (view: 'chat' | 'account') => { if (view === 'account') block.dataset.view = 'account'; else delete block.dataset.view; };
-  const account: AccountView | null = agent.auth ? mountAccount(doc, agent.auth, { showChat: () => showView('chat'), showAccount: () => showView('account'), onChange: () => refresh(), connectOutside: null }) : null;
+  const account: AccountView | null = agent.auth ? mountAccount(doc, agent.auth, { showChat: () => showView('chat'), showAccount: () => showView('account'), onChange: () => refresh(), connectOutside: null, beforeLeave: () => keepDraft() }) : null;
   chatTab.addEventListener('click', () => showView('chat'));
   let locked = false;
   // The development page says what it is. The hosted build is given no badge.

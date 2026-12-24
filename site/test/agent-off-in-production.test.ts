@@ -65,7 +65,7 @@ describe('the gate in the page', () => {
     expect(start).toBeGreaterThan(0);
     expect(island.slice(start, orElse)).not.toContain('__circAgent');
     const entry = readFileSync(resolve(SITE, 'src/scripts/agent/entry.ts'), 'utf8');
-    expect(entry).toContain("credentials: 'include', expose: false });");
+    expect(entry).toContain("credentials: 'include', auth, expose: false });");
     // The module both builds share makes no sign-in of its own, and the hosted entry imports no stand-in.
     const shared = readFileSync(resolve(SITE, 'src/scripts/agent/dev-entry.ts'), 'utf8');
     expect(shared).not.toContain('createStandInAuth');
@@ -223,6 +223,7 @@ describe('a build made for the hosted service', () => {
     const code = scripts();
     expect(code).toContain('/v1/agent/turn');
     expect(code).toContain('credentials:"include"');
+    expect(code).toContain('circ.agent.sign-in');
   }, 120_000);
 
   test('holds no stand-in sign-in, no development global and no prototype badge', () => {
