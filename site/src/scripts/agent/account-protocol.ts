@@ -29,6 +29,12 @@ export const ACCOUNT_PATHS = {
   export: '/v1/me/export',
 } as const;
 
+/** The messages a free account may send in a day. The service's default limit
+ *  and the words on the sign-in card are both this number: the card is shown
+ *  to a reader who is signed out, before the service can be asked. The limit
+ *  an account really has is `today.limit` of `GET /v1/me`. */
+export const FREE_DAILY_MESSAGES = 30;
+
 /** The query of `start`: the policy the reader agreed to, and where on the site to come back to. */
 export const START_QUERY = { consent: 'consent', return: 'return' } as const;
 

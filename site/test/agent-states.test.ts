@@ -147,6 +147,34 @@ describe('the transport tells a dropped stream from a service that cannot be rea
     const seen = await collect((async () => new Response(JSON.stringify(body), { status: 429 })) as unknown as typeof fetch);
     expect(seen as unknown).toEqual([{ event: 'error', data: body.error }]);
   });
+
+  test('the id the service gave a request it refused reaches the page, whether it refused at once or in the stream', async () => {
+    const refusal = { error: { code: 'INVALID_REQUEST', message: 'messages must be a nonempty array.', retryable: false, requestId: '3f9a1c2e' } };
+    const atOnce = await collect((async () => new Response(JSON.stringify(refusal), { status: 400 })) as unknown as typeof fetch);
+    expect((atOnce[0]!.data as TurnError).requestId).toBe('3f9a1c2e');
+    const late = await collect((async () => streamOf(['event: text\ndata: {"text":"Reading"}\n\n', 'event: error\ndata: {"code":"UPSTREAM_UNAVAILABLE","message":"The model could not be reached. Try again.","retryable":true,"requestId":"77aa00bb"}\n\n'])) as unknown as typeof fetch);
+    expect((late.at(-1)!.data as TurnError).requestId).toBe('77aa00bb');
+  });
+
+  test('the loop hands the id on with the error that ended the message', async () => {
+    const ended: TurnError[] = [];
+    const chat = new AgentChat({
+      callTool: async () => ({ ok: true, data: {} }),
+      turn: async function* () { yield { event: 'error', data: { code: 'REFUSED', message: 'The model declined this request.', retryable: false, requestId: 'c0ffee12' } } as TurnEvent; },
+      tools: pinnedDescriptors(toolDescriptors),
+      checkpoint: new CheckpointLog(() => ({ scratch: [], activeId: null, activeFile: null, sourceImages: {}, moduleFaces: {} })),
+      confirm: async () => true,
+      emit: (event) => { if (event.type === 'end' && event.error) ended.push(event.error); },
+    });
+    expect(await chat.send('Build a half adder.', new AbortController().signal)).toBe('error');
+    expect(ended).toEqual([{ code: 'REFUSED', message: 'The model declined this request.', retryable: false, requestId: 'c0ffee12' }]);
+  });
+
+  test('a failure the page makes itself has no id: the service never saw the request', async () => {
+    const unreachable = await collect((async () => { throw new TypeError('failed to fetch'); }) as unknown as typeof fetch);
+    const dropped = await collect((async () => streamOf(['event: text\ndata: {"text":"Reading"}\n\n'], true)) as unknown as typeof fetch);
+    for (const seen of [unreachable, dropped]) expect('requestId' in (seen.at(-1)!.data as object)).toBe(false);
+  });
 });
 
 describe('taking back a message the model never answered', () => {

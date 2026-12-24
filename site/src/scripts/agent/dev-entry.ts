@@ -14,6 +14,7 @@ import { describeResult, lineDelta, touchedFiles } from './steps.ts';
 import { uniqueName } from '../../utils/playground-store.ts';
 import { browserLocks, chatLockName, type Held, type TabLocks } from './tab-lock.ts';
 import type { Auth } from './auth.ts';
+import { watchUsage } from './usage-watch.ts';
 import { mountPanel } from './panel.ts';
 import { fetchTurn } from './transport.ts';
 import type { TurnError, TurnErrorCode, TurnEvent, TurnMessage, TurnRequest } from './turn-protocol.ts';
@@ -88,8 +89,16 @@ export interface DevAgent {
   withdraw(): boolean;
   /** Development only: make the next call to the turn service fail with this
    *  code, at once or after some text has streamed, without reaching the
-   *  service. It is how each blocked and connection state is shown on demand. */
-  failNext(code: TurnErrorCode, options?: { retryAfterSeconds?: number; resetsAt?: string; after?: 'start' | 'text'; message?: string }): void;
+   *  service. It is how each blocked and connection state is shown on demand.
+   *  `after: 'change'` lets calls through to the service until the agent has
+   *  changed the project in this message, then fails the call that follows:
+   *  it is how a refusal that leaves changes applied is shown. `requestId`
+   *  puts an id on the error, as the service does. */
+  failNext(code: TurnErrorCode, options?: { retryAfterSeconds?: number; resetsAt?: string; after?: 'start' | 'text' | 'change'; message?: string; requestId?: string }): void;
+  /** Development only: show the panel as the hosted build does, with no
+   *  badge and no cost in its footer. It changes nothing else: turns still
+   *  go where they went. */
+  poseHosted(on?: boolean): void;
   /** Development only: hold the next call back this long, as a service that is waking does. */
   delayNext(ms: number): void;
   /** End the current chat before the next message (`before`), on that
@@ -123,7 +132,8 @@ export interface DevAgent {
   /** `project` is the project the chat belongs to. `readOnly` is true while
    *  another tab owns that chat. `kept` says where it is: `stored` across a
    *  reload, or `memory` when it could not be stored. */
-  state(): { busy: boolean; full: boolean; handover: boolean; showNotes: boolean; project: string; readOnly: boolean; loading: boolean; kept: 'stored' | 'memory'; messages: number; chats: number; checkpoint: { open: boolean; readerChanges: boolean; summary: CheckpointSummary | null } };
+  /** `hosted` is true in a build made for the hosted service, and on the development page while it poses as one. */
+  state(): { hosted: boolean; busy: boolean; full: boolean; handover: boolean; showNotes: boolean; project: string; readOnly: boolean; loading: boolean; kept: 'stored' | 'memory'; messages: number; chats: number; checkpoint: { open: boolean; readerChanges: boolean; summary: CheckpointSummary | null } };
   /** Every loop event since the page loaded, oldest first. */
   readonly events: LoopEvent[];
   on(listener: (event: LoopEvent) => void): () => void;
@@ -154,7 +164,10 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
   let stopper = new AbortController();
   // The two development hooks sit in front of the transport: one call fails or waits, then it is itself again.
   const real = fetchTurn(options.url.replace(/\/+$/, ''), fetch, options.credentials);
-  let failing: { error: TurnError; after: 'start' | 'text' } | null = null;
+  let failing: { error: TurnError; after: 'start' | 'text' | 'change' } | null = null;
+  /** Whether the agent has changed the project since `failNext` was called. */
+  let changedSinceHook = false;
+  let posing = false;
   let delay = 0;
   const RETRYABLE = new Set<TurnErrorCode>(['RATE_LIMITED', 'UPSTREAM_UNAVAILABLE', 'STREAM_DROPPED', 'INTERNAL_ERROR']);
   const turn = async function* (request: TurnRequest, signal: AbortSignal): AsyncIterable<TurnEvent> {
@@ -163,9 +176,10 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     if (wait > 0) await new Promise<void>((resolve) => { const timer = setTimeout(resolve, wait); signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true }); });
     if (signal.aborted) return;
     const fail = failing;
+    // A failure that waits for a change lets the calls before it through.
+    if (!fail || (fail.after === 'change' && !changedSinceHook)) { yield* real(request, signal); return; }
     failing = null;
-    if (!fail) { yield* real(request, signal); return; }
-    if (fail.after === 'text') yield { event: 'text', data: { text: 'Reading the project. ' } };
+    if (fail.after !== 'start') yield { event: 'text', data: { text: 'Reading the project. ' } };
     yield { event: 'error', data: fail.error };
   };
 
@@ -237,6 +251,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
       toolsRunning += 1;
       let outcome: ToolOutcome;
       try { outcome = await (page.callTool(name, input) as Promise<ToolOutcome>); } finally { toolsRunning -= 1; }
+      if (outcome.ok && touched.length > 0) changedSinceHook = true;
       // A project that was not there before the call is one the agent just made.
       for (const project of host.read().scratch) if (!known.has(project.id)) born.add(project.id);
       if (!outcome.ok || !panel || !stepped) return outcome;
@@ -471,9 +486,11 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
       save();
     },
     withdraw: () => chat.withdraw(),
-    failNext: (code, { retryAfterSeconds, resetsAt, after = 'start', message } = {}) => {
-      failing = { after, error: { code, message: message ?? `A development hook failed this call with ${code}.`, retryable: RETRYABLE.has(code), ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }), ...(resetsAt === undefined ? {} : { resetsAt }) } };
+    failNext: (code, { retryAfterSeconds, resetsAt, after = 'start', message, requestId } = {}) => {
+      changedSinceHook = false;
+      failing = { after, error: { code, message: message ?? `A development hook failed this call with ${code}.`, retryable: RETRYABLE.has(code), ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }), ...(resetsAt === undefined ? {} : { resetsAt }), ...(requestId === undefined ? {} : { requestId }) } };
     },
+    poseHosted: (on = true) => { posing = on; changed(); },
     delayNext: (ms) => { delay = Math.max(0, ms); },
     forceHandover: (when) => chat.close(when === 'before' ? 'now' : when === 'during' ? 'next_call' : 'after_change'),
     handovers,
@@ -486,12 +503,14 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     badge: options.badge ?? null,
     ready: () => loaded.then(() => writes).then(() => undefined),
     onChange: (listener) => { changeListeners.add(listener); return () => changeListeners.delete(listener); },
-    state: () => ({ busy: chat.busy, full: chat.full, handover: how.handover === true, showNotes, project: projectId, readOnly, loading, kept, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: !readOnly && checkpoint.open, readerChanges: !readOnly && checkpoint.userChanged, summary: readOnly ? null : checkpoint.summary() } }),
+    state: () => ({ hosted: posing || options.badge === undefined, busy: chat.busy, full: chat.full, handover: how.handover === true, showNotes, project: projectId, readOnly, loading, kept, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: !readOnly && checkpoint.open, readerChanges: !readOnly && checkpoint.userChanged, summary: readOnly ? null : checkpoint.summary() } }),
     events,
     on: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     confirmWith: (next) => { ask = next; },
   };
   if (options.expose !== false) (window as unknown as { __circAgent?: DevAgent }).__circAgent = agent;
+  // The count is the service's: it is asked for again as each message ends.
+  if (options.auth) watchUsage(agent.on, options.auth);
   if (options.panel) mountPanel(options.panel, agent);
   void enter(projectId);
   return agent;

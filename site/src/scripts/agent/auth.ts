@@ -7,7 +7,7 @@
 // The order of a first sign-in is the service's: the reader agrees to the
 // terms in the page, and only then is sent to the provider, because the
 // service takes no sign-in that does not name the policy agreed to.
-import type { SignInFailure } from './account-protocol.ts';
+import { FREE_DAILY_MESSAGES, type SignInFailure } from './account-protocol.ts';
 
 export type AuthProvider = 'github' | 'google';
 
@@ -95,7 +95,7 @@ export function readStandIn(raw: string | null): StandInRecord {
 
 export interface StandInAuth extends Auth {
   readonly standIn: string;
-  /** Pretend this many messages are left today, of 30. */
+  /** Pretend this many messages are left today, of the free daily total. */
   setLeft(left: number): void;
   /** Put sign-in in force, or take it away again. Off, the panel asks for nothing. */
   enable(on?: boolean): void;
@@ -103,6 +103,10 @@ export interface StandInAuth extends Auth {
   reset(): void;
   /** Make the next sign-in fail, as a provider that turned the reader away. */
   failNext(): void;
+  /** Show the state the real sign-in is in while the service is being asked who this is. Off, the state is what it was. Not stored. */
+  checking(on?: boolean): void;
+  /** Show the signed-in account as one the operator suspended, or lift that. Not stored; nothing happens to the state unless someone is signed in. */
+  suspend(on?: boolean): void;
 }
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
@@ -113,12 +117,16 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
   const wait = options.wait ?? 500;
   let record = readStandIn(storage?.getItem(STAND_IN_KEY) ?? null);
   let failing = false;
-  /** Messages left today, of 30. Made up, and not stored. */
-  let left = 30;
+  /** Messages left today, of the free daily total. Made up, and not stored. */
+  let left: number = FREE_DAILY_MESSAGES;
   /** Why the last sign-in failed. Not stored: a visit later starts clean. */
   let reason: AuthReason | undefined;
   /** The account was just deleted. Not stored either. */
   let deleted = false;
+  /** The two states only a hook reaches. Not stored either. */
+  let asking = false;
+  let suspended = false;
+  const tell = () => { for (const listener of Array.from(listeners)) listener(); };
   const listeners = new Set<() => void>();
   const commit = (next: StandInRecord, why?: AuthReason) => {
     record = next;
@@ -131,6 +139,8 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
   return {
     state: () => {
       if (!record.on) return { status: 'off' };
+      if (asking) return { status: 'checking' };
+      if (record.status === 'signed_in' && suspended) return { status: 'signed_in', user: user(), suspended: true };
       if (record.status === 'consent') return { status: 'consent', user: user() };
       if (record.status === 'signed_in') return { status: 'signed_in', user: user() };
       if (record.status === 'signed_out') return reason ? { status: 'signed_out', reason } : deleted ? { status: 'signed_out', deleted: true } : { status: 'signed_out' };
@@ -138,22 +148,22 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
     },
     standIn: STAND_IN_NOTE,
     usage: () => {
-      if (!record.on || record.status !== 'signed_in') return null;
+      if (!record.on || asking || record.status !== 'signed_in') return null;
       const now = new Date();
       // As the service counts: the day ends at midnight UTC, the month on its first day.
-      return { today: { left, limit: 30, resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString() }, month: { used: (30 - left) / 300, resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString() } };
+      return { today: { left, limit: FREE_DAILY_MESSAGES, resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString() }, month: { used: (FREE_DAILY_MESSAGES - left) / (FREE_DAILY_MESSAGES * 10), resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString() } };
     },
     refresh: async () => {},
     exportData: async () => (record.on && record.status === 'signed_in' ? { name: 'circ-account-stand-in.json', text: `${JSON.stringify({ note: STAND_IN_NOTE, user: user() }, null, 2)}\n` } : null),
     deleteAccount: async () => {
       if (!record.on || record.status !== 'signed_in') return false;
-      left = 30;
+      left = FREE_DAILY_MESSAGES;
       commit({ ...record, status: 'signed_out', provider: null, agreed: false });
       deleted = true;
       for (const listener of Array.from(listeners)) listener();
       return true;
     },
-    setLeft: (value) => { left = Math.max(0, Math.min(30, Math.floor(value))); for (const listener of Array.from(listeners)) listener(); },
+    setLeft: (value) => { left = Math.max(0, Math.min(FREE_DAILY_MESSAGES, Math.floor(value))); for (const listener of Array.from(listeners)) listener(); },
     onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     signIn: (provider) => new Promise<void>((resolve) => {
       setTimeout(() => {
@@ -168,7 +178,9 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
     expire: () => { if (record.status === 'signed_in') commit({ ...record, status: 'expired' }); },
     needConsent: () => { if (record.status === 'signed_in') commit({ ...record, status: 'consent', agreed: false }); },
     enable: (on = true) => commit({ ...record, on }),
-    reset: () => commit({ ...blank(), on: record.on }),
+    reset: () => { asking = false; suspended = false; commit({ ...blank(), on: record.on }); },
     failNext: () => { failing = true; },
+    checking: (on = true) => { asking = on; tell(); },
+    suspend: (on = true) => { suspended = on; tell(); },
   };
 }

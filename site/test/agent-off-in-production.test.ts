@@ -330,7 +330,7 @@ describe('a build made for the hosted service', () => {
 
   test('the development build keeps all three', () => {
     const panel = readFileSync(resolve(SITE, 'src/scripts/agent/panel.ts'), 'utf8');
-    expect(panel).toContain("...(agent.badge ? [make('span', '', agent.badge)] : [])");
+    expect(panel).toContain("const badge = agent.badge ? make('span', '', agent.badge) : null;");
     expect(panel).not.toContain("'prototype'");
     const island = readFileSync(resolve(SITE, 'src/components/Playground.astro'), 'utf8');
     const dev = island.slice(island.indexOf('} else if (import.meta.env.DEV) {'), island.indexOf('agentInstallation = installPageApi(el, {'));

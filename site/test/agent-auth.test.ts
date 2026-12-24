@@ -130,6 +130,52 @@ describe('what is left', () => {
   });
 });
 
+describe('the two states only a hook reaches, on the stand-in', () => {
+  test('checking: nothing can be sent and there is no count, until it is lifted; the state under it is kept', async () => {
+    const auth = createStandInAuth({ storage: memory(), wait: 0 });
+    auth.enable();
+    await auth.signIn('github');
+    let told = 0;
+    auth.onChange(() => { told += 1; });
+    auth.checking();
+    expect(auth.state()).toEqual({ status: 'checking' });
+    expect(auth.usage()).toBeNull();
+    auth.checking(false);
+    expect(auth.state().status).toBe('signed_in');
+    expect(told).toBe(2);
+    // Off, sign-in is off whatever the hook says.
+    auth.checking();
+    auth.enable(false);
+    expect(auth.state()).toEqual({ status: 'off' });
+  });
+
+  test('suspended: the signed-in account carries the mark, keeps its count, and can be restored; nobody signed out is suspended', async () => {
+    const auth = createStandInAuth({ storage: memory(), wait: 0 });
+    auth.enable();
+    auth.suspend();
+    expect(auth.state()).toEqual({ status: 'signed_out' });
+    await auth.signIn('github');
+    expect(auth.state()).toMatchObject({ status: 'signed_in', suspended: true });
+    expect(auth.usage()).not.toBeNull();
+    auth.suspend(false);
+    expect(auth.state()).not.toHaveProperty('suspended');
+  });
+
+  test('neither is stored, and a reset clears both', async () => {
+    const storage = memory();
+    const auth = createStandInAuth({ storage, wait: 0 });
+    auth.enable();
+    await auth.signIn('github');
+    auth.suspend();
+    expect(createStandInAuth({ storage, wait: 0 }).state()).not.toHaveProperty('suspended');
+    auth.checking();
+    auth.reset();
+    expect(auth.state()).toEqual({ status: 'signed_out' });
+    await auth.signIn('github');
+    expect(auth.state()).not.toHaveProperty('suspended');
+  });
+});
+
 describe('export and delete, on the stand-in', () => {
   test('there is a file only for someone signed in, and it says it is made up', async () => {
     const auth = createStandInAuth({ storage: memory(), wait: 0 });
