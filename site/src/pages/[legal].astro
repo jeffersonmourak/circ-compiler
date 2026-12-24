@@ -18,21 +18,47 @@ const { document } = Astro.props as { document: LegalDocument };
 // A link without a scheme is to the other text.
 const href = (to: string) => (/^[a-z]+:/.test(to) ? to : url(`/${to}`));
 const outside = (to: string) => /^https?:/.test(to);
+// The other of the two texts, for the link under the title.
+const other = LEGAL.find((entry) => entry.slug !== document.slug)!;
+const anchor = (heading: string) => heading.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 ---
 <Base title={`${document.title} — circ`} description={document.description}>
   <article class="docs legal" data-legal={document.slug} data-legal-version={LEGAL_VERSION}>
-    <header class="docs-header">
-      <h1>{document.title}</h1>
-      <p class="legal-version">Version {LEGAL_VERSION}</p>
-    </header>
-    {document.intro.map((line) => <p>{line}</p>)}
-    {document.sections.map((section) => (
-      <section>
-        <h2>{section.heading}</h2>
-        {(section.paragraphs ?? []).map((parts: Inline[]) => <p>{parts.map((part) => (typeof part === 'string' ? part : <a href={href(part.href)} rel={outside(part.href) ? 'noopener' : undefined}>{part.text}</a>))}</p>)}
-        {section.list && <ul>{section.list.map((item) => <li>{item}</li>)}</ul>}
-        {(section.after ?? []).map((parts: Inline[]) => <p>{parts.map((part) => (typeof part === 'string' ? part : <a href={href(part.href)}>{part.text}</a>))}</p>)}
-      </section>
-    ))}
+    <div class="legal-text">
+      <header class="legal-header">
+        <h1>{document.title}</h1>
+        <p class="legal-meta"><span class="legal-version">Version {LEGAL_VERSION}</span><span>See also: <a href={href(other.slug)}>{other.slug === 'terms' ? 'Terms of use' : 'Privacy policy'}</a></span></p>
+      </header>
+      {document.intro.map((line) => <p>{line}</p>)}
+      {document.sections.map((section) => (
+        <section>
+          <h2 id={anchor(section.heading)}>{section.heading}</h2>
+          {(section.paragraphs ?? []).map((parts: Inline[]) => <p>{parts.map((part) => (typeof part === 'string' ? part : <a href={href(part.href)} rel={outside(part.href) ? 'noopener' : undefined}>{part.text}</a>))}</p>)}
+          {section.list && <ul>{section.list.map((item) => <li>{item}</li>)}</ul>}
+          {(section.after ?? []).map((parts: Inline[]) => <p>{parts.map((part) => (typeof part === 'string' ? part : <a href={href(part.href)}>{part.text}</a>))}</p>)}
+        </section>
+      ))}
+    </div>
+    <nav class="legal-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>{document.sections.map((section) => <li><a href={`#${anchor(section.heading)}`}>{section.heading}</a></li>)}</ul>
+    </nav>
   </article>
 </Base>
+
+<style>
+  /* One left edge for the title, the version and the text; the list of sections beside it where there is room. */
+  .legal { display: flex; align-items: flex-start; gap: 4rem; max-width: 1100px; padding: 2rem 1.5rem 4rem; box-sizing: border-box; }
+  .legal-text { flex: 0 1 var(--measure, 40rem); min-width: 0; }
+  .legal-header { margin-bottom: 1.5rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--border); }
+  .legal-header h1 { margin: 0 0 0.75rem; }
+  .legal-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0; font: 0.8rem/1.5 var(--font-mono); color: color-mix(in srgb, var(--fg) 80%, var(--bg)); }
+  .legal-version { padding: 0.15rem 0.6rem; border: 1px solid color-mix(in srgb, var(--fg) 34%, var(--bg)); border-radius: 999px; color: var(--fg); }
+  .legal h2 { scroll-margin-top: 5rem; }
+  .legal-toc { position: sticky; top: 5.5rem; flex: none; width: 14rem; font: 0.8rem/1.5 var(--font-mono); }
+  .legal-toc p { margin: 0 0 0.5rem; font-weight: 700; font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; }
+  .legal-toc ul { display: flex; flex-direction: column; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
+  .legal-toc a { color: color-mix(in srgb, var(--fg) 80%, var(--bg)); text-decoration: none; }
+  .legal-toc a:hover { color: var(--accent); }
+  @media (max-width: 900px) { .legal { padding: 1.5rem 1rem 3rem; } .legal-toc { display: none; } }
+</style>

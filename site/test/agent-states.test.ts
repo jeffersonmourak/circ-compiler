@@ -6,7 +6,7 @@ import { toolDescriptors } from '../src/scripts/agent-tools/catalogue.ts';
 import { CheckpointLog } from '../src/scripts/agent/checkpoint.ts';
 import { AgentChat } from '../src/scripts/agent/loop.ts';
 import { pinnedDescriptors } from '../src/scripts/agent/model-tools.ts';
-import { COLD_START, describeDay, describeError, describeRoundCap, describeStopped, describeWait, isBlock, retryWait, sendAgainIn, type Standing } from '../src/scripts/agent/states.ts';
+import { COLD_START, describeDay, describeError, describeRoundCap, describeStopped, describeWait, isBlock, requestIdOf, retryWait, sendAgainIn, type Standing } from '../src/scripts/agent/states.ts';
 import { fetchTurn } from '../src/scripts/agent/transport.ts';
 import type { TurnError, TurnErrorCode, TurnEvent, TurnRequest } from '../src/scripts/agent/turn-protocol.ts';
 
@@ -74,13 +74,35 @@ describe('a blocked message, in the words of the boards', () => {
 
 describe('a connection state and a stop', () => {
   test('a dropped stream says what is applied and offers Retry', () => {
-    expect(describeError(err('STREAM_DROPPED', { retryable: true }), { kept: false, standing: { changed: true, check: null, unchecked: 1 }, now: NOW })).toEqual({ key: 'STREAM_DROPPED', title: 'Connection lost.', lines: ['The reply stopped part-way. The change made so far is applied.', 'Retry continues the same message.'], action: 'retry' });
+    expect(describeError(err('STREAM_DROPPED', { retryable: true }), { kept: false, standing: { changed: true, check: null, unchecked: 1 }, now: NOW })).toEqual({ key: 'STREAM_DROPPED', title: 'Connection lost.', lines: ['The reply stopped part-way. The change made so far is applied.', 'Retry carries on with the same message. It does not use another one.'], action: 'retry' });
     expect(describeError(err('STREAM_DROPPED', { retryable: true }), { kept: false, standing: clean, now: NOW }).lines[0]).toBe('The reply stopped part-way.');
   });
 
-  test('a service that cannot be reached keeps its own message and offers to try again', () => {
-    expect(describeError(err('UPSTREAM_UNAVAILABLE', { retryable: true, message: 'The agent service could not be reached.' }), { kept: false, standing: clean, now: NOW })).toEqual({ key: 'UPSTREAM_UNAVAILABLE', title: 'The agent service could not be reached.', lines: [], action: 'retry' });
-    expect(describeError(err('REFUSED', { message: 'The model declined this request.' }), { kept: false, standing: clean, now: NOW })).toEqual({ key: 'REFUSED', title: 'The model declined this request.', lines: [] });
+  test('a service or a model that cannot be reached says the message was not counted, and offers Retry', () => {
+    const unreachable = err('UPSTREAM_UNAVAILABLE', { retryable: true, message: 'The agent service could not be reached.' });
+    expect(describeError(unreachable, { kept: false, standing: clean, now: NOW })).toEqual({ key: 'UPSTREAM_UNAVAILABLE', title: 'The agent is not answering.', lines: ['The agent service, or the model behind it, could not be reached.', 'It did not use one of today’s messages. Retry sends your message again.'], action: 'retry' });
+    // Once a reply had begun, nothing is said about the count beyond what Retry does.
+    expect(describeError(unreachable, { kept: false, standing: clean, now: NOW, begun: true }).lines[1]).toBe('The reply stopped part-way. Retry carries on with the same message. It does not use another one.');
+  });
+
+  test('a page older than the service is told to reload', () => {
+    expect(describeError(err('VERSION_MISMATCH'), { kept: false, standing: clean, now: NOW })).toEqual({ key: 'VERSION_MISMATCH', title: 'The playground was updated.', lines: ['This tab runs an older version, so the agent cannot take the message.', 'Reload to get the new version. Your projects stay in this browser.'], action: 'reload' });
+  });
+
+  test('a refusal says what is applied when earlier steps changed the project', () => {
+    expect(describeError(err('REFUSED'), { kept: false, standing: clean, now: NOW })).toEqual({ key: 'REFUSED', title: 'The agent declined this request.', lines: ['The model would not go on with it.', 'Rephrase it, or ask for something else.'] });
+    expect(describeError(err('REFUSED'), { kept: false, standing: { changed: true, check: null, unchecked: 1 }, now: NOW }).lines[1]).toBe('The change made so far is applied. Keep it or revert it below.');
+  });
+
+  test('a request the service could not read is the page’s fault, and can be reported', () => {
+    expect(describeError(err('INVALID_REQUEST'), { kept: false, standing: clean, now: NOW })).toEqual({ key: 'INVALID_REQUEST', title: 'The agent could not read this message.', lines: ['The request was not accepted. This is a fault in the playground, not in what you wrote.', 'Reload and try again.'], action: 'reload', report: true });
+  });
+
+  test('a request id is read only when the service gave one, and only a short plain one', () => {
+    expect(requestIdOf(err('REFUSED'))).toBeNull();
+    expect(requestIdOf({ ...err('REFUSED'), requestId: 'req_7f3a9c' } as never)).toBe('req_7f3a9c');
+    expect(requestIdOf({ ...err('REFUSED'), requestId: '<b>x</b>' } as never)).toBeNull();
+    expect(requestIdOf({ ...err('REFUSED'), requestId: 7 } as never)).toBeNull();
   });
 
   test('the round cap says where the change stands and offers Continue', () => {

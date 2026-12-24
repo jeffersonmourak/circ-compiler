@@ -3,6 +3,9 @@
 // can be read and tested without a page.
 import { MAX_TOOL_ROUNDS, type TurnError, type TurnErrorCode } from './turn-protocol.ts';
 
+/** What Retry does after a reply that broke off: the same message, not counted a second time. */
+export const RETRY_SAME = 'Retry carries on with the same message. It does not use another one.';
+
 /** What stands in the project when a turn ends short. */
 export interface Standing {
   /** The agent changed the project and the reader has not kept or reverted it. */
@@ -18,8 +21,22 @@ export interface PanelState {
   key: string;
   title: string;
   lines: string[];
-  /** The one thing offered beside the message, if any. */
-  action?: 'retry' | 'continue';
+  /** The one thing offered inside the card, if any. `reload` loads the page again. */
+  action?: 'retry' | 'continue' | 'reload';
+  /** Also offer a way to report the fault. */
+  report?: true;
+}
+
+/** Where a fault in the playground is reported. */
+export const REPORT_URL = 'https://github.com/jeffersonmourak/circ-compiler/issues/new';
+
+/** The words of the request id that a refused call carries: something to quote when writing in. */
+export const REQUEST_ID_TEXT = { label: 'Request id', copy: 'Copy', copied: 'Copied', quote: 'Quote the request id when you write in.' };
+
+/** The id the service gave a refused call, when it gave one. The field arrives with the service's next change; until then there is none and the card shows no id. */
+export function requestIdOf(error: TurnError): string | null {
+  const id = (error as { requestId?: unknown }).requestId;
+  return typeof id === 'string' && /^[\w.:-]{1,64}$/.test(id) ? id : null;
 }
 
 /** What a suspended account is told: in the card when a message is refused, and on its Account page. */
@@ -76,10 +93,12 @@ export function describeStanding(standing: Standing): string | null {
 /**
  * The state for a turn that ended in an error. `kept` says the message never
  * reached the model and is back in the composer; without it the reply had
- * begun, and the state says so instead of claiming nothing was sent.
+ * begun, and the state says so instead of claiming nothing was sent. `begun`
+ * says the model had answered at least once before the error.
  */
-export function describeError(error: TurnError, how: { kept: boolean; standing: Standing; now: number }): PanelState {
+export function describeError(error: TurnError, how: { kept: boolean; standing: Standing; now: number; begun?: boolean }): PanelState {
   const { kept, standing, now } = how;
+  const applied = describeStanding(standing);
   const reset = resetTime(error);
   const partWay = ['The reply stopped part-way.', describeStanding(standing)].filter((line): line is string => line !== null).join(' ');
   const notSent = kept ? 'Your message was not sent. It is kept below.' : partWay;
@@ -101,7 +120,17 @@ export function describeError(error: TurnError, how: { kept: boolean; standing: 
     case 'ACCOUNT_SUSPENDED':
       return { key: error.code, title: SUSPENDED_TEXT.title, lines: [SUSPENDED_TEXT.what, SUSPENDED_TEXT.still, `${kept ? 'Your message is kept below.' : partWay} ${SUSPENDED_TEXT.appeal}`] };
     case 'STREAM_DROPPED':
-      return { key: error.code, title: 'Connection lost.', lines: [partWay, 'Retry continues the same message.'], action: 'retry' };
+      return { key: error.code, title: 'Connection lost.', lines: [partWay, RETRY_SAME], action: 'retry' };
+    case 'VERSION_MISMATCH':
+      return { key: error.code, title: 'The playground was updated.', lines: ['This tab runs an older version, so the agent cannot take the message.', `${applied ? `${applied} ` : ''}Reload to get the new version. Your projects stay in this browser.`], action: 'reload' };
+    case 'UPSTREAM_UNAVAILABLE':
+      // The code covers two things the page cannot tell apart: the service saying the model is down, and the page failing to reach the service at all. So the card blames neither the provider nor the reader's connection.
+      // A message that fails before any reply is not counted by the service; one that had begun is carried on by Retry.
+      return { key: error.code, title: 'The agent is not answering.', lines: ['The agent service, or the model behind it, could not be reached.', how.begun ? `${partWay} ${RETRY_SAME}` : 'It did not use one of today’s messages. Retry sends your message again.'], action: 'retry' };
+    case 'REFUSED':
+      return { key: error.code, title: 'The agent declined this request.', lines: ['The model would not go on with it.', applied ? `${applied} Keep it or revert it below.` : 'Rephrase it, or ask for something else.'] };
+    case 'INVALID_REQUEST':
+      return { key: error.code, title: 'The agent could not read this message.', lines: ['The request was not accepted. This is a fault in the playground, not in what you wrote.', `${applied ? `${applied} ` : ''}Reload and try again.`], action: 'reload', report: true };
     default:
       return { key: error.code, title: error.message || 'The agent service failed.', lines: [], ...(error.retryable ? { action: 'retry' as const } : {}) };
   }

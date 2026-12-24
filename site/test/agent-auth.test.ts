@@ -94,10 +94,14 @@ describe('what is left', () => {
   const usage = (left: number, used = 0.031) => ({ today: { left, limit: 30, resetsAt: '2026-12-25T00:00:00.000Z' }, month: { used, resetsAt: '2027-01-01T00:00:00.000Z' } });
   const NOON = Date.parse('2026-12-24T12:00:00Z');
 
-  test('the footer counts down, and says when the count starts again only once none is left', async () => {
-    const { describeLeft } = await import('../src/scripts/agent/account.ts');
+  test('the footer counts down, and says when the count starts again once fewer than five are left', async () => {
+    const { describeLeft, isLow } = await import('../src/scripts/agent/account.ts');
     expect(describeLeft(usage(27), NOON)).toBe('27 left today');
-    expect(describeLeft(usage(1), NOON)).toBe('1 left today');
+    expect(describeLeft(usage(5), NOON)).toBe('5 left today');
+    expect(describeLeft(usage(4), NOON)).toBe('4 left today · resets in 12 h 0 min');
+    expect(describeLeft(usage(1), NOON)).toBe('1 left today · resets in 12 h 0 min');
+    expect(isLow(usage(5))).toBe(false);
+    expect(isLow(usage(4))).toBe(true);
     expect(describeLeft(usage(0), NOON)).toBe('0 left today · resets in 12 h 0 min');
     // A reset time already past, or unreadable, is not counted down to.
     expect(describeLeft(usage(0), Date.parse('2026-12-25T00:00:01Z'))).toBe('0 left today');
@@ -106,7 +110,7 @@ describe('what is left', () => {
 
   test('the account page gives the day and the month, each with its reset', async () => {
     const { describeUsage } = await import('../src/scripts/agent/account.ts');
-    expect(describeUsage(usage(27), NOON)).toEqual({ today: '27 of 30 messages left · resets in 12 h 0 min', month: '3% of the monthly allowance used · resets on Jan 1' });
+    expect(describeUsage(usage(27), NOON)).toEqual({ today: '27 of 30 messages left · resets in 12 h 0 min', month: '3% used this month · resets on Jan 1' });
     // A little is never shown as nothing, and nearly all is never shown as all.
     expect(describeUsage(usage(27, 0.001), NOON).month).toStartWith('1% ');
     expect(describeUsage(usage(27, 0.999), NOON).month).toStartWith('99% ');
@@ -164,10 +168,10 @@ describe('what deleting says it removes and keeps', () => {
     expect(text.removed).toHaveLength(4);
     expect(text.removed.join(' ')).not.toContain('message text');
     expect(text.kept('Jan 1')).toHaveLength(5);
-    expect(text.kept('Jan 1')[0]).toContain(', until Jan 1.');
-    expect(text.kept(null)[0]).toContain(', until the monthly allowance renews.');
+    expect(text.kept('Jan 1')[0]).toContain(' They are kept until Jan 1; ');
+    expect(text.kept(null)[0]).toContain(' They are kept until the monthly allowance renews; ');
     // The date is the service's: its month turns on the 13th.
-    expect(text.kept('Jan 13')[0]).toContain(', until Jan 13.');
+    expect(text.kept('Jan 13')[0]).toContain(' They are kept until Jan 13; ');
     // A suspended account is told that the suspension outlasts it.
     expect(text.kept('Jan 1', true)).toHaveLength(6);
     expect(text.kept('Jan 1', true)[0]).toContain('for 12 months');
