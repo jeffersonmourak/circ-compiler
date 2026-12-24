@@ -1,6 +1,6 @@
 ---
 import { url } from '../utils/url.ts';
-import { agentApiOrigin } from '../utils/agent-flag.mjs';
+import { agentApiOrigin, agentPreviewGate } from '../utils/agent-flag.mjs';
 import { ICONS } from '../scripts/icons.ts';
 import ThemeToggle from './ThemeToggle.astro';
 import { examples } from '../content/examples.ts';
@@ -25,6 +25,9 @@ const agentDev = import.meta.env.DEV && !!process.env.CIRC_AGENT_URL;
 // The hosted agent: in a build only when CIRC_AGENT_API names its service
 // (src/utils/agent-flag.mjs). Unset, as in every build not made for it, null.
 const agentApi = agentApiOrigin(process.env.CIRC_AGENT_API);
+// The preview gate (CIRC_AGENT_PREVIEW): the agent is in the build, and the
+// page loads it only in a browser that holds the preview key.
+const agentPreview = agentPreviewGate(process.env.CIRC_AGENT_PREVIEW) && agentApi !== null;
 const agentReferenceHref = url('/agent-reference/manifest.json');
 // One call feeds the sidebar rows, the embedded blob and the default pick, so
 // they cannot drift from each other or from the shipped content.
@@ -41,6 +44,7 @@ const groups = displayGroups(catalogue, []);
   data-agent-dev={agentDev ? 'true' : undefined}
   data-agent-url={agentDev ? process.env.CIRC_AGENT_URL : undefined}
   data-agent-api={agentApi ?? undefined}
+  data-agent-preview={agentPreview ? 'true' : undefined}
   data-legal-terms={agentDev || agentApi ? url('/terms') : undefined}
   data-legal-privacy={agentDev || agentApi ? url('/privacy') : undefined}
   data-supported-versions={supportedVersions.join(',')}
@@ -706,6 +710,7 @@ const groups = displayGroups(catalogue, []);
   import { generateSillyName } from '../utils/sillyname.ts';
   import { DiskFileSource, diskWorkspace, httpDiskApi } from '../scripts/disk-storage.ts';
   import { restoreInto, type Checkpointed } from '../scripts/agent/checkpoint.ts';
+  import { readPreview } from '../scripts/agent/preview.ts';
   import {
     ClockPacer, RateMeter, DEFAULT_HZ,
     clockable, clampHz, formatHz, maxHzFor, nextLevel, parseHz, pickClockPin,
@@ -7244,7 +7249,20 @@ const groups = displayGroups(catalogue, []);
     // service, and in a build made for the hosted one (CIRC_AGENT_API). In
     // every other build both sides of the test are constants, the branch is
     // dead code, and it is removed.
-    if ((import.meta.env.DEV && el.dataset.agentDev === 'true') || (__CIRC_AGENT_HOSTED__ && !!el.dataset.agentApi)) {
+    //
+    // A build made with CIRC_AGENT_PREVIEW adds the preview gate: the agent
+    // is loaded only in a browser that holds the preview key, and every other
+    // browser gets the playground as it is without the agent: no chunk asked
+    // for, no call to the service. The gate keeps the agent out of sight
+    // before launch. It is not security, since anyone can set the key; the
+    // service's sign-in and limits are the protection.
+    const agentPreviewed = (): boolean => {
+      const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+      const preview = readPreview(window.location.href, storage);
+      if (preview.href !== null) window.history.replaceState(window.history.state, '', preview.href);
+      return preview.on;
+    };
+    if ((import.meta.env.DEV && el.dataset.agentDev === 'true') || (__CIRC_AGENT_HOSTED__ && !!el.dataset.agentApi && (!__CIRC_AGENT_PREVIEW__ || agentPreviewed()))) {
       const agentHost = {
         read: (): Checkpointed => store.envelope,
         restore: (checkpoint: Checkpointed): void => {

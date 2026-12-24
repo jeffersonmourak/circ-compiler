@@ -28,3 +28,4 @@ scripts/.compiled.json
 # be committed.
 public/wasm/tour-*.wasm
 .hosted-check/
+.hosted-check-preview/

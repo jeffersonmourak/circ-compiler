@@ -68,14 +68,21 @@ jobs:
           # and no /terms or /privacy. It is a variable, not a secret: the
           # address is public, and it is printed in the page.
           CIRC_AGENT_API: ${{ vars.CIRC_AGENT_API }}
+          # Before launch: while the repository variable CIRC_AGENT_PREVIEW is
+          # 1, the page loads the agent only in a browser that holds the
+          # preview key. Delete the variable and the next deploy shows the
+          # agent to everyone. It hides the agent; it is not security.
+          CIRC_AGENT_PREVIEW: ${{ vars.CIRC_AGENT_PREVIEW }}
         run: bun run build
         working-directory: ./site
 
-      # Refuse to publish a build whose agent is not what the variable asked
-      # for: there without it, missing with it, or a development build.
+      # Refuse to publish a build whose agent is not what the two variables
+      # asked for: there without the first, missing with it, shown to everyone
+      # while the second asks for the preview gate, or a development build.
       - name: Check the agent is in the build only when asked for
         env:
           CIRC_AGENT_API: ${{ vars.CIRC_AGENT_API }}
+          CIRC_AGENT_PREVIEW: ${{ vars.CIRC_AGENT_PREVIEW }}
         run: bun run agent-in-build
         working-directory: ./site
 

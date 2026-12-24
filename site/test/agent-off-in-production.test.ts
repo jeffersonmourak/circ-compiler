@@ -34,6 +34,9 @@ const tracked = () => execFileSync('git', ['ls-files', '-z'], { cwd: REPO, encod
 /** Any Anthropic credential: an API key, an OAuth token, an admin key. */
 const KEY_SHAPED = /sk-ant-[A-Za-z0-9]{2,}-[A-Za-z0-9_-]{20,}/;
 
+/** The one test the agent sits behind in the page script: development with a local service, or a build made for the hosted one, there behind the preview gate when the build has it. */
+const BRANCH = "if ((import.meta.env.DEV && el.dataset.agentDev === 'true') || (__CIRC_AGENT_HOSTED__ && !!el.dataset.agentApi && (!__CIRC_AGENT_PREVIEW__ || agentPreviewed()))) {";
+
 describe('the gate in the page', () => {
   const island = readFileSync(resolve(SITE, 'src/components/Playground.astro'), 'utf8');
 
@@ -46,7 +49,11 @@ describe('the gate in the page', () => {
     expect(island).toContain('data-agent-api={agentApi ?? undefined}');
     const config = readFileSync(resolve(SITE, 'astro.config.mjs'), 'utf8');
     expect(config).toContain('const agentHosted = agentApiOrigin(process.env.CIRC_AGENT_API) !== null;');
-    expect(config).toContain('define: { __CIRC_AGENT_HOSTED__: JSON.stringify(agentHosted) }');
+    expect(config).toContain('define: { __CIRC_AGENT_HOSTED__: JSON.stringify(agentHosted), __CIRC_AGENT_PREVIEW__: JSON.stringify(agentPreview) }');
+    // The preview gate is a second build setting, and only of a build that has the agent.
+    expect(config).toContain('const agentPreview = agentPreviewGate(process.env.CIRC_AGENT_PREVIEW) && agentHosted;');
+    expect(island).toContain('const agentPreview = agentPreviewGate(process.env.CIRC_AGENT_PREVIEW) && agentApi !== null;');
+    expect(island).toContain("data-agent-preview={agentPreview ? 'true' : undefined}");
     for (const unset of [undefined, null, '', '   ']) expect(agentApiOrigin(unset)).toBeNull();
   });
 
@@ -75,7 +82,7 @@ describe('the gate in the page', () => {
   });
 
   test('every mention of the agent in the page script sits inside the branch', () => {
-    const start = island.indexOf("if ((import.meta.env.DEV && el.dataset.agentDev === 'true') || (__CIRC_AGENT_HOSTED__ && !!el.dataset.agentApi)) {");
+    const start = island.indexOf(BRANCH);
     const end = island.indexOf('agentInstallation = installPageApi(el, {');
     const script = island.slice(island.indexOf('<script>'));
     const offset = island.length - script.length;
@@ -85,7 +92,7 @@ describe('the gate in the page', () => {
   });
 
   test('the loop is loaded by a dynamic import for each kind of service, both inside the branch', () => {
-    const start = island.indexOf("if ((import.meta.env.DEV && el.dataset.agentDev === 'true') || (__CIRC_AGENT_HOSTED__ && !!el.dataset.agentApi)) {");
+    const start = island.indexOf(BRANCH);
     const end = island.indexOf('agentInstallation = installPageApi(el, {');
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
@@ -100,9 +107,11 @@ describe('the gate in the page', () => {
     expect(branch.split('{').length).toBe(branch.split('}').length);
   });
 
-  test('the page script imports nothing of the agent but the checkpoint restore', () => {
+  test('the page script imports nothing of the agent but the checkpoint restore and the preview key', () => {
     const imports = island.match(/^\s*import .* from '[^']*scripts\/agent\/[^']*';$/gm) ?? [];
-    expect(imports.map((line) => line.trim())).toEqual(["import { restoreInto, type Checkpointed } from '../scripts/agent/checkpoint.ts';"]);
+    expect(imports.map((line) => line.trim())).toEqual(["import { restoreInto, type Checkpointed } from '../scripts/agent/checkpoint.ts';", "import { readPreview } from '../scripts/agent/preview.ts';"]);
+    // The preview module is the key and one function: it imports nothing, so it brings nothing of the agent with it.
+    expect(readFileSync(resolve(SITE, 'src/scripts/agent/preview.ts'), 'utf8')).not.toMatch(/^import /m);
   });
 });
 
@@ -162,6 +171,8 @@ describe('the built site', () => {
     'data-agent-dev',
     'data-agent-url',
     'data-agent-api',
+    'data-agent-preview',
+    'circ.agent.preview',
     'agentApi',
     'CIRC_AGENT_API',
     '__CIRC_AGENT_HOSTED__',
@@ -199,8 +210,10 @@ describe('the built site', () => {
     expect(page).not.toContain('agent-dev');
     // No agent, so no Terms and no Privacy policy: neither page, and no word of where they would be.
     // The check the deploy runs agrees, and would refuse this build had the variable been set.
-    expect(checkAgentInBuild(DIST, undefined)).toEqual({ asked: null, problems: [] });
-    expect(checkAgentInBuild(DIST, '')).toEqual({ asked: null, problems: [] });
+    expect(checkAgentInBuild(DIST, undefined)).toEqual({ asked: null, preview: false, problems: [] });
+    expect(checkAgentInBuild(DIST, '')).toEqual({ asked: null, preview: false, problems: [] });
+    // The preview variable alone asks for nothing: there is no agent to hide.
+    expect(checkAgentInBuild(DIST, undefined, '1')).toEqual({ asked: null, preview: false, problems: [] });
     expect(checkAgentInBuild(DIST, 'https://api.circ-lang.org').problems).toHaveLength(3);
     expect(existsSync(resolve(DIST, 'terms'))).toBe(false);
     expect(existsSync(resolve(DIST, 'privacy'))).toBe(false);
@@ -213,6 +226,9 @@ describe('the deploy workflow', () => {
 
   test('takes the agent’s address from a repository variable, and from nowhere else', () => {
     expect(workflow.match(/CIRC_AGENT_API: \$\{\{ vars\.CIRC_AGENT_API \}\}/g)).toHaveLength(2);
+    // And the preview gate from a second one, given to the build and to the check alike.
+    expect(workflow.match(/CIRC_AGENT_PREVIEW: \$\{\{ vars\.CIRC_AGENT_PREVIEW \}\}/g)).toHaveLength(2);
+    expect(workflow).not.toMatch(/CIRC_AGENT_PREVIEW: *['"]?[0-9a-z]/);
     // No address written into the workflow, and no secret: emptying the variable is the off switch.
     expect(workflow).not.toMatch(/CIRC_AGENT_API: *['"]?https?:/);
     expect(workflow).not.toContain('secrets.CIRC_AGENT');
@@ -230,18 +246,26 @@ describe('the deploy workflow', () => {
 
 describe('a build made for the hosted service', () => {
   // Built here, into a folder of its own, with the flag set: about three seconds.
+  // Side by side in the site's folder: a page of the build finds the repository by how deep the folder is.
   const out = resolve(SITE, '.hosted-check');
-  let built: { ok: boolean; log: string } | null = null;
-  const build = () => {
-    if (built) return built;
-    rmSync(out, { recursive: true, force: true });
+  const gated = resolve(SITE, '.hosted-check-preview');
+  const builds = new Map<string, { ok: boolean; log: string }>();
+  /** Builds once into `into`, as a deploy does, with the agent's address and, for the preview build, the second variable. */
+  const buildInto = (into: string, preview?: string) => {
+    const done = builds.get(into);
+    if (done) return done;
+    rmSync(into, { recursive: true, force: true });
     // As a deploy builds it: `bun test` sets NODE_ENV to test, under which Vite keeps the development branches.
     const env: Record<string, string | undefined> = Object.assign({}, process.env, { CIRC_AGENT_API: 'https://api.circ-lang.org', NODE_ENV: 'production' });
     delete env.CIRC_AGENT_URL;
-    const run = spawnSync('bunx', ['--bun', 'astro', 'build', '--outDir', out], { cwd: SITE, env: env as NodeJS.ProcessEnv, encoding: 'utf8' });
-    built = { ok: run.status === 0, log: `${run.stdout}${run.stderr}`.slice(-2000) };
-    return built;
+    if (preview === undefined) delete env.CIRC_AGENT_PREVIEW; else env.CIRC_AGENT_PREVIEW = preview;
+    const run = spawnSync('bunx', ['--bun', 'astro', 'build', '--outDir', into], { cwd: SITE, env: env as NodeJS.ProcessEnv, encoding: 'utf8' });
+    const result = { ok: run.status === 0, log: `${run.stdout}${run.stderr}`.slice(-2000) };
+    builds.set(into, result);
+    return result;
   };
+  const build = () => buildInto(out);
+  const code = (dir: string) => walk(resolve(dir, '_astro')).filter((path) => path.endsWith('.js')).map((path) => readFileSync(path, 'utf8')).join('\n');
   const scripts = () => walk(resolve(out, '_astro')).filter((path) => path.endsWith('.js')).map((path) => readFileSync(path, 'utf8')).join('\n');
 
   test('holds the agent, sends the cookie, and names the service', () => {
@@ -262,7 +286,11 @@ describe('a build made for the hosted service', () => {
       expect(legal).toMatch(/Version \d{4}-\d{2}</);
     }
     // The check the deploy runs: this build is right for the variable it was made with, and wrong for none or another.
-    expect(checkAgentInBuild(out, 'https://api.circ-lang.org')).toEqual({ asked: 'https://api.circ-lang.org', problems: [] });
+    expect(checkAgentInBuild(out, 'https://api.circ-lang.org')).toEqual({ asked: 'https://api.circ-lang.org', preview: false, problems: [] });
+    // It has no preview gate, so it shows the agent to everyone, and the check refuses it for a deploy that asked for the gate.
+    expect(page).not.toContain('data-agent-preview');
+    expect(code).not.toContain('circ.agent.preview');
+    expect(checkAgentInBuild(out, 'https://api.circ-lang.org', '1').problems).toEqual(['CIRC_AGENT_PREVIEW is set, and the build has no preview gate: it would show the agent to everyone.']);
     expect(checkAgentInBuild(out, undefined).problems).toHaveLength(4);
     expect(checkAgentInBuild(out, 'https://api.example.org').problems).toEqual(['CIRC_AGENT_API is https://api.example.org, and the playground names https://api.circ-lang.org.']);
     expect(() => checkAgentInBuild(out, 'api.circ-lang.org/v1')).toThrow();
@@ -276,6 +304,28 @@ describe('a build made for the hosted service', () => {
     for (const absent of ['circ.agent.auth.stand-in', 'This is a stand-in', 'Ada L.', 'ada@example.org', '__circAgent', '__circAgentHost', '"prototype"', 'Chat (prototype)']) expect({ absent, found: everything.includes(absent) }).toEqual({ absent, found: false });
     expect(KEY_SHAPED.test(everything)).toBe(false);
     rmSync(out, { recursive: true, force: true });
+  }, 120_000);
+
+  test('with the preview variable, the same build holds the gate, and the check matches both variables', () => {
+    expect(buildInto(gated, '1')).toMatchObject({ ok: true });
+    const page = readFileSync(resolve(gated, 'playground/index.html'), 'utf8');
+    // The agent is all there, and the page says it is gated.
+    expect(page).toContain('data-agent-api="https://api.circ-lang.org"');
+    expect(page).toContain('data-agent-preview="true"');
+    const gatedCode = code(gated);
+    expect(gatedCode).toContain('/v1/agent/turn');
+    expect(gatedCode).toContain('circ.agent.preview');
+    // The key is tested in the page's own chunk, before the agent's chunk is asked for: the chunk that names the key does not hold the loop.
+    const chunks = walk(resolve(gated, '_astro')).filter((path) => path.endsWith('.js')).map((path) => readFileSync(path, 'utf8'));
+    const withKey = chunks.filter((text) => text.includes('circ.agent.preview'));
+    expect(withKey).toHaveLength(1);
+    expect(withKey[0]).not.toContain('/v1/agent/turn');
+    // The check the deploy runs: right for both variables, wrong for a launch that still hides it, wrong for no agent.
+    expect(checkAgentInBuild(gated, 'https://api.circ-lang.org', '1')).toEqual({ asked: 'https://api.circ-lang.org', preview: true, problems: [] });
+    expect(checkAgentInBuild(gated, 'https://api.circ-lang.org').problems).toEqual(['CIRC_AGENT_PREVIEW is not set, and the build has the preview gate: it would hide the agent.']);
+    expect(checkAgentInBuild(gated, undefined, '1').problems).toContain('CIRC_AGENT_API is not set, and the build has the preview gate.');
+    expect(() => checkAgentInBuild(gated, 'https://api.circ-lang.org', 'true')).toThrow('CIRC_AGENT_PREVIEW must be 1 or unset');
+    rmSync(gated, { recursive: true, force: true });
   }, 120_000);
 
   test('the development build keeps all three', () => {

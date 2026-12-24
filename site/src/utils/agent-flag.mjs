@@ -9,6 +9,13 @@
 // It is read in two places, which must agree: `astro.config.mjs` turns it
 // into the constant `__CIRC_AGENT_HOSTED__`, so that a build without it drops
 // the agent's code; `Playground.astro` writes the origin into the page.
+//
+// A second flag, CIRC_AGENT_PREVIEW, puts the preview gate in such a build:
+// set to 1, the page loads the agent only in a browser that holds the preview
+// key (src/scripts/agent/preview.ts). Unset, the agent loads for everyone. It
+// becomes the constant `__CIRC_AGENT_PREVIEW__` and the page's
+// `data-agent-preview`. The gate hides the agent; it does not protect the
+// service, whose own limits do that.
 
 /** The origin CIRC_AGENT_API names, or null when it is unset or empty. Throws
  *  on anything that is not an origin over https (or http on this machine):
@@ -22,4 +29,14 @@ export function agentApiOrigin(value) {
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) throw new Error(`CIRC_AGENT_API must be over https (http only on this machine); it is ${JSON.stringify(raw)}.`);
   if (url.origin !== raw.replace(/\/+$/, '')) throw new Error(`CIRC_AGENT_API must be an origin alone, with no path, query or sign-in; it is ${JSON.stringify(raw)}.`);
   return url.origin;
+}
+
+/** Whether CIRC_AGENT_PREVIEW asks for the preview gate: true for `1`, false
+ *  when it is unset or empty. Throws on any other value: a mistyped value
+ *  must not quietly show the agent to everyone. */
+export function agentPreviewGate(value) {
+  const raw = (value ?? '').trim();
+  if (raw === '') return false;
+  if (raw !== '1') throw new Error(`CIRC_AGENT_PREVIEW must be 1 or unset; it is ${JSON.stringify(raw)}.`);
+  return true;
 }

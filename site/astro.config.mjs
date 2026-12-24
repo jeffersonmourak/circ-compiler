@@ -2,7 +2,7 @@ import { defineConfig } from 'astro/config';
 import { circLang } from './src/utils/circ-lang.mjs';
 import { shikiThemes } from './src/utils/shiki-themes.mjs';
 import { devPlayground } from './scripts/dev-playground/plugin.mjs';
-import { agentApiOrigin } from './src/utils/agent-flag.mjs';
+import { agentApiOrigin, agentPreviewGate } from './src/utils/agent-flag.mjs';
 
 const base = process.env.BASE_PATH ?? '/';
 const site = process.env.SITE_URL;
@@ -13,6 +13,8 @@ const repoRoot = process.env.CIRC_REPO_ROOT;
 // The hosted agent is in a build only when this names its service (see
 // src/utils/agent-flag.mjs). As a constant, so a build without it drops the code.
 const agentHosted = agentApiOrigin(process.env.CIRC_AGENT_API) !== null;
+// The preview gate: only in a build that has the agent at all.
+const agentPreview = agentPreviewGate(process.env.CIRC_AGENT_PREVIEW) && agentHosted;
 
 export default defineConfig({
   base,
@@ -42,7 +44,7 @@ export default defineConfig({
   // subdomain (Vite accepts suffix patterns this way). No effect on the
   // production build — these are dev-only.
   vite: {
-    define: { __CIRC_AGENT_HOSTED__: JSON.stringify(agentHosted) },
+    define: { __CIRC_AGENT_HOSTED__: JSON.stringify(agentHosted), __CIRC_AGENT_PREVIEW__: JSON.stringify(agentPreview) },
     plugins: playgroundRoot && repoRoot ? [devPlayground({ workspace: playgroundRoot, repoRoot })] : [],
     server: {
       allowedHosts: ['.ngrok-free.app', '.ngrok.app', '.ngrok.io'],
