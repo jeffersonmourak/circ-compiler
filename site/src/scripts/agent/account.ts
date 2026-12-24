@@ -1,6 +1,7 @@
 // The panel's sign-in, consent and account screens, drawn from an `Auth`.
 // None of it is in the transcript: it is the reader's standing with the
 // service, not part of a chat, so nothing here is stored with one.
+import { POLICY_VERSION } from './account-protocol.ts';
 import type { Auth, AuthProblem, AuthProvider, AuthReason, AuthState, AuthUsage } from './auth.ts';
 import { SUSPENDED_TEXT, describeDay, describeWait } from './states.ts';
 
@@ -17,6 +18,7 @@ export const ACCOUNT_TEXT = {
   outsideLink: 'Connect an outside agent',
   consent: { title: 'Before you start', again: 'The privacy policy changed', cancelBefore: 'Cancel', sentTitle: 'Sent to the model provider', keptTitle: 'Kept by circ', agree: 'I agree to the Terms and the Privacy policy', agreeHint: 'Needed to use the agent.', start: 'Start', cancel: 'Cancel and sign out' },
   account: { signOut: 'Sign out' },
+  legal: { terms: 'Terms of use', privacy: 'Privacy policy', version: (version: string) => `version ${version}` },
   /** What analytics hold. The name is a keyed hash of the account's id: PostHog cannot turn it back, and once the account is deleted neither can circ. */
   analytics: 'Analytics, kept with PostHog, hold counts and outcomes only: tokens, tool names and how each call ended. Never the text of a message. They are filed under a name that cannot be traced to your account without circ’s own key, and they remain after an account is deleted.',
   /** Export and delete, on the account page. */
@@ -117,7 +119,7 @@ export interface AccountView {
 }
 
 /** `beforeLeave` is called just before a sign-in takes the reader off the page. */
-export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): void; showAccount(): void; onChange(): void; connectOutside: (() => void) | null; beforeLeave?: () => void }): AccountView {
+export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): void; showAccount(): void; onChange(): void; connectOutside: (() => void) | null; beforeLeave?: () => void; legal?: { terms: string; privacy: string } | null }): AccountView {
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => { const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
   const button = (label: string, className = 'pg-btn'): HTMLButtonElement => { const node = make('button', className, label); node.type = 'button'; return node; };
   const gate = make('div', 'pg-chat-gate');
@@ -170,6 +172,16 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     return { row, box, hint: small };
   }
 
+  /** The two texts and their version, as links that open beside the playground: a reader half-way through a message loses nothing. */
+  function legalLine(): HTMLElement | null {
+    if (!hooks.legal) return null;
+    const line = make('p', 'pg-chat-legal');
+    line.dataset.legal = POLICY_VERSION;
+    const link = (label: string, href: string, name: string) => { const a = make('a', '', label); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.dataset.legalLink = name; return a; };
+    line.append(link(ACCOUNT_TEXT.legal.terms, hooks.legal.terms, 'terms'), doc.createTextNode(' · '), link(ACCOUNT_TEXT.legal.privacy, hooks.legal.privacy, 'privacy'), doc.createTextNode(` · ${ACCOUNT_TEXT.legal.version(POLICY_VERSION)}`));
+    return line;
+  }
+
   function signInCard(again: boolean, reason?: AuthReason, deleted = false): HTMLElement {
     const text = again ? ACCOUNT_TEXT.again : ACCOUNT_TEXT.signIn;
     const card = make('div', 'pg-chat-card pg-chat-signin');
@@ -210,6 +222,8 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     const first = 'before' in mode;
     const told = make('div', 'pg-chat-told');
     told.append(make('strong', '', text.sentTitle), make('p', '', ACCOUNT_TEXT.sent), make('strong', '', text.keptTitle), make('p', '', ACCOUNT_TEXT.kept), make('p', '', ACCOUNT_TEXT.analytics));
+    const legal = legalLine();
+    if (legal) told.append(legal);
     const agree = check(text.agree, text.agreeHint, false, 'agree');
     const start = button(first ? `Continue with ${PROVIDER_NAME[mode.before]}` : text.start, 'pg-btn pg-btn-primary');
     start.dataset.action = 'start';
@@ -341,6 +355,8 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     }
     const privacy = make('section', 'pg-chat-section');
     privacy.append(make('h4', 'pg-side-title', 'Privacy'), make('p', '', ACCOUNT_TEXT.kept), make('p', '', ACCOUNT_TEXT.analytics));
+    const legal = legalLine();
+    if (legal) privacy.append(legal);
     if (state.problem === 'sign_out' || state.problem === 'consent') privacy.append(problemLine(state.problem));
     const monthEnd = usage ? Date.parse(usage.month.resetsAt) : Number.NaN;
     page.append(account, privacy, dataSection(Number.isFinite(monthEnd) ? describeDay(monthEnd) : null, state.problem, state.suspended === true));

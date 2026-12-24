@@ -196,6 +196,10 @@ describe('the built site', () => {
     const page = readFileSync(resolve(DIST, 'playground/index.html'), 'utf8');
     expect(page).toContain('data-libcirc-wasm');
     expect(page).not.toContain('agent-dev');
+    // No agent, so no Terms and no Privacy policy: neither page, and no word of where they would be.
+    expect(existsSync(resolve(DIST, 'terms'))).toBe(false);
+    expect(existsSync(resolve(DIST, 'privacy'))).toBe(false);
+    expect(page).not.toContain('data-legal');
   });
 });
 
@@ -226,6 +230,14 @@ describe('a build made for the hosted service', () => {
     // The real sign-in, by its return word; and nothing of a choice about message text.
     expect(code).toContain('signin');
     for (const gone of ['circ.agent.sign-in', 'traceText', 'Share my message']) expect(code).not.toContain(gone);
+    // The Terms and the Privacy policy are pages of this build, with their version, and the playground says where they are.
+    for (const slug of ['terms', 'privacy']) {
+      const legal = readFileSync(resolve(out, slug, 'index.html'), 'utf8');
+      expect(legal).toContain(`data-legal="${slug}"`);
+      expect(legal).toMatch(/Version \d{4}-\d{2}</);
+    }
+    expect(page).toMatch(/data-legal-terms="[^"]*\/terms"/);
+    expect(page).toMatch(/data-legal-privacy="[^"]*\/privacy"/);
   }, 120_000);
 
   test('holds no stand-in sign-in, no development global and no prototype badge', () => {

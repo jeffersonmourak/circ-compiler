@@ -380,6 +380,12 @@ export function describeTool(name: string, input: Record<string, unknown>): stri
   return typeof target === 'string' ? `${short} ${target}` : short;
 }
 
+/** Where the page says the Terms and the Privacy policy are, if it has them. */
+function legalLinks(root: HTMLElement): { terms: string; privacy: string } | null {
+  const told = root.closest<HTMLElement>('[data-legal-terms][data-legal-privacy]') ?? root.ownerDocument.querySelector<HTMLElement>('[data-legal-terms][data-legal-privacy]');
+  return told ? { terms: told.dataset.legalTerms!, privacy: told.dataset.legalPrivacy! } : null;
+}
+
 export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): void } {
   const doc = root.ownerDocument;
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => { const node = doc.createElement(tag); node.className = className; if (text !== undefined) node.textContent = text; return node; };
@@ -460,7 +466,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   fresh.title = 'New chat';
   // Sign-in, when the agent has it: its card and the terms sit under the transcript, the account on a tab of its own.
   const showView = (view: 'chat' | 'account') => { if (view === 'account') block.dataset.view = 'account'; else delete block.dataset.view; };
-  const account: AccountView | null = agent.auth ? mountAccount(doc, agent.auth, { showChat: () => showView('chat'), showAccount: () => showView('account'), onChange: () => refresh(), connectOutside: null, beforeLeave: () => keepDraft() }) : null;
+  const account: AccountView | null = agent.auth ? mountAccount(doc, agent.auth, { showChat: () => showView('chat'), showAccount: () => showView('account'), onChange: () => refresh(), connectOutside: null, beforeLeave: () => keepDraft(), legal: legalLinks(root) }) : null;
   chatTab.addEventListener('click', () => showView('chat'));
   let locked = false;
   // The development page says what it is. The hosted build is given no badge.

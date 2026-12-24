@@ -1,0 +1,38 @@
+---
+// /terms and /privacy: the two texts of the hosted agent (src/content/legal.ts).
+//
+// They are pages only where the agent is: in a build made for the hosted
+// service (CIRC_AGENT_API) and on the development server. Every other build
+// has neither page, as it has no agent.
+import Base from '../layouts/Base.astro';
+import { LEGAL, LEGAL_VERSION, type Inline, type LegalDocument } from '../content/legal.ts';
+import { agentApiOrigin } from '../utils/agent-flag.mjs';
+import { url } from '../utils/url.ts';
+
+export function getStaticPaths() {
+  const shown = import.meta.env.DEV || agentApiOrigin(process.env.CIRC_AGENT_API) !== null;
+  return shown ? LEGAL.map((document) => ({ params: { legal: document.slug }, props: { document } })) : [];
+}
+
+const { document } = Astro.props as { document: LegalDocument };
+// A link without a scheme is to the other text.
+const href = (to: string) => (/^[a-z]+:/.test(to) ? to : url(`/${to}`));
+const outside = (to: string) => /^https?:/.test(to);
+---
+<Base title={`${document.title} — circ`} description={document.description}>
+  <article class="docs legal" data-legal={document.slug} data-legal-version={LEGAL_VERSION}>
+    <header class="docs-header">
+      <h1>{document.title}</h1>
+      <p class="legal-version">Version {LEGAL_VERSION}</p>
+    </header>
+    {document.intro.map((line) => <p>{line}</p>)}
+    {document.sections.map((section) => (
+      <section>
+        <h2>{section.heading}</h2>
+        {(section.paragraphs ?? []).map((parts: Inline[]) => <p>{parts.map((part) => (typeof part === 'string' ? part : <a href={href(part.href)} rel={outside(part.href) ? 'noopener' : undefined}>{part.text}</a>))}</p>)}
+        {section.list && <ul>{section.list.map((item) => <li>{item}</li>)}</ul>}
+        {(section.after ?? []).map((parts: Inline[]) => <p>{parts.map((part) => (typeof part === 'string' ? part : <a href={href(part.href)}>{part.text}</a>))}</p>)}
+      </section>
+    ))}
+  </article>
+</Base>
