@@ -112,8 +112,14 @@ export type TurnErrorCode =
  *
  *  `ACCOUNT_SUSPENDED` is for an account the operator suspended for abuse.
  *  No message of it is taken until the operator restores it; signing in,
- *  exporting and deleting the account still work. */
-export interface TurnError { code: TurnErrorCode; message: string; retryable: boolean; retryAfterSeconds?: number; resetsAt?: string }
+ *  exporting and deleting the account still work.
+ *
+ *  `requestId` is a short id the service makes for each request and puts on
+ *  whatever it refuses or fails. The reader can quote it when writing in;
+ *  the service's log and its traces hold the same id beside the reason. A
+ *  failure the page makes itself (the service was never reached, the stream
+ *  dropped) has none. */
+export interface TurnError { code: TurnErrorCode; message: string; retryable: boolean; retryAfterSeconds?: number; resetsAt?: string; requestId?: string }
 
 export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
   INVALID_REQUEST: 400,
@@ -212,7 +218,7 @@ export function validateTurnRequest(body: unknown, tools: ReadonlySet<string>, r
         if (!isRecord(block) || typeof block.type !== 'string' || !ASSISTANT_TYPES.has(block.type)) return invalid(`${at} holds a block of a type the model does not produce here.`);
         if (block.type === 'tool_use') {
           if (typeof block.id !== 'string' || block.id.length === 0 || typeof block.name !== 'string' || !isRecord(block.input)) return invalid(`${at} holds a malformed tool_use.`);
-          if (!tools.has(block.name)) return invalid(`${at} calls ${block.name.slice(0, 64)}, which is not a tool of this service.`);
+          if (!tools.has(block.name)) return invalid(`${at} calls a tool that is not a tool of this service.`);
           if (seenIds.has(block.id)) return invalid(`${at} reuses a tool call id.`);
           seenIds.add(block.id);
           owed.push(block.id);

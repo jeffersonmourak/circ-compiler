@@ -1,7 +1,7 @@
 // The panel's sign-in, consent and account screens, drawn from an `Auth`.
 // None of it is in the transcript: it is the reader's standing with the
 // service, not part of a chat, so nothing here is stored with one.
-import { POLICY_VERSION } from './account-protocol.ts';
+import { FREE_DAILY_MESSAGES, POLICY_VERSION } from './account-protocol.ts';
 import type { Auth, AuthProblem, AuthProvider, AuthReason, AuthState, AuthUsage } from './auth.ts';
 import { SUSPENDED_TEXT, describeDay, describeWait } from './states.ts';
 
@@ -10,7 +10,7 @@ import { SUSPENDED_TEXT, describeDay, describeWait } from './states.ts';
 export const BACKUP_DAYS = 7;
 
 export const ACCOUNT_TEXT = {
-  signIn: { title: 'Sign in to start', body: 'Free, 30 messages a day.', terms: 'By continuing you agree to the Terms and the Privacy policy.' },
+  signIn: { title: 'Sign in to start', body: `Free, ${FREE_DAILY_MESSAGES} messages a day.`, terms: 'By continuing you agree to the Terms and the Privacy policy.' },
   again: { title: 'Sign in again to continue', body: 'Your session ended. This chat and your message are kept in this tab.' },
   sent: 'Your messages and the files the agent reads are sent to Anthropic, the model provider.',
   kept: `circ’s server keeps your email, your sign-in id and usage counts. It stores no prompts, replies or project source. Its backups reach back about ${BACKUP_DAYS} days.`,

@@ -1,6 +1,7 @@
 // The account's addresses and the reading of a sign-in's return.
 import { describe, expect, test } from 'bun:test';
-import { ACCOUNT_PATHS, POLICY_VERSION, SIGN_IN_FAILURES, readSignInReturn, signInAddress } from '../src/scripts/agent/account-protocol.ts';
+import { ACCOUNT_PATHS, FREE_DAILY_MESSAGES, POLICY_VERSION, SIGN_IN_FAILURES, readSignInReturn, signInAddress } from '../src/scripts/agent/account-protocol.ts';
+import { ACCOUNT_TEXT } from '../src/scripts/agent/account.ts';
 
 describe('the address that starts a sign-in', () => {
   test('it names the provider, the policy the reader agreed to and the page to come back to', () => {
@@ -30,5 +31,13 @@ describe('what a return address says', () => {
 
   test('an address that says nothing about a sign-in gives null', () => {
     for (const search of ['', '?', '?p=adder', '?signin=', '?signin=maybe', '?reason=denied']) expect(readSignInReturn(search)).toBeNull();
+  });
+});
+
+describe('the free daily total', () => {
+  test('the sign-in card says the number the service starts from, and it is written once', () => {
+    expect(FREE_DAILY_MESSAGES).toBe(30);
+    expect(ACCOUNT_TEXT.signIn.body).toBe(`Free, ${FREE_DAILY_MESSAGES} messages a day.`);
+    expect(ACCOUNT_TEXT.signIn.body).toBe('Free, 30 messages a day.');
   });
 });

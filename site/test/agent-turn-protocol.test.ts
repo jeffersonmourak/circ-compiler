@@ -93,6 +93,10 @@ describe('only the conversation is accepted', () => {
   test('a call to a tool the service does not pin is refused', () => {
     const rogue = { role: 'assistant', content: [{ type: 'tool_use', id: 'a', name: 'circ_open_project', input: {} }] };
     expect(code(body([user('x'), rogue, results('a')]))).toBe('INVALID_REQUEST');
+    // The reason says where, and repeats nothing the request held: it is written to the service's log and traces.
+    const secret = { role: 'assistant', content: [{ type: 'tool_use', id: 'a', name: 'my private words', input: {} }] };
+    const refused = validateTurnRequest(body([user('also private'), secret, results('a')]), TOOLS);
+    expect(refused.ok === false && refused.error.message).toBe('messages[1] calls a tool that is not a tool of this service.');
     const malformed = { role: 'assistant', content: [{ type: 'tool_use', id: 'a', name: 'circ_read_file', input: 'main.circ' }] };
     expect(code(body([user('x'), malformed, results('a')]))).toBe('INVALID_REQUEST');
   });
