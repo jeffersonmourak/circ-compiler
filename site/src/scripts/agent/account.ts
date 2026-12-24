@@ -5,11 +5,14 @@ import type { Auth, AuthProblem, AuthProvider, AuthReason, AuthState, AuthUsage 
 import { describeDay, describeWait } from './states.ts';
 
 /** What the screens say. The numbers and the provider are the service's promises, written once here. */
+/** How far back the service's backups reach, in days: `snapshot.retention` in its litestream.yml. The account page and the privacy policy quote it. */
+export const BACKUP_DAYS = 7;
+
 export const ACCOUNT_TEXT = {
   signIn: { title: 'Sign in to start', body: 'Free, 30 messages a day.', terms: 'By continuing you agree to the Terms and the Privacy policy.' },
   again: { title: 'Sign in again to continue', body: 'Your session ended. This chat and your message are kept in this tab.' },
   sent: 'Your messages and the files the agent reads are sent to Anthropic, the model provider.',
-  kept: 'circ’s server keeps your email, your sign-in id and usage counts. It stores no prompts, replies or project source.',
+  kept: `circ’s server keeps your email, your sign-in id and usage counts. It stores no prompts, replies or project source. Its backups reach back about ${BACKUP_DAYS} days.`,
   outside: 'Rather use your own agent?',
   outsideLink: 'Connect an outside agent',
   consent: { title: 'Before you start', again: 'The privacy policy changed', cancelBefore: 'Cancel', sentTitle: 'Sent to the model provider', keptTitle: 'Kept by circ', agree: 'I agree to the Terms and the Privacy policy', agreeHint: 'Needed to use the agent.', share: 'Share my message text to improve the agent', shareHint: 'Optional. You can change it later under Account.', start: 'Start', cancel: 'Cancel and sign out' },
@@ -34,7 +37,7 @@ export const ACCOUNT_TEXT = {
     kept: (until: string | null): string[] => [
       `What you used this month and today, as three numbers under a keyed hash, with no email, name or id${until ? `, until ${until}` : ', until the month ends'}. If you sign up again before then, the new account starts from them.`,
       'Totals across all accounts. They name nobody.',
-      'Backups of the database made before now, until they expire.',
+      `Backups of the database made before now, for about ${BACKUP_DAYS} days. After that the account cannot be restored from them.`,
       'Analytics events already sent to PostHog: counts and outcomes, and the text of your messages if you had turned sharing on. They are not filed under your email or name.',
       'Chats and projects in this browser. They were never on circ’s server; clear them here if you want them gone.',
     ],

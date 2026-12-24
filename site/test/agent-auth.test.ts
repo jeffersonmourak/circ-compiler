@@ -189,6 +189,8 @@ describe('what deleting says it removes and keeps', () => {
     // What deletion cannot reach is said, not left out.
     const kept = text.kept(null).join(' ');
     for (const word of ['Backups', 'PostHog', 'this browser']) expect(kept).toContain(word);
+    // The number is the service's: its litestream.yml keeps 168 hours.
+    expect(kept).toContain('for about 7 days.');
   });
 });
 
