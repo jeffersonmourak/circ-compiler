@@ -32,7 +32,7 @@ import { toolDescriptors } from '../src/scripts/agent-tools/catalogue.ts';
 import { modelTools } from '../src/scripts/agent/model-tools.ts';
 import { AGENT_API_VERSION, MAX_TOOL_RESULT_BYTES } from '../src/scripts/playground-contract.ts';
 
-const WIRE = { apiVersion: 1, protocol: '7540547a9c5900ad', tools: 'ffdf4bc6869f93d9', account: '0ad982ff564b6758' };
+const WIRE = { apiVersion: 1, protocol: '7540547a9c5900ad', tools: 'ffdf4bc6869f93d9', account: 'cb00075a3f737654' };
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 const protocolSource = readFileSync(resolve(import.meta.dir, '../src/scripts/agent/turn-protocol.ts'), 'utf8');
@@ -55,7 +55,7 @@ describe('the wire shape shared with the turn service', () => {
   test('the account shapes stand alone, and a field, a reason or the policy version changes their hash', () => {
     expect(accountSource).not.toMatch(/^import |\bfrom '/m);
     expect(sha(code(`// reworded\n${accountSource}`))).toBe(now.account);
-    for (const [from, to] of [["POLICY_VERSION = '2026-12'", "POLICY_VERSION = '2027-01'"], ["'email_unverified'] as const", "'email_unverified', 'other'] as const"], ['traceText: boolean;', 'traceText?: boolean;']]) {
+    for (const [from, to] of [["POLICY_VERSION = '2026-12'", "POLICY_VERSION = '2027-01'"], ["'email_unverified'] as const", "'email_unverified', 'other'] as const"], ['agentOn: boolean;', 'agentOn?: boolean;']]) {
       expect(accountSource).toContain(from);
       expect(sha(code(accountSource.replace(from, to)))).not.toBe(now.account);
     }

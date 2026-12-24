@@ -9,7 +9,6 @@ import { installAgent, type AgentHost, type DevAgent } from './dev-entry.ts';
 import { browserPage, createHostedAuth } from './hosted-auth.ts';
 
 export function installHostedAgent(options: { api: string; host: AgentHost; page: PlaygroundPageApi; panel?: HTMLElement | null }): DevAgent {
-  const storage = (() => { try { return window.sessionStorage; } catch { return null; } })();
-  const auth = createHostedAuth({ api: options.api, fetch: (input, init) => fetch(input, init), page: browserPage(), storage });
+  const auth = createHostedAuth({ api: options.api, fetch: (input, init) => fetch(input, init), page: browserPage() });
   return installAgent({ url: options.api, host: options.host, page: options.page, panel: options.panel, credentials: 'include', auth, expose: false });
 }

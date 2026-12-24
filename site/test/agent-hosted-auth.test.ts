@@ -2,22 +2,19 @@
 // same module against its own backend and a fake provider.
 import { describe, expect, test } from 'bun:test';
 import { POLICY_VERSION, type Me } from '../src/scripts/agent/account-protocol.ts';
-import { SIGN_IN_CARRY_KEY, createHostedAuth, type AuthPage } from '../src/scripts/agent/hosted-auth.ts';
+import { createHostedAuth, type AuthPage } from '../src/scripts/agent/hosted-auth.ts';
 import { DRAFT_KEY, readDraft } from '../src/scripts/agent/panel.ts';
 
 const API = 'https://api.circ-lang.org';
 const account = (over: Partial<Me> = {}): Me => ({
   user: { id: 'u1', email: 'ada@example.org', displayName: 'Ada L.', createdAt: '2026-12-01T00:00:00.000Z', providers: ['github'] },
   today: { limit: 30, used: 3, left: 27, resetsAt: '2026-12-24T00:00:00.000Z' },
-  month: { limitMicros: 2_000_000, usedMicros: 10_000, leftMicros: 1_990_000, resetsAt: '2027-01-01T00:00:00.000Z' },
-  traceText: false, consent: { version: POLICY_VERSION, at: '2026-12-01T00:00:00.000Z', current: true }, agentOn: true, ...over,
+  month: { limitMicros: 2_000_000, usedMicros: 10_000, leftMicros: 1_990_000, resetsAt: '2027-01-01T00:00:00.000Z' }, consent: { version: POLICY_VERSION, at: '2026-12-01T00:00:00.000Z', current: true }, agentOn: true, ...over,
 });
 
-/** A page, a tab's storage and a service, as the Auth sees them. */
-function world(options: { search?: string; me?: Me | null; carried?: unknown; down?: boolean; refuse?: string[] } = {}) {
+/** A page and a service, as the Auth sees them. */
+function world(options: { search?: string; me?: Me | null; down?: boolean; refuse?: string[] } = {}) {
   const held = new Map<string, string>();
-  if (options.carried !== undefined) held.set(SIGN_IN_CARRY_KEY, JSON.stringify(options.carried));
-  const storage = { getItem: (key: string) => held.get(key) ?? null, setItem: (key: string, value: string) => { held.set(key, value); }, removeItem: (key: string) => { held.delete(key); } };
   const service = { me: options.me === undefined ? null : options.me, down: options.down === true, refuse: new Set<string>(options.refuse ?? []), calls: [] as { method: string; path: string; body: unknown; credentials: unknown }[] };
   const fetcher = async (address: string, init: RequestInit = {}): Promise<Response> => {
     const path = address.slice(API.length);
@@ -30,15 +27,14 @@ function world(options: { search?: string; me?: Me | null; carried?: unknown; do
     if (path === '/v1/me' && method === 'DELETE') { if (!service.me) return new Response('{}', { status: 401 }); service.me = null; return new Response(null, { status: 204 }); }
     if (!service.me) return new Response('{"error":{"code":"UNAUTHENTICATED"}}', { status: 401 });
     if (method === 'PATCH') {
-      const body = JSON.parse(String(init.body)) as { traceText?: boolean; consent?: string };
-      if (typeof body.traceText === 'boolean') service.me = { ...service.me, traceText: body.traceText };
+      const body = JSON.parse(String(init.body)) as { consent?: string };
       if (body.consent === POLICY_VERSION) service.me = { ...service.me, consent: { version: POLICY_VERSION, at: 'now', current: true } };
     }
     return new Response(JSON.stringify(service.me), { status: 200 });
   };
   const address = { search: options.search ?? '', went: [] as string[] };
   const page: AuthPage = { search: () => address.search, here: () => `/playground/${address.search}#x`, setSearch: (search) => { address.search = search; }, go: (to) => { address.went.push(to); } };
-  const auth = createHostedAuth({ api: `${API}/`, fetch: fetcher, page, storage });
+  const auth = createHostedAuth({ api: `${API}/`, fetch: fetcher, page });
   const states: string[] = [];
   auth.onChange(() => states.push(auth.state().status));
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -50,7 +46,7 @@ describe('a page load finds out who it is', () => {
     const w = world({ me: account() });
     expect(w.auth.state()).toEqual({ status: 'checking' });
     await w.auth.ready;
-    expect(w.auth.state()).toEqual({ status: 'signed_in', user: { name: 'Ada L.', email: 'ada@example.org', providers: ['github'], plan: 'Free' }, shareText: false });
+    expect(w.auth.state()).toEqual({ status: 'signed_in', user: { name: 'Ada L.', email: 'ada@example.org', providers: ['github'], plan: 'Free' } });
     expect(w.service.calls).toEqual([{ method: 'GET', path: '/v1/me', body: null, credentials: 'include' }]);
     expect(w.auth.me()?.today.left).toBe(27);
   });
@@ -80,25 +76,15 @@ describe('a page load finds out who it is', () => {
 });
 
 describe('leaving for the provider', () => {
-  test('with the terms agreed: the choice is kept in the tab, and the address names the policy and the page to return to', async () => {
+  test('the address names the policy and the page to return to, and nothing is decided in the page', async () => {
     const w = world();
     await w.auth.ready;
-    void w.auth.signIn('github', { shareText: true });
+    void w.auth.signIn('github');
     expect(w.address.went).toEqual([`${API}/auth/github/start?consent=${POLICY_VERSION}&return=${encodeURIComponent('/playground/#x')}`]);
-    expect(JSON.parse(w.held.get(SIGN_IN_CARRY_KEY)!)).toEqual({ shareText: true });
     // Nothing is decided here: the page is leaving.
     expect(w.auth.state()).toEqual({ status: 'signed_out' });
   });
 
-  test('after a session ended: no choice is carried, and one left from an earlier try is dropped', async () => {
-    const w = world({ me: account(), carried: { shareText: true } });
-    await w.auth.ready;
-    w.held.set(SIGN_IN_CARRY_KEY, JSON.stringify({ shareText: true }));
-    w.auth.expire();
-    void w.auth.signIn('google');
-    expect(w.address.went[0]).toStartWith(`${API}/auth/google/start?`);
-    expect(w.held.has(SIGN_IN_CARRY_KEY)).toBe(false);
-  });
 });
 
 describe('coming back', () => {
@@ -109,36 +95,13 @@ describe('coming back', () => {
     expect(w.auth.state().status).toBe('signed_in');
   });
 
-  test('ok, with the choice to share made on the terms: it is set on the account once, and taken out of the tab', async () => {
-    const w = world({ search: '?signin=ok', me: account(), carried: { shareText: true } });
-    await w.auth.ready;
-    expect(w.auth.state()).toMatchObject({ status: 'signed_in', shareText: true });
-    expect(w.service.calls.filter((call) => call.method === 'PATCH')).toEqual([{ method: 'PATCH', path: '/v1/me', body: { traceText: true }, credentials: 'include' }]);
-    expect(w.held.has(SIGN_IN_CARRY_KEY)).toBe(false);
-  });
-
-  test('ok, with the box left unticked on the terms, turns off sharing that an earlier sign-in had turned on', async () => {
-    const w = world({ search: '?signin=ok', me: account({ traceText: true }), carried: { shareText: false } });
-    await w.auth.ready;
-    expect(w.auth.state()).toMatchObject({ status: 'signed_in', shareText: false });
-  });
-
-  test('a choice is used only on a return that says ok: a plain load leaves the account as it is and drops it', async () => {
-    const w = world({ me: account(), carried: { shareText: true } });
-    await w.auth.ready;
-    expect(w.auth.state()).toMatchObject({ shareText: false });
-    expect(w.service.calls.map((call) => call.method)).toEqual(['GET']);
-    expect(w.held.has(SIGN_IN_CARRY_KEY)).toBe(false);
-  });
-
   test('failed, for each reason: signed out with that reason, the address clean, and the service not asked', async () => {
     for (const reason of ['consent', 'rate_limited', 'state', 'denied', 'provider', 'email_unverified'] as const) {
-      const w = world({ search: `?signin=failed&reason=${reason}&p=adder`, carried: { shareText: true } });
+      const w = world({ search: `?signin=failed&reason=${reason}&p=adder` });
       await w.auth.ready;
       expect(w.auth.state()).toEqual({ status: 'signed_out', reason });
       expect(w.address.search).toBe('?p=adder');
       expect(w.service.calls).toEqual([]);
-      expect(w.held.has(SIGN_IN_CARRY_KEY)).toBe(false);
     }
   });
 
@@ -150,21 +113,6 @@ describe('coming back', () => {
 });
 
 describe('while signed in', () => {
-  test('sharing is shown at once and kept; if the service does not take it, it goes back and says so', async () => {
-    const w = world({ me: account() });
-    await w.auth.ready;
-    w.auth.setShareText(true);
-    expect(w.auth.state()).toMatchObject({ shareText: true });
-    await w.settle();
-    expect(w.auth.state()).toEqual(expect.objectContaining({ status: 'signed_in', shareText: true }));
-    expect(w.auth.state()).not.toHaveProperty('problem');
-    w.service.refuse.add('PATCH /v1/me');
-    w.auth.setShareText(false);
-    expect(w.auth.state()).toMatchObject({ shareText: false });
-    await w.settle();
-    expect(w.auth.state()).toMatchObject({ status: 'signed_in', shareText: true, problem: 'share' });
-  });
-
   test('signing out is shown at once and ends the session at the service', async () => {
     const w = world({ me: account() });
     await w.auth.ready;
@@ -258,7 +206,7 @@ describe('export and delete', () => {
     expect(w.auth.state()).not.toHaveProperty('problem');
   });
 
-  test('deleting leaves the reader signed out, told that it happened, with nothing carried', async () => {
+  test('deleting leaves the reader signed out, told that it happened', async () => {
     const w = world({ me: account() });
     await w.auth.ready;
     expect(await w.auth.deleteAccount()).toBe(true);

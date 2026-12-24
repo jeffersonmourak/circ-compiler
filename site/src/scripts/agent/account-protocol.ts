@@ -53,16 +53,14 @@ export interface Me {
   today: { limit: number; used: number; left: number; resetsAt: string };
   /** What the account may cost in its credit month. */
   month: { limitMicros: number; usedMicros: number; leftMicros: number; resetsAt: string };
-  /** Whether message text may go into traces. Off unless the person turned it on. */
-  traceText: boolean;
   /** The policy the account agreed to, and whether it is the one in force. */
   consent: { version: string; at: string; current: boolean };
   /** False when the agent is switched off for everyone. */
   agentOn: boolean;
 }
 
-/** What `PATCH /v1/me` takes: one of these and nothing else. `consent` must name the policy in force. */
-export type MePatch = { traceText: boolean } | { consent: string };
+/** What `PATCH /v1/me` takes: this and nothing else. `consent` must name the policy in force. */
+export type MePatch = { consent: string };
 
 /** The address that starts a sign-in, under the service's origin. `back` is a path on the site. */
 export function signInAddress(origin: string, provider: AccountProvider, back: string): string {

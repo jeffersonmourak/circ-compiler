@@ -223,7 +223,9 @@ describe('a build made for the hosted service', () => {
     const code = scripts();
     expect(code).toContain('/v1/agent/turn');
     expect(code).toContain('credentials:"include"');
-    expect(code).toContain('circ.agent.sign-in');
+    // The real sign-in, by its return word; and nothing of a choice about message text.
+    expect(code).toContain('signin');
+    for (const gone of ['circ.agent.sign-in', 'traceText', 'Share my message']) expect(code).not.toContain(gone);
   }, 120_000);
 
   test('holds no stand-in sign-in, no development global and no prototype badge', () => {

@@ -15,8 +15,10 @@ export const ACCOUNT_TEXT = {
   kept: `circ’s server keeps your email, your sign-in id and usage counts. It stores no prompts, replies or project source. Its backups reach back about ${BACKUP_DAYS} days.`,
   outside: 'Rather use your own agent?',
   outsideLink: 'Connect an outside agent',
-  consent: { title: 'Before you start', again: 'The privacy policy changed', cancelBefore: 'Cancel', sentTitle: 'Sent to the model provider', keptTitle: 'Kept by circ', agree: 'I agree to the Terms and the Privacy policy', agreeHint: 'Needed to use the agent.', share: 'Share my message text to improve the agent', shareHint: 'Optional. You can change it later under Account.', start: 'Start', cancel: 'Cancel and sign out' },
-  account: { share: 'Share my message text to improve the agent', shareOff: 'Off: only token counts, tool names and outcomes are recorded.', shareOn: 'On: the text of your messages is recorded too, with PostHog, the analytics provider.', signOut: 'Sign out' },
+  consent: { title: 'Before you start', again: 'The privacy policy changed', cancelBefore: 'Cancel', sentTitle: 'Sent to the model provider', keptTitle: 'Kept by circ', agree: 'I agree to the Terms and the Privacy policy', agreeHint: 'Needed to use the agent.', start: 'Start', cancel: 'Cancel and sign out' },
+  account: { signOut: 'Sign out' },
+  /** What analytics hold. The name is a keyed hash of the account's id: PostHog cannot turn it back, and once the account is deleted neither can circ. */
+  analytics: 'Analytics, kept with PostHog, hold counts and outcomes only: tokens, tool names and how each call ended. Never the text of a message. They are filed under a name that cannot be traced to your account without circ’s own key, and they remain after an account is deleted.',
   /** Export and delete, on the account page. */
   data: {
     title: 'Your data',
@@ -30,7 +32,7 @@ export const ACCOUNT_TEXT = {
       'Your account: your email, your name and the GitHub and Google sign-ins linked to it.',
       'Every session. You are signed out on every device.',
       'Your usage records: the token counts, costs and daily counts of your messages.',
-      'Your agreement to the privacy policy and your choice about sharing message text.',
+      'Your agreement to the privacy policy.',
     ],
     keptTitle: 'Kept',
     /** `until` is the day the month's allowance starts again, or null when the page does not know it. */
@@ -38,7 +40,7 @@ export const ACCOUNT_TEXT = {
       `What you used this month and today, as three numbers under a keyed hash, with no email, name or id${until ? `, until ${until}` : ', until the month ends'}. If you sign up again before then, the new account starts from them.`,
       'Totals across all accounts. They name nobody.',
       `Backups of the database made before now, for about ${BACKUP_DAYS} days. After that the account cannot be restored from them.`,
-      'Analytics events already sent to PostHog: counts and outcomes, and the text of your messages if you had turned sharing on. They are not filed under your email or name.',
+      'Analytics events already sent to PostHog. They hold counts and outcomes only, never the text of a message, under a name that can no longer be traced to you once the account and its backups are gone.',
       'Chats and projects in this browser. They were never on circ’s server; clear them here if you want them gone.',
     ],
     final: 'This cannot be undone.',
@@ -63,7 +65,6 @@ export const ACCOUNT_TEXT = {
   /** A change that did not happen. */
   problems: {
     sign_out: 'Signing out did not finish. You are still signed in. Try again.',
-    share: 'That change was not saved. Try again.',
     consent: 'Your agreement was not saved. Try again.',
     export: 'Your data could not be fetched. Try again.',
     delete: 'Your account was not deleted. Nothing was removed. Try again.',
@@ -127,13 +128,13 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
   /** The provider the reader picked, while the terms are shown before the trip to it. */
   let picked: AuthProvider | null = null;
   const redraw = () => { drawn = ''; hooks.onChange(); };
-  /** Leave for the provider. With `choices`, the terms were just agreed to. */
-  const leave = (provider: AuthProvider, choices?: { shareText: boolean }) => {
+  /** Leave for the provider. */
+  const leave = (provider: AuthProvider) => {
     busy = provider;
     redraw();
     hooks.beforeLeave?.();
     const done = () => { busy = null; picked = null; redraw(); };
-    auth.signIn(provider, choices).then(done, done);
+    auth.signIn(provider).then(done, done);
   };
 
   /** The two provider buttons. While one is asked, both wait. */
@@ -201,15 +202,13 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
   }
 
   /** The terms. `before`: a first sign-in, shown before the trip to that
-   *  provider, with the choice about message text. `again`: an account on an
-   *  earlier policy; its choice about message text stands, so it is not asked. */
+   *  provider. `again`: an account on an earlier policy. */
   function terms(mode: { before: AuthProvider } | { again: AuthProblem | undefined }): HTMLElement[] {
     const text = ACCOUNT_TEXT.consent;
     const first = 'before' in mode;
     const told = make('div', 'pg-chat-told');
-    told.append(make('strong', '', text.sentTitle), make('p', '', ACCOUNT_TEXT.sent), make('strong', '', text.keptTitle), make('p', '', ACCOUNT_TEXT.kept));
+    told.append(make('strong', '', text.sentTitle), make('p', '', ACCOUNT_TEXT.sent), make('strong', '', text.keptTitle), make('p', '', ACCOUNT_TEXT.kept), make('p', '', ACCOUNT_TEXT.analytics));
     const agree = check(text.agree, text.agreeHint, false, 'agree');
-    const share = check(text.share, text.shareHint, false, 'share');
     const start = button(first ? `Continue with ${PROVIDER_NAME[mode.before]}` : text.start, 'pg-btn pg-btn-primary');
     start.dataset.action = 'start';
     start.disabled = true;
@@ -222,11 +221,10 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     agree.box.addEventListener('change', () => { start.disabled = !agree.box.checked || busy !== null; });
     start.addEventListener('click', () => {
       if (!agree.box.checked) return;
-      if (first) leave(mode.before, { shareText: share.box.checked }); else auth.accept();
+      if (first) leave(mode.before); else auth.accept();
     });
     cancel.addEventListener('click', () => { if (first) { picked = null; redraw(); } else auth.signOut(); });
     const nodes: HTMLElement[] = [make('h4', '', first ? text.title : text.again), told, agree.row];
-    if (first) nodes.push(share.row);
     nodes.push(row);
     if (!first && mode.again) nodes.push(problemLine(mode.again));
     return nodes;
@@ -323,8 +321,6 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     who.append(make('span', 'pg-chat-avatar'), make('strong', '', state.user.name), out);
     const facts = make('dl', 'pg-chat-facts');
     for (const [name, value] of [['Email', state.user.email], ['Sign-in', state.user.providers.map((provider) => PROVIDER_NAME[provider]).join(' · ')], ['Plan', state.user.plan]]) facts.append(make('dt', '', name), make('dd', '', value));
-    const share = check(text.share, state.shareText ? text.shareOn : text.shareOff, state.shareText, 'share');
-    share.box.addEventListener('change', () => auth.setShareText(share.box.checked));
     const account = make('section', 'pg-chat-section');
     const usage = auth.usage();
     if (usage) {
@@ -337,8 +333,8 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     }
     account.append(make('h4', 'pg-side-title', 'Account'), who, facts);
     const privacy = make('section', 'pg-chat-section');
-    privacy.append(make('h4', 'pg-side-title', 'Privacy'), make('p', '', ACCOUNT_TEXT.kept), share.row);
-    if (state.problem === 'share' || state.problem === 'sign_out' || state.problem === 'consent') privacy.append(problemLine(state.problem));
+    privacy.append(make('h4', 'pg-side-title', 'Privacy'), make('p', '', ACCOUNT_TEXT.kept), make('p', '', ACCOUNT_TEXT.analytics));
+    if (state.problem === 'sign_out' || state.problem === 'consent') privacy.append(problemLine(state.problem));
     const monthEnd = usage ? Date.parse(usage.month.resetsAt) : Number.NaN;
     page.append(account, privacy, dataSection(Number.isFinite(monthEnd) ? describeDay(monthEnd) : null, state.problem));
     if (auth.standIn) page.append(make('p', 'pg-chat-standin', auth.standIn));

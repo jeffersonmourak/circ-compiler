@@ -6,16 +6,11 @@
 // provider's answer comes back here as `?signin=ok` or
 // `?signin=failed&reason=…` on the address the reader left from. So nothing
 // here waits for a sign-in to finish. A new page load finds out who it is by
-// asking `GET /v1/me`.
-//
-// What is carried over the trip is kept in the tab's session storage and
-// taken out on return: the reader's choice about sharing message text, made
-// on the terms they agreed to before leaving.
+// asking `GET /v1/me`. Nothing of the sign-in is kept in the page across the
+// trip; a message being written is the panel's to carry.
 import { ACCOUNT_PATHS, POLICY_VERSION, readSignInReturn, signInAddress, type Me, type MePatch } from './account-protocol.ts';
 import type { Auth, AuthProblem, AuthProvider, AuthState, AuthUsage, AuthUser } from './auth.ts';
 
-/** The tab's session storage key for what a sign-in carries over the trip. */
-export const SIGN_IN_CARRY_KEY = 'circ.agent.sign-in';
 /** The one plan there is. */
 export const PLAN = 'Free';
 
@@ -31,7 +26,6 @@ export interface AuthPage {
   go(address: string): void;
 }
 
-type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 /** As much of `fetch` as this needs. */
 export type Fetcher = (address: string, init?: RequestInit) => Promise<Response>;
 
@@ -49,7 +43,7 @@ export const usageOf = (me: Me): AuthUsage => ({
 });
 const userOf = (me: Me): AuthUser => ({ name: me.user.displayName, email: me.user.email, providers: me.user.providers, plan: PLAN });
 
-export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: AuthPage; storage: Storage | null }): HostedAuth {
+export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: AuthPage }): HostedAuth {
   const api = deps.api.replace(/\/+$/, '');
   const listeners = new Set<() => void>();
   let state: AuthState = { status: 'checking' };
@@ -59,7 +53,7 @@ export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: Auth
   const set = (next: AuthState) => { state = next; for (const listener of Array.from(listeners)) listener(); };
   /** The state an account's standing with the service comes to. */
   const standing = (account: Me, problem?: AuthProblem): AuthState => account.consent.current
-    ? { status: 'signed_in', user: userOf(account), shareText: account.traceText, ...(problem ? { problem } : {}) }
+    ? { status: 'signed_in', user: userOf(account), ...(problem ? { problem } : {}) }
     : { status: 'consent', user: userOf(account), ...(problem ? { problem } : {}) };
   const known = (account: Me, problem?: AuthProblem) => { me = account; set(standing(account, problem)); };
 
@@ -80,28 +74,15 @@ export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: Auth
     } catch { return null; }
   };
 
-  /** What the reader chose before leaving for the provider, taken out of the tab's storage. */
-  const takeCarried = (): { shareText: boolean } | null => {
-    try {
-      const raw = deps.storage?.getItem(SIGN_IN_CARRY_KEY) ?? null;
-      deps.storage?.removeItem(SIGN_IN_CARRY_KEY);
-      const value = raw ? (JSON.parse(raw) as { shareText?: unknown }) : null;
-      return value && typeof value.shareText === 'boolean' ? { shareText: value.shareText } : null;
-    } catch { return null; }
-  };
-
   const start = async (): Promise<void> => {
     const back = readSignInReturn(deps.page.search());
     // The service's words leave the address bar at once: a reload or a shared link must not repeat them.
     if (back) deps.page.setSearch(back.rest);
-    const carried = takeCarried();
     if (back?.outcome === 'failed') { me = null; set({ status: 'signed_out', reason: back.reason ?? 'provider' }); return; }
-    let account = await ask();
+    const account = await ask();
     if (account === 'unreachable') { me = null; set({ status: 'signed_out', reason: 'unreachable' }); return; }
     // A sign-in that the service says finished, and a service that then knows nobody: the cookie was not kept.
     if (account === null) { me = null; set(back?.outcome === 'ok' ? { status: 'signed_out', reason: 'session' } : { status: 'signed_out' }); return; }
-    // The choice made on the terms, now that there is an account to hold it.
-    if (back?.outcome === 'ok' && carried && carried.shareText !== account.traceText) account = (await change({ traceText: carried.shareText })) ?? account;
     known(account);
   };
   const ready = start();
@@ -119,11 +100,7 @@ export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: Auth
       if (account === null) { me = null; set(state.status === 'signed_in' ? { status: 'expired' } : { status: 'signed_out' }); return; }
       known(account);
     },
-    signIn: (provider: AuthProvider, choices) => {
-      try {
-        if (choices) deps.storage?.setItem(SIGN_IN_CARRY_KEY, JSON.stringify({ shareText: choices.shareText }));
-        else deps.storage?.removeItem(SIGN_IN_CARRY_KEY);
-      } catch { /* Without storage the choice is not carried: sharing stays as the account has it, off for a new one. */ }
+    signIn: (provider: AuthProvider) => {
       deps.page.go(signInAddress(api, provider, deps.page.here()));
       // The page is leaving. What happened is read from the address it comes back to.
       return new Promise<void>(() => {});
@@ -133,13 +110,6 @@ export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: Auth
       const user = state.user;
       // Not saved: the terms stay up and say so. What the service last said of the account may be older than its refusal.
       void change({ consent: POLICY_VERSION }).then((account) => { if (status() !== 'consent') return; if (account) known(account); else set({ status: 'consent', user, problem: 'consent' }); });
-    },
-    setShareText: (share) => {
-      if (state.status !== 'signed_in' || !me) return;
-      const before = me;
-      // Shown at once, and put back if the service did not take it.
-      set({ status: 'signed_in', user: state.user, shareText: share });
-      void change({ traceText: share }).then((account) => { if (status() === 'signed_in') known(account ?? before, account ? undefined : 'share'); });
     },
     signOut: () => {
       if (state.status === 'signed_out' || state.status === 'checking' || state.status === 'off') return;
@@ -182,7 +152,6 @@ export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: Auth
       } catch { gone = false; }
       if (!gone) { if (status() === 'signed_in') known(before, 'delete'); return false; }
       me = null;
-      try { deps.storage?.removeItem(SIGN_IN_CARRY_KEY); } catch { /* nothing was carried */ }
       set({ status: 'signed_out', deleted: true });
       return true;
     },

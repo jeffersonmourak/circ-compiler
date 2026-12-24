@@ -16,37 +16,27 @@ describe('the stand-in for sign-in', () => {
     expect(auth.state()).toEqual({ status: 'off' });
   });
 
-  test('a first sign-in is made with the terms already agreed to, and carries the choice about message text', async () => {
+  test('a first sign-in is made with the terms already agreed to', async () => {
     const auth = createStandInAuth({ storage: memory(), wait: 0 });
     auth.enable();
     let told = 0;
     auth.onChange(() => { told += 1; });
-    await auth.signIn('github', { shareText: true });
-    expect(auth.state()).toMatchObject({ status: 'signed_in', user: { email: 'ada@example.org', providers: ['github'] }, shareText: true });
+    await auth.signIn('github');
+    expect(auth.state()).toMatchObject({ status: 'signed_in', user: { email: 'ada@example.org', providers: ['github'] } });
     expect(told).toBe(1);
     expect(auth.standIn).toBe('This is a stand-in. No account exists and nothing here is sent anywhere.');
   });
 
-  test('signing out and in again takes the choice made at the new sign-in', async () => {
-    const auth = createStandInAuth({ storage: memory(), wait: 0 });
-    auth.enable();
-    await auth.signIn('google', { shareText: true });
-    auth.signOut();
-    expect(auth.state()).toEqual({ status: 'signed_out' });
-    await auth.signIn('google', { shareText: false });
-    expect(auth.state()).toMatchObject({ status: 'signed_in', shareText: false });
-  });
-
-  test('a policy that changed asks for the agreement again, keeps the choice about message text, and only of someone signed in', async () => {
+  test('a policy that changed asks for the agreement again, and only of someone signed in', async () => {
     const auth = createStandInAuth({ storage: memory(), wait: 0 });
     auth.enable();
     auth.needConsent();
     expect(auth.state().status).toBe('signed_out');
-    await auth.signIn('github', { shareText: true });
+    await auth.signIn('github');
     auth.needConsent();
     expect(auth.state().status).toBe('consent');
     auth.accept();
-    expect(auth.state()).toMatchObject({ status: 'signed_in', shareText: true });
+    expect(auth.state()).toMatchObject({ status: 'signed_in' });
   });
 
   test('agreeing does nothing unless the terms are being asked', async () => {
@@ -56,36 +46,26 @@ describe('the stand-in for sign-in', () => {
     expect(auth.state()).toEqual({ status: 'signed_out' });
   });
 
-  test('a session that ends keeps the agreement and the choice: signing in again goes straight back', async () => {
+  test('a session that ends keeps the agreement: signing in again goes straight back', async () => {
     const auth = createStandInAuth({ storage: memory(), wait: 0 });
     auth.enable();
     auth.expire();
     expect(auth.state().status).toBe('signed_out');
-    await auth.signIn('github', { shareText: true });
+    await auth.signIn('github');
     auth.expire();
     expect(auth.state()).toEqual({ status: 'expired' });
-    // No terms this time, so no choices are passed.
     await auth.signIn('google');
-    expect(auth.state()).toMatchObject({ status: 'signed_in', user: { providers: ['google'] }, shareText: true });
-  });
-
-  test('the sharing choice changes only while signed in', async () => {
-    const auth = createStandInAuth({ storage: memory(), wait: 0 });
-    auth.enable();
-    auth.setShareText(true);
-    await auth.signIn('github', { shareText: false });
-    auth.setShareText(true);
-    expect(auth.state()).toMatchObject({ shareText: true });
+    expect(auth.state()).toMatchObject({ status: 'signed_in', user: { providers: ['google'] } });
   });
 
   test('a provider that turns the reader away leaves them signed out with the reason, once', async () => {
     const auth = createStandInAuth({ storage: memory(), wait: 0 });
     auth.enable();
     auth.failNext();
-    await auth.signIn('github', { shareText: false });
+    await auth.signIn('github');
     expect(auth.state()).toEqual({ status: 'signed_out', reason: 'provider' });
     // The reason is not stored: another visit starts clean.
-    await auth.signIn('github', { shareText: false });
+    await auth.signIn('github');
     expect(auth.state().status).toBe('signed_in');
     auth.signOut();
     expect(auth.state()).toEqual({ status: 'signed_out' });
@@ -95,9 +75,9 @@ describe('the stand-in for sign-in', () => {
     const storage = memory();
     const first = createStandInAuth({ storage, wait: 0 });
     first.enable();
-    await first.signIn('github', { shareText: true });
+    await first.signIn('github');
     const second = createStandInAuth({ storage, wait: 0 });
-    expect(second.state()).toMatchObject({ status: 'signed_in', shareText: true });
+    expect(second.state()).toMatchObject({ status: 'signed_in' });
     second.reset();
     expect(createStandInAuth({ storage, wait: 0 }).state()).toEqual({ status: 'signed_out' });
     expect(storage.held.has(STAND_IN_KEY)).toBe(true);
@@ -139,7 +119,7 @@ describe('what is left', () => {
     expect(auth.usage()).toBeNull();
     auth.enable();
     expect(auth.usage()).toBeNull();
-    await auth.signIn('github', { shareText: false });
+    await auth.signIn('github');
     expect(auth.usage()).toMatchObject({ today: { left: 30, limit: 30 }, month: { used: 0 } });
     let told = 0;
     auth.onChange(() => { told += 1; });
@@ -155,22 +135,22 @@ describe('export and delete, on the stand-in', () => {
     const auth = createStandInAuth({ storage: memory(), wait: 0 });
     auth.enable();
     expect(await auth.exportData()).toBeNull();
-    await auth.signIn('github', { shareText: true });
+    await auth.signIn('github');
     const file = await auth.exportData();
     expect(file?.name).toBe('circ-account-stand-in.json');
-    expect(JSON.parse(file!.text)).toMatchObject({ note: expect.stringContaining('stand-in'), traceText: true });
+    expect(JSON.parse(file!.text)).toMatchObject({ note: expect.stringContaining('stand-in') });
   });
 
   test('deleting signs out and says so once; the next sign-in starts from nothing', async () => {
     const auth = createStandInAuth({ storage: memory(), wait: 0 });
     auth.enable();
     expect(await auth.deleteAccount()).toBe(false);
-    await auth.signIn('github', { shareText: true });
+    await auth.signIn('github');
     auth.setLeft(3);
     expect(await auth.deleteAccount()).toBe(true);
     expect(auth.state()).toEqual({ status: 'signed_out', deleted: true });
     await auth.signIn('github');
-    expect(auth.state()).toMatchObject({ status: 'signed_in', shareText: false });
+    expect(auth.state()).toMatchObject({ status: 'signed_in' });
     expect(auth.usage()?.today.left).toBe(30);
     auth.signOut();
     expect(auth.state()).toEqual({ status: 'signed_out' });
@@ -182,6 +162,7 @@ describe('what deleting says it removes and keeps', () => {
     const { ACCOUNT_TEXT } = await import('../src/scripts/agent/account.ts');
     const text = ACCOUNT_TEXT.data;
     expect(text.removed).toHaveLength(4);
+    expect(text.removed.join(' ')).not.toContain('message text');
     expect(text.kept('Jan 1')).toHaveLength(5);
     expect(text.kept('Jan 1')[0]).toContain(', until Jan 1.');
     expect(text.kept(null)[0]).toContain(', until the month ends.');
@@ -202,8 +183,10 @@ describe('what the screens say', () => {
     const lines = [...Object.values(ACCOUNT_TEXT.reasons), ...Object.values(ACCOUNT_TEXT.problems)];
     expect(new Set(lines).size).toBe(lines.length);
     for (const line of lines) expect(line).toMatch(/^[A-Z].*\.$/);
-    // With the choice on, the account page says where the text goes.
-    expect(ACCOUNT_TEXT.account.shareOn).toContain('PostHog');
+    // What analytics hold is said once, for the terms and the account page: no message text, and that it stays.
+    expect(ACCOUNT_TEXT.analytics).toContain('Never the text of a message.');
+    expect(ACCOUNT_TEXT.analytics).toContain('remain after an account is deleted');
+    expect(JSON.stringify(ACCOUNT_TEXT)).not.toMatch(/[Ss]hare my message|sharing/);
   });
 });
 
@@ -211,7 +194,7 @@ describe('what the composer says while the reader may not send', () => {
   test('nothing when sign-in is off or done; a reason otherwise', async () => {
     const { describeLock } = await import('../src/scripts/agent/account.ts');
     expect(describeLock({ status: 'off' })).toBeNull();
-    expect(describeLock({ status: 'signed_in', user: { name: '', email: '', providers: [], plan: '' }, shareText: false })).toBeNull();
+    expect(describeLock({ status: 'signed_in', user: { name: '', email: '', providers: [], plan: '' } })).toBeNull();
     expect(describeLock({ status: 'signed_out' })).toEqual({ placeholder: 'Sign in to ask…', foot: 'not signed in' });
     expect(describeLock({ status: 'expired' })?.placeholder).toBe('Sign in again to ask…');
     expect(describeLock({ status: 'consent', user: { name: '', email: '', providers: [], plan: '' } })?.foot).toBe('not started');

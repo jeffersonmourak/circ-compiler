@@ -19,7 +19,7 @@ export interface AuthUser { name: string; email: string; providers: AuthProvider
  *  not answer. */
 export type AuthReason = SignInFailure | 'session' | 'unreachable';
 /** A change the reader asked for that did not happen; what they see is as it was before. */
-export type AuthProblem = 'sign_out' | 'share' | 'consent' | 'export' | 'delete';
+export type AuthProblem = 'sign_out' | 'consent' | 'export' | 'delete';
 /** A copy of what the service holds about the account: a file's name and its text. */
 export interface AuthExport { name: string; text: string }
 
@@ -32,7 +32,7 @@ export type AuthState =
   | { status: 'signed_out'; reason?: AuthReason; deleted?: true }
   /** Signed in, on an earlier policy than the one in force: the terms are to be agreed again. */
   | { status: 'consent'; user: AuthUser; problem?: AuthProblem }
-  | { status: 'signed_in'; user: AuthUser; shareText: boolean; problem?: AuthProblem }
+  | { status: 'signed_in'; user: AuthUser; problem?: AuthProblem }
   /** The session ended while the tab was open. The chat stays; a new sign-in continues it. */
   | { status: 'expired' };
 
@@ -57,14 +57,13 @@ export interface Auth {
   onChange(listener: () => void): () => void;
   /** Of the stand-in alone: what the account page says so that nobody takes it for real. */
   readonly standIn?: string;
-  /** Send the reader to the provider. `choices` are what they agreed to on
-   *  the terms just shown; without them it is a sign-in again after a session
-   *  ended, by someone who agreed before. The real one leaves the page and
-   *  never resolves; a failure is the `reason` of the state that follows. */
-  signIn(provider: AuthProvider, choices?: { shareText: boolean }): Promise<void>;
+  /** Send the reader to the provider. The page calls it once the terms are
+   *  agreed, or at once for someone whose session ended and who agreed
+   *  before. The real one leaves the page and never resolves; a failure is
+   *  the `reason` of the state that follows. */
+  signIn(provider: AuthProvider): Promise<void>;
   /** Agree to the policy in force, for an account on an earlier one. */
   accept(): void;
-  setShareText(share: boolean): void;
   signOut(): void;
   /** The service said the session is over. Nothing happens unless someone was signed in. */
   expire(): void;
@@ -73,13 +72,13 @@ export interface Auth {
 }
 
 /** What the stand-in keeps between visits: whether it is in force, and where the reader had got to. */
-export interface StandInRecord { on: boolean; status: 'signed_out' | 'consent' | 'signed_in' | 'expired'; provider: AuthProvider | null; agreed: boolean; shareText: boolean }
+export interface StandInRecord { on: boolean; status: 'signed_out' | 'consent' | 'signed_in' | 'expired'; provider: AuthProvider | null; agreed: boolean }
 
 export const STAND_IN_KEY = 'circ.agent.auth.stand-in';
 export const STAND_IN_NOTE = 'This is a stand-in. No account exists and nothing here is sent anywhere.';
 export const STAND_IN_USER = { name: 'Ada L.', email: 'ada@example.org', plan: 'Free' };
 
-const blank = (): StandInRecord => ({ on: false, status: 'signed_out', provider: null, agreed: false, shareText: false });
+const blank = (): StandInRecord => ({ on: false, status: 'signed_out', provider: null, agreed: false });
 
 /** A stored record as this code understands it; anything else starts over. */
 export function readStandIn(raw: string | null): StandInRecord {
@@ -90,7 +89,7 @@ export function readStandIn(raw: string | null): StandInRecord {
     const status = (['signed_out', 'consent', 'signed_in', 'expired'] as const).find((name) => name === value.status) ?? 'signed_out';
     const provider = value.provider === 'github' || value.provider === 'google' ? value.provider : null;
     // Past sign-in there is always a provider; a record without one is signed out.
-    return { on: value.on === true, status: provider === null && status !== 'expired' ? 'signed_out' : status, provider, agreed: value.agreed === true, shareText: value.shareText === true };
+    return { on: value.on === true, status: provider === null && status !== 'expired' ? 'signed_out' : status, provider, agreed: value.agreed === true };
   } catch { return blank(); }
 }
 
@@ -133,7 +132,7 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
     state: () => {
       if (!record.on) return { status: 'off' };
       if (record.status === 'consent') return { status: 'consent', user: user() };
-      if (record.status === 'signed_in') return { status: 'signed_in', user: user(), shareText: record.shareText };
+      if (record.status === 'signed_in') return { status: 'signed_in', user: user() };
       if (record.status === 'signed_out') return reason ? { status: 'signed_out', reason } : deleted ? { status: 'signed_out', deleted: true } : { status: 'signed_out' };
       return { status: record.status };
     },
@@ -145,27 +144,26 @@ export function createStandInAuth(options: { storage?: Storage | null; wait?: nu
       return { today: { left, limit: 30, resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString() }, month: { used: (30 - left) / 300, resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString() } };
     },
     refresh: async () => {},
-    exportData: async () => (record.on && record.status === 'signed_in' ? { name: 'circ-account-stand-in.json', text: `${JSON.stringify({ note: STAND_IN_NOTE, user: user(), traceText: record.shareText }, null, 2)}\n` } : null),
+    exportData: async () => (record.on && record.status === 'signed_in' ? { name: 'circ-account-stand-in.json', text: `${JSON.stringify({ note: STAND_IN_NOTE, user: user() }, null, 2)}\n` } : null),
     deleteAccount: async () => {
       if (!record.on || record.status !== 'signed_in') return false;
       left = 30;
-      commit({ ...record, status: 'signed_out', provider: null, agreed: false, shareText: false });
+      commit({ ...record, status: 'signed_out', provider: null, agreed: false });
       deleted = true;
       for (const listener of Array.from(listeners)) listener();
       return true;
     },
     setLeft: (value) => { left = Math.max(0, Math.min(30, Math.floor(value))); for (const listener of Array.from(listeners)) listener(); },
     onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
-    signIn: (provider, choices) => new Promise<void>((resolve) => {
+    signIn: (provider) => new Promise<void>((resolve) => {
       setTimeout(() => {
         if (failing) { failing = false; commit({ ...record, status: 'signed_out', provider: null }, 'provider'); resolve(); return; }
-        // The terms were agreed in the page before this was called; a sign-in again keeps the choice made then.
-        commit({ ...record, provider, status: 'signed_in', agreed: true, shareText: choices ? choices.shareText : record.shareText });
+        // The terms were agreed in the page before this was called.
+        commit({ ...record, provider, status: 'signed_in', agreed: true });
         resolve();
       }, wait);
     }),
     accept: () => { if (record.status === 'consent') commit({ ...record, status: 'signed_in', agreed: true }); },
-    setShareText: (share) => { if (record.status === 'signed_in') commit({ ...record, shareText: share }); },
     signOut: () => commit({ ...record, status: 'signed_out', provider: null }),
     expire: () => { if (record.status === 'signed_in') commit({ ...record, status: 'expired' }); },
     needConsent: () => { if (record.status === 'signed_in') commit({ ...record, status: 'consent', agreed: false }); },
