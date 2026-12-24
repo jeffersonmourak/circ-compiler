@@ -97,7 +97,9 @@ export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: Auth
       if (state.status !== 'signed_in' && state.status !== 'consent') return;
       const account = await ask();
       if (account === 'unreachable') return;
-      if (account === null) { me = null; set(state.status === 'signed_in' ? { status: 'expired' } : { status: 'signed_out' }); return; }
+      // While the service was asked, the state may have moved on: a refused turn ended the session, or the reader signed out. That stands.
+      if (status() !== 'signed_in' && status() !== 'consent') return;
+      if (account === null) { me = null; set(status() === 'signed_in' ? { status: 'expired' } : { status: 'signed_out' }); return; }
       known(account);
     },
     signIn: (provider: AuthProvider) => {

@@ -432,7 +432,6 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   const review = make('div', 'pg-chat-card');
   review.hidden = true;
   review.dataset.card = 'review';
-  let wasBusy = false;
   const input = make('textarea', 'pg-chat-input');
   // A sign-in leaves the page. What was being written waits in the tab's storage and is put back on return.
   const tabStorage = (): Storage | null => { try { return doc.defaultView?.sessionStorage ?? null; } catch { return null; } };
@@ -470,7 +469,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   chatTab.addEventListener('click', () => showView('chat'));
   let locked = false;
   // The development page says what it is. The hosted build is given no badge.
-  head.append(title, ...(account ? [account.tab] : []), ...(agent.badge ? [make('span', '', agent.badge)] : []));
+  const badge = agent.badge ? make('span', '', agent.badge) : null;
+  head.append(title, ...(account ? [account.tab] : []), ...(badge ? [badge] : []));
   // New chat belongs with the panel's own controls, beside Close; a panel without that header keeps it here.
   const close = root.closest('[data-side-panel]')?.querySelector('.pg-side-head .pg-side-close');
   if (close) close.before(fresh); else head.append(fresh);
@@ -602,11 +602,10 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     held.hidden = keeping === '';
     held.textContent = keeping;
     held.dataset.keeping = state.readOnly ? 'other-tab' : keeping ? 'memory' : '';
-    // The service's count is asked for again when a message ends, however it ended.
-    if (wasBusy && !state.busy) void agent.auth?.refresh();
-    wasBusy = state.busy;
     const usage = agent.auth?.usage() ?? null;
-    const calls = rounds === 0 ? '' : `${rounds} model call${rounds === 1 ? '' : 's'}${priced ? ` · $${cost.toFixed(4)}` : ''}`;
+    // The hosted page shows no cost: the reader's allowance is the count beside it. The development page shows what a call cost.
+    const calls = rounds === 0 ? '' : `${rounds} model call${rounds === 1 ? '' : 's'}${priced && !state.hosted ? ` · $${cost.toFixed(4)}` : ''}`;
+    if (badge) badge.hidden = state.hosted;
     meta.textContent = lock ? lock.foot : [usage ? describeLeft(usage, Date.now()) : '', calls].filter((part) => part !== '').join(' · ');
     if (usage && !lock) meta.dataset.left = String(usage.today.left); else delete meta.dataset.left;
     renderReview(state.busy, state.checkpoint);

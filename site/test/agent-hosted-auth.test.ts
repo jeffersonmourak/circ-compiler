@@ -185,6 +185,19 @@ describe('while signed in', () => {
   });
 });
 
+describe('asking again while the state moves on', () => {
+  test('a session a refused turn ended while the service was being asked stays ended: the answer does not sign the reader out', async () => {
+    const w = world({ me: account() });
+    await w.auth.ready;
+    // The turn was refused as unauthenticated: the page asks for the count, and is told at the same moment that the session is over.
+    w.service.me = null;
+    const asking = w.auth.refresh();
+    w.auth.expire();
+    await asking;
+    expect(w.auth.state()).toEqual({ status: 'expired' });
+  });
+});
+
 describe('a suspended account', () => {
   test('is signed in and marked suspended, can still export and delete, and is clear again once the service says so', async () => {
     const w = world({ me: account({ suspended: true }) });
