@@ -22,6 +22,7 @@ import type { ToolDescriptor } from '../playground-contract.ts';
 import type { CheckpointLog } from './checkpoint.ts';
 import { WORKSPACE_WRITERS, confirmationFor, type Confirmation } from './confirm.ts';
 import { isHostFilled } from './model-tools.ts';
+import { touchedFiles } from './steps.ts';
 import { trimForModel } from './trim.ts';
 import {
   MAX_CONVERSATION_BYTES,
@@ -378,6 +379,8 @@ export class AgentChat {
 
     const writes = WRITERS.has(call.name);
     if (writes) this.deps.checkpoint.beforeTool();
+    /** The files this call renamed, for the checkpoint: it sees only texts and cannot tell a rename by itself. */
+    let renamed: { from: string; to: string }[] = [];
     try {
       const filled = await this.fill(descriptor, input);
       if (!filled.ok) return { outcome: filled };
@@ -386,6 +389,7 @@ export class AgentChat {
       let outcome: ToolOutcome;
       try { outcome = strip(await this.deps.callTool(call.name, (read?.data ?? filled.data) as Record<string, unknown>)); } catch (thrown) { outcome = failure('TOOL_FAILED', thrown instanceof Error ? thrown.message : 'The tool failed.'); }
       if (read) this.noteRead(read.data as Record<string, unknown>, outcome);
+      if (outcome.ok && call.name === 'circ_update_project') renamed = touchedFiles(input).flatMap((file) => (file.after !== null && file.after !== file.before ? [{ from: file.before, to: file.after }] : []));
       outcome = trimForModel(call.name, outcome);
       if (outcome.ok && writes && this.closeAfterChange) this.limit = -1;
       if (outcome.ok && COMPILE_AFTER.has(call.name)) {
@@ -395,7 +399,7 @@ export class AgentChat {
       }
       return { outcome };
     } finally {
-      if (writes) this.deps.checkpoint.afterTool();
+      if (writes) this.deps.checkpoint.afterTool(renamed);
     }
   }
 

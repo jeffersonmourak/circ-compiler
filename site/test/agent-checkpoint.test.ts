@@ -4,7 +4,7 @@
 // puts the envelope back. The same changes are driven through the real page
 // handlers by evals/checks/checkpoint-page.mjs of the circ-services repository.
 import { describe, expect, test } from 'bun:test';
-import { CheckpointLog, restoreInto, sameState, snapshot, summarize, summaryIsEmpty, type Checkpointed } from '../src/scripts/agent/checkpoint.ts';
+import { CheckpointLog, changesBetween, restoreInto, sameState, snapshot, summarize, summaryIsEmpty, type Checkpointed } from '../src/scripts/agent/checkpoint.ts';
 import { WORKSPACE_WRITERS, confirmationFor } from '../src/scripts/agent/confirm.ts';
 import { MAX_SCRATCH, createScratch, defaultEnvelope, touchScratch, type PlaygroundEnvelope } from '../src/utils/playground-store.ts';
 import { copyFaces, dropFaces, moveFace } from '../src/utils/module-faces.ts';
@@ -578,5 +578,209 @@ describe('a checkpoint belongs to its project', () => {
     log.beginTurn();
     log.endTurn();
     expect(log.open).toBe(true);
+  });
+});
+
+describe('what the Keep and Revert card lists', () => {
+  const EMPTY_LIST = { files: [], faces: [], preloads: [] };
+  /** A checkpoint with one message begun, and a way to make a change as the agent or as the reader. */
+  const begun = () => {
+    const { env, id } = workspace();
+    const log = new CheckpointLog(() => env);
+    log.beginTurn();
+    let now = 2000;
+    /** As the loop does it: a tool call that renames says so. */
+    const agent = (change: () => FileMutation[] | void) => { log.beforeTool(); const did = change() ?? []; log.afterTool(did.flatMap((op) => (op.kind === 'rename' ? [{ from: op.name, to: op.newName }] : []))); };
+    const ops = (operations: FileMutation[]) => { applyOperations(env, id, operations, (now += 100)); return operations; };
+    const at = { project: 'Adder', projectId: id };
+    return { env, id, log, agent, ops, at };
+  };
+  const insert = (name: string, text: string): FileMutation => ({ kind: 'edit', name, edits: [{ from: 0, to: 0, text }] });
+
+  test('nothing open is nothing to list', () => {
+    const { env } = workspace();
+    const log = new CheckpointLog(() => env);
+    expect(log.details()).toBeNull();
+    log.beginTurn();
+    expect(log.details()).toEqual({ ...EMPTY_LIST, reader: EMPTY_LIST });
+  });
+
+  test('a changed file, with the lines it gained and lost', () => {
+    const { log, agent, ops, at } = begun();
+    agent(() => ops([{ kind: 'edit', name: 'half.circ', edits: [{ from: 0, to: 'input a\n'.length, text: 'input first\n// one more line\n' }] }]));
+    expect(log.details()).toEqual({ files: [{ ...at, path: 'half.circ', status: 'changed', added: 2, removed: 1 }], faces: [], preloads: [], reader: EMPTY_LIST });
+  });
+
+  test('a new file and a deleted file', () => {
+    const { log, agent, ops, at } = begun();
+    agent(() => ops([{ kind: 'create', name: 'carry.circ' }, insert('carry.circ', 'input a\ninput b\noutput c = a and b\n')]));
+    agent(() => ops([{ kind: 'edit', name: 'main.circ', edits: [{ from: 0, to: 'import "half.circ" as half\n'.length, text: '' }] }, { kind: 'delete', name: 'half.circ' }]));
+    const details = log.details()!;
+    expect(details.files).toEqual([
+      // A file is made with one line in it.
+      { ...at, path: 'carry.circ', status: 'new', added: 4, removed: 0 },
+      { ...at, path: 'main.circ', status: 'changed', added: 0, removed: 1 },
+      { ...at, path: 'half.circ', status: 'deleted', added: 0, removed: 3 },
+    ]);
+    // The face went with its file: the deletion says it.
+    expect(details.faces).toEqual([]);
+  });
+
+  test('a renamed file names the path it had, and its face and preload moved with it and did not change', () => {
+    const { log, agent, ops, at } = begun();
+    agent(() => ops([{ kind: 'rename', name: 'half.circ', newName: 'ha.circ' }, { kind: 'rename', name: 'main.circ', newName: 'top.circ' }]));
+    expect(log.details()).toEqual({
+      files: [{ ...at, path: 'ha.circ', status: 'renamed', from: 'half.circ', added: 0, removed: 0 }, { ...at, path: 'top.circ', status: 'renamed', from: 'main.circ', added: 0, removed: 0 }],
+      faces: [], preloads: [], reader: EMPTY_LIST,
+    });
+  });
+
+  test('a file renamed and then edited is still one file renamed, with the edit counted', () => {
+    const { log, agent, ops, at } = begun();
+    agent(() => ops([{ kind: 'rename', name: 'half.circ', newName: 'ha.circ' }]));
+    agent(() => ops([insert('ha.circ', '// the half adder\n')]));
+    expect(log.details()!.files).toEqual([{ ...at, path: 'ha.circ', status: 'renamed', from: 'half.circ', added: 1, removed: 0 }]);
+  });
+
+  test('a file replaced by an unlike one under another name is a deletion and a new file', () => {
+    const { log, agent, ops, at } = begun();
+    agent(() => ops([{ kind: 'edit', name: 'main.circ', edits: [{ from: 0, to: 'import "half.circ" as half\n'.length, text: '' }] }, { kind: 'delete', name: 'half.circ' }, { kind: 'create', name: 'mux.circ' }, insert('mux.circ', 'input s\ninput p\ninput q\noutput o = (s and p) or (not s and q)\n')]));
+    expect(log.details()!.files.map((file) => [file.path, file.status])).toEqual([['mux.circ', 'new'], ['main.circ', 'changed'], ['half.circ', 'deleted']]);
+  });
+
+  test('the chips whose face changed and the memories whose preload changed, by name', () => {
+    const { env, id, log, agent, at } = begun();
+    agent(() => { env.moduleFaces[key(id, 'main.circ')] = { face: 'seven-segment' } as never; });
+    agent(() => { delete env.moduleFaces[key(id, 'half.circ')]; });
+    agent(() => { env.sourceImages[key(id, 'main.circ')] = { rom: '1234', table: 'aa' }; });
+    agent(() => { env.sourceImages[key(id, 'half.circ')] = { lut: '01' }; });
+    const details = log.details()!;
+    expect(details.files).toEqual([]);
+    expect(details.faces).toEqual([{ ...at, file: 'half.circ', name: 'half' }, { ...at, file: 'main.circ', name: 'main' }]);
+    expect(details.preloads).toEqual([{ ...at, file: 'half.circ', name: 'lut' }, { ...at, file: 'main.circ', name: 'rom' }, { ...at, file: 'main.circ', name: 'table' }]);
+    // A preload put back as it was is not listed.
+    agent(() => { env.sourceImages[key(id, 'main.circ')] = { rom: '00ff', table: 'aa' }; });
+    expect(log.details()!.preloads.map((one) => one.name)).toEqual(['lut', 'table']);
+  });
+
+  test('a face set on a renamed file is listed under the name the file has now', () => {
+    const { env, id, log, agent, ops, at } = begun();
+    agent(() => ops([{ kind: 'rename', name: 'half.circ', newName: 'ha.circ' }]));
+    agent(() => { env.moduleFaces[key(id, 'ha.circ')] = { face: 'led' } as never; });
+    expect(log.details()!.faces).toEqual([{ ...at, file: 'ha.circ', name: 'ha' }]);
+  });
+
+  test('the reader\'s own edits after the agent stopped are listed apart, and the agent\'s list does not move', () => {
+    const { env, id, log, agent, ops, at } = begun();
+    agent(() => ops([insert('half.circ', '// agent\n')]));
+    const mine = log.details()!.files;
+    ops([insert('main.circ', '// reader\n// reader again\n')]);
+    ops([{ kind: 'create', name: 'notes.circ' }]);
+    env.moduleFaces[key(id, 'main.circ')] = { face: 'led' } as never;
+    env.sourceImages[key(id, 'main.circ')] = { rom: 'beef' };
+    const details = log.details()!;
+    expect(details.files).toEqual(mine);
+    expect(details.files).toEqual([{ ...at, path: 'half.circ', status: 'changed', added: 1, removed: 0 }]);
+    expect(details.reader).toEqual({
+      files: [{ ...at, path: 'notes.circ', status: 'new', added: 1, removed: 0 }, { ...at, path: 'main.circ', status: 'changed', added: 2, removed: 0 }],
+      faces: [{ ...at, file: 'main.circ', name: 'main' }],
+      preloads: [{ ...at, file: 'main.circ', name: 'rom' }],
+    });
+    expect(log.userChanged).toBe(true);
+    // Asking again, as the panel does on every redraw, counts nothing twice.
+    expect(log.details()).toEqual(details);
+  });
+
+  test('typing in one line many times is one line changed, not one for each keystroke', () => {
+    const { log, agent, ops, at } = begun();
+    agent(() => ops([insert('half.circ', '// agent\n')]));
+    for (const text of ['/', '/', ' ', 'm', 'e']) { ops([{ kind: 'edit', name: 'main.circ', edits: [{ from: 0, to: 0, text }] }]); expect(log.userChanged).toBe(true); }
+    expect(log.details()!.reader.files).toEqual([{ ...at, path: 'main.circ', status: 'changed', added: 1, removed: 1 }]);
+  });
+
+  test('an edit the reader made while the agent was working stays the reader\'s after the agent\'s next call', () => {
+    const { log, agent, ops, at } = begun();
+    agent(() => ops([{ kind: 'create', name: 'one.circ' }, insert('one.circ', 'input a\noutput b = a\n')]));
+    ops([insert('main.circ', '// reader\n')]);
+    ops([{ kind: 'create', name: 'mine.circ' }]);
+    agent(() => ops([insert('half.circ', '// agent\n')]));
+    const details = log.details()!;
+    expect(details.files).toEqual([{ ...at, path: 'half.circ', status: 'changed', added: 1, removed: 0 }, { ...at, path: 'one.circ', status: 'new', added: 3, removed: 0 }]);
+    expect(details.reader.files).toEqual([{ ...at, path: 'mine.circ', status: 'new', added: 1, removed: 0 }, { ...at, path: 'main.circ', status: 'changed', added: 1, removed: 0 }]);
+  });
+
+  test('a file the agent changes after the reader did is the agent\'s from there on', () => {
+    const { log, agent, ops, at } = begun();
+    agent(() => ops([insert('half.circ', '// agent\n')]));
+    ops([insert('main.circ', '// reader\n')]);
+    agent(() => ops([insert('main.circ', '// agent, on top\n')]));
+    const details = log.details()!;
+    expect(details.files).toEqual([{ ...at, path: 'half.circ', status: 'changed', added: 1, removed: 0 }, { ...at, path: 'main.circ', status: 'changed', added: 2, removed: 0 }]);
+    expect(details.reader).toEqual(EMPTY_LIST);
+    // The warning before a revert still stands: the reader did edit.
+    expect(log.userChanged).toBe(true);
+  });
+
+  test('a file the reader deleted, and one the agent deleted, are each listed where they belong', () => {
+    const { log, agent, ops } = begun();
+    agent(() => ops([{ kind: 'create', name: 'one.circ' }, { kind: 'create', name: 'two.circ' }]));
+    ops([{ kind: 'delete', name: 'one.circ' }]);
+    agent(() => ops([{ kind: 'delete', name: 'two.circ' }, insert('main.circ', '// agent\n')]));
+    const details = log.details()!;
+    expect(details.files.map((file) => [file.path, file.status])).toEqual([['one.circ', 'new'], ['main.circ', 'changed']]);
+    expect(details.reader.files.map((file) => [file.path, file.status])).toEqual([['one.circ', 'deleted']]);
+  });
+
+  test('the lists survive a reload, and a checkpoint stored before they were kept reads as the agent\'s alone', () => {
+    const { env, log, agent, ops } = begun();
+    agent(() => ops([insert('half.circ', '// agent\n')]));
+    // With no edit of the reader's, nothing more is stored than before.
+    expect(log.store()!.agentOnly).toBeUndefined();
+    ops([insert('main.circ', '// reader\n')]);
+    agent(() => ops([{ kind: 'create', name: 'one.circ' }]));
+    const details = log.details()!;
+    const stored = JSON.parse(JSON.stringify(log.store()));
+    expect(stored.agentOnly).toBeDefined();
+    const again = new CheckpointLog(() => env);
+    again.load(stored);
+    expect(again.details()).toEqual(details);
+    const { agentOnly: _dropped, ...older } = stored;
+    const old = new CheckpointLog(() => env);
+    old.load(older);
+    expect(old.details()!.reader).toEqual(EMPTY_LIST);
+    expect(old.details()!.files.map((file) => file.path)).toEqual(['half.circ', 'one.circ', 'main.circ']);
+    expect(old.userChanged).toBe(true);
+  });
+
+  test('a project the agent made lists its files as new, under its own name, and its starting faces are not changes', () => {
+    const { env, id, log, agent, at } = begun();
+    let made = '';
+    agent(() => {
+      const created = createScratch(env.scratch, { name: 'Counter', source: '// bit.circ\ninput d\noutput q = d\n\n// main.circ\ninput clk\noutput q = clk\n', now: 3000, keep: env.activeId });
+      env.scratch = created.list; made = created.created!.id; env.activeId = made; env.activeFile = 'main.circ';
+      env.moduleFaces[key(made, 'bit.circ')] = { face: 'led' } as never;
+    });
+    const details = log.details()!;
+    expect(details.files).toEqual([
+      { project: 'Counter', projectId: made, path: 'bit.circ', status: 'new', added: 2, removed: 0 },
+      { project: 'Counter', projectId: made, path: 'main.circ', status: 'new', added: 2, removed: 0 },
+    ]);
+    expect(details.faces).toEqual([]);
+    expect(at.projectId).toBe(id);
+  });
+
+  test('keeping or reverting empties the lists', () => {
+    for (const settle of ['keep', 'revert'] as const) {
+      const { log, agent, ops } = begun();
+      agent(() => ops([insert('half.circ', '// agent\n')]));
+      ops([insert('main.circ', '// reader\n')]);
+      if (settle === 'keep') log.keep(); else log.revert();
+      expect(log.details()).toBeNull();
+    }
+  });
+
+  test('between two states: the same state lists nothing', () => {
+    const { env } = workspace();
+    expect(changesBetween(snapshot(env), snapshot(env))).toEqual(EMPTY_LIST);
   });
 });

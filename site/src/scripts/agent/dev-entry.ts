@@ -5,7 +5,7 @@
 import { toolDescriptors } from '../agent-tools/catalogue.ts';
 import type { PlaygroundPageApi } from '../playground-contract.ts';
 import { ChatStore, indexedDbBackend, memoryBackend, resumable, type StoredChat, type TranscriptNode } from './chat-store.ts';
-import { CheckpointLog, type CheckpointSummary, type Checkpointed } from './checkpoint.ts';
+import { CheckpointLog, type CheckpointDetails, type CheckpointSummary, type Checkpointed } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
 import type { EndReason, LoopEvent, ToolOutcome } from './loop.ts';
 import { AgentSession, type Handover } from './session.ts';
@@ -19,6 +19,14 @@ import { fetchTurn } from './transport.ts';
 import type { TurnError, TurnErrorCode, TurnEvent, TurnMessage, TurnRequest } from './turn-protocol.ts';
 
 export type HandoverEvent = { phase: 'writing' } | ({ phase: 'done' } & Handover);
+
+/** What the Keep and Revert card lists, told to the panel when it may have
+ *  changed by the agent's doing: a message ended, a stored chat was opened,
+ *  the checkpoint was kept or reverted. `details` is null when there is
+ *  nothing to keep or revert. It is the page's own event: nothing of it goes
+ *  to the service. The reader's later edits raise no event; ask
+ *  `checkpointDetails()` when the card is drawn, as for `state()`. */
+export interface CheckpointEvent { type: 'checkpoint'; details: CheckpointDetails | null }
 
 /** The page, as the agent needs it: the stored workspace, a way to put a
  *  checkpoint back, and word of a project being opened. `before` is asked
@@ -95,6 +103,13 @@ export interface DevAgent {
   onHandover(listener: (event: HandoverEvent) => void): () => void;
   /** The conversations of the chats a hand-over closed, oldest first. */
   closedChats(): unknown[][];
+  /** What the open checkpoint would keep or revert, file by file: the agent's
+   *  changes, and the reader's own under `reader`. Null when nothing is open,
+   *  or the chat is another tab's. Lines are counted when this is called. */
+  checkpointDetails(): CheckpointDetails | null;
+  /** Told what `checkpointDetails()` gives, at the moments `CheckpointEvent`
+   *  names. Nothing is computed or told unless a panel is attached. */
+  onCheckpoint(listener: (event: CheckpointEvent) => void): () => void;
   /** The panel's side of storing and switching chats. */
   attachPanel(hooks: PanelHooks): void;
   /** Sign-in, when the page was given one. In development it is the stand-in: off unless `auth.enable()` is called, and it never reaches the service. In the hosted build it is the real one. */
@@ -256,6 +271,14 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
       events.push(event); for (const listener of listeners) listener(event); if (event.type !== 'text') save();
     },
   };
+  const checkpointListeners = new Set<(event: CheckpointEvent) => void>();
+  const detailsNow = (): CheckpointDetails | null => (!readOnly && checkpoint.open ? checkpoint.details() : null);
+  /** Tell the panel what the card lists now. Lines are counted only for a panel, as for the step list. */
+  const announce = (): void => {
+    if (!panel || checkpointListeners.size === 0) return;
+    const event: CheckpointEvent = { type: 'checkpoint', details: detailsNow() };
+    for (const listener of Array.from(checkpointListeners)) listener(event);
+  };
   const handovers: Handover[] = [];
   const handoverListeners = new Set<(event: HandoverEvent) => void>();
   const tell = (event: HandoverEvent) => { for (const listener of handoverListeners) listener(event); };
@@ -308,6 +331,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     panel?.show({ transcript: record?.transcript ?? [], meta: record?.meta ?? EMPTY_META, trimmed: record?.trimmed === true, checkpointDropped: record?.checkpointDropped === true, interrupted: record?.running === true && resume.retry && !readOnly, notKept });
     notKept = false;
     changed();
+    announce();
   }
   /** Make `id` the project whose chat is on screen, taking its lock or waiting for it. */
   function enter(id: string): Promise<void> {
@@ -376,6 +400,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
       if (earlier.checkpoint) checkpoint.absorb(earlier.checkpoint);
       save();
       changed();
+      announce();
     }).catch(() => undefined);
     save();
     changed();
@@ -405,14 +430,14 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
   /** Once a message is answered, a checkpoint the agent changed nothing under is closed. */
   const closing = (running: Promise<EndReason>): Promise<EndReason> => {
     const mine = checkpoint;
-    void running.catch(() => undefined).then(() => { if (!chat.busy) { mine.endTurn(); save(); changed(); } });
+    void running.catch(() => undefined).then(() => { if (!chat.busy) { mine.endTurn(); save(); changed(); announce(); } });
     return running;
   };
   const agent: DevAgent = {
     send: (text) => { if (readOnly) return Promise.reject(new Error("This project's chat is open in another tab.")); const running = chat.send(text, fresh()); save(); return closing(running); },
     retry: () => { if (readOnly) return Promise.reject(new Error("This project's chat is open in another tab.")); return closing(chat.retry(fresh())); },
     stop: () => stopper.abort(),
-    keep: () => { checkpoint.keep(); save(); },
+    keep: () => { checkpoint.keep(); save(); announce(); },
     revert: ({ discardReaderChanges = false } = {}) => {
       if (chat.busy) return { reverted: false, readerChanges: checkpoint.userChanged };
       const readerChanges = checkpoint.userChanged;
@@ -427,6 +452,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
         if (now !== projectId) follow(now);
       }
       save();
+      if (target) announce();
       return { reverted: target !== null, readerChanges };
     },
     newChat: () => { if (chat.busy) stopper.abort(); chat = open(); if (loading) discard = true; save(); },
@@ -453,6 +479,8 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     handovers,
     onHandover: (listener) => { handoverListeners.add(listener); return () => handoverListeners.delete(listener); },
     closedChats: () => chat.closed,
+    checkpointDetails: detailsNow,
+    onCheckpoint: (listener) => { checkpointListeners.add(listener); return () => checkpointListeners.delete(listener); },
     attachPanel: (hooks) => { panel = hooks; },
     ...(options.auth ? { auth: options.auth } : {}),
     badge: options.badge ?? null,
