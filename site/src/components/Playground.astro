@@ -1,5 +1,6 @@
 ---
 import { url } from '../utils/url.ts';
+import { agentApiOrigin } from '../utils/agent-flag.mjs';
 import { ICONS } from '../scripts/icons.ts';
 import ThemeToggle from './ThemeToggle.astro';
 import { examples } from '../content/examples.ts';
@@ -21,6 +22,9 @@ const diskWorkspace = import.meta.env.DEV && !!process.env.CIRC_PLAYGROUND_ROOT;
 // process that holds the model key (the dev server of the circ-services
 // repository). Never true in a build.
 const agentDev = import.meta.env.DEV && !!process.env.CIRC_AGENT_URL;
+// The hosted agent: in a build only when CIRC_AGENT_API names its service
+// (src/utils/agent-flag.mjs). Unset, as in every build not made for it, null.
+const agentApi = agentApiOrigin(process.env.CIRC_AGENT_API);
 const agentReferenceHref = url('/agent-reference/manifest.json');
 // One call feeds the sidebar rows, the embedded blob and the default pick, so
 // they cannot drift from each other or from the shipped content.
@@ -36,6 +40,7 @@ const groups = displayGroups(catalogue, []);
   data-disk-workspace={diskWorkspace ? 'true' : undefined}
   data-agent-dev={agentDev ? 'true' : undefined}
   data-agent-url={agentDev ? process.env.CIRC_AGENT_URL : undefined}
+  data-agent-api={agentApi ?? undefined}
   data-supported-versions={supportedVersions.join(',')}
   data-manifest-full-version={manifest.full_version.toString()}
   data-manifest-version={manifest.version}
@@ -7232,10 +7237,12 @@ const groups = displayGroups(catalogue, []);
       agentSubText.textContent = lastTool ? `Last request: ${lastTool}` : 'Discovered the tools';
     };
     let agentInstallation: PageApiInstallation | null = null;
-    // The embedded agent prototype's way into the page: read the stored
-    // workspace and put a checkpoint back. Development only; the branch is
-    // dead code in a build and is removed from it.
-    if (import.meta.env.DEV && el.dataset.agentDev === 'true') {
+    // The embedded agent's way into the page: read the stored workspace and
+    // put a checkpoint back. It is there in development with a local turn
+    // service, and in a build made for the hosted one (CIRC_AGENT_API). In
+    // every other build both sides of the test are constants, the branch is
+    // dead code, and it is removed.
+    if ((import.meta.env.DEV && el.dataset.agentDev === 'true') || (__CIRC_AGENT_HOSTED__ && !!el.dataset.agentApi)) {
       const agentHost = {
         read: (): Checkpointed => store.envelope,
         restore: (checkpoint: Checkpointed): void => {
@@ -7251,14 +7258,25 @@ const groups = displayGroups(catalogue, []);
         },
         watch: (hooks: NonNullable<typeof projectWatch>): void => { projectWatch = hooks; },
       };
-      (window as unknown as { __circAgentHost?: unknown }).__circAgentHost = agentHost;
-      // The loop itself, loaded only here: after the tool registry below is
-      // installed, and never in a build.
-      const agentUrl = el.dataset.agentUrl ?? '';
-      void import('../scripts/agent/dev-entry.ts').then(({ installAgent }) => {
-        const page = (window as unknown as { circPlayground?: import('../scripts/playground-contract.ts').PlaygroundPageApi }).circPlayground;
-        if (page) installAgent({ url: agentUrl, host: agentHost, page, panel: el.querySelector<HTMLElement>('[data-side-panel="agent"] .pg-side-scroll') });
-      });
+      // The loop itself, loaded only here, after the tool registry below is
+      // installed. The hosted service wins when both are named.
+      const agentPanel = el.querySelector<HTMLElement>('[data-side-panel="agent"] .pg-side-scroll');
+      const agentPage = () => (window as unknown as { circPlayground?: import('../scripts/playground-contract.ts').PlaygroundPageApi }).circPlayground;
+      const agentApi = __CIRC_AGENT_HOSTED__ ? el.dataset.agentApi ?? '' : '';
+      if (agentApi) {
+        void import('../scripts/agent/entry.ts').then(({ installHostedAgent }) => {
+          const page = agentPage();
+          if (page) installHostedAgent({ api: agentApi, host: agentHost, page, panel: agentPanel });
+        });
+      } else if (import.meta.env.DEV) {
+        // Development only: the checks and the eval harness reach the page through this.
+        (window as unknown as { __circAgentHost?: unknown }).__circAgentHost = agentHost;
+        const agentUrl = el.dataset.agentUrl ?? '';
+        void import('../scripts/agent/dev-entry.ts').then(({ installAgent }) => {
+          const page = agentPage();
+          if (page) installAgent({ url: agentUrl, host: agentHost, page, panel: agentPanel });
+        });
+      }
     }
     agentInstallation = installPageApi(el, {
       onAgentActivity: (activity) => {

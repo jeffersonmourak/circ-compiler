@@ -111,6 +111,14 @@ describe('a connection state and a stop', () => {
 
 describe('the transport tells a dropped stream from a service that cannot be reached', () => {
   const request = { apiVersion: 1, messages: [] } as unknown as TurnRequest;
+  test('the session cookie goes with a turn only when asked for', async () => {
+    const seen: (RequestInit | undefined)[] = [];
+    const fetcher = (async (_url: unknown, init?: RequestInit) => { seen.push(init); return new Response('', { status: 500 }); }) as typeof fetch;
+    for await (const _ of fetchTurn('http://service', fetcher)(request, new AbortController().signal)) { /* drained */ }
+    for await (const _ of fetchTurn('http://service', fetcher, 'include')(request, new AbortController().signal)) { /* drained */ }
+    expect(seen.map((init) => init?.credentials)).toEqual([undefined, 'include']);
+  });
+
   const collect = async (fetcher: typeof fetch) => { const seen: TurnEvent[] = []; for await (const event of fetchTurn('http://service', fetcher)(request, new AbortController().signal)) seen.push(event); return seen; };
   // One chunk a read: a stream that errors with chunks still queued drops them, which is not what a network does.
   const streamOf = (chunks: string[], fail = false) => { const left = [...chunks]; return new Response(new ReadableStream<Uint8Array>({ pull(controller) { const chunk = left.shift(); if (chunk !== undefined) controller.enqueue(new TextEncoder().encode(chunk)); else if (fail) controller.error(new Error('reset')); else controller.close(); } }), { status: 200 }); };

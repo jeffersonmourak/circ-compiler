@@ -121,7 +121,10 @@ const describe = (confirmation: Confirmation): string => confirmation.kind === '
   ? `The agent wants to delete ${confirmation.files.join(', ')}. Allow it?`
   : `The agent wants to create a new project "${confirmation.name}"${confirmation.files.length ? ` with ${confirmation.files.join(', ')}` : ''}. Allow it?`;
 
-export function installAgent(options: { url: string; host: AgentHost; page: PlaygroundPageApi; panel?: HTMLElement | null; store?: ChatStore; locks?: TabLocks | null }): DevAgent {
+/** `credentials`, `auth` and `expose` are the hosted build's (`entry.ts`):
+ *  the session cookie goes with each turn, no stand-in sign-in is made
+ *  (`auth: null`), and the agent is not put on `window` (`expose: false`). */
+export function installAgent(options: { url: string; host: AgentHost; page: PlaygroundPageApi; panel?: HTMLElement | null; store?: ChatStore; locks?: TabLocks | null; credentials?: RequestCredentials; auth?: StandInAuth | null; expose?: boolean }): DevAgent {
   const { host, page } = options;
   const events: LoopEvent[] = [];
   const listeners = new Set<(event: LoopEvent) => void>();
@@ -130,7 +133,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
   let ask = async (confirmation: Confirmation): Promise<boolean> => window.confirm(describe(confirmation));
   let stopper = new AbortController();
   // The two development hooks sit in front of the transport: one call fails or waits, then it is itself again.
-  const real = fetchTurn(options.url.replace(/\/+$/, ''));
+  const real = fetchTurn(options.url.replace(/\/+$/, ''), fetch, options.credentials);
   let failing: { error: TurnError; after: 'start' | 'text' } | null = null;
   let delay = 0;
   const RETRYABLE = new Set<TurnErrorCode>(['RATE_LIMITED', 'UPSTREAM_UNAVAILABLE', 'STREAM_DROPPED', 'INTERNAL_ERROR']);
@@ -446,7 +449,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     onHandover: (listener) => { handoverListeners.add(listener); return () => handoverListeners.delete(listener); },
     closedChats: () => chat.closed,
     attachPanel: (hooks) => { panel = hooks; },
-    auth: createStandInAuth({ storage: (() => { try { return window.localStorage; } catch { return null; } })() }),
+    ...(options.auth === null ? {} : { auth: options.auth ?? createStandInAuth({ storage: (() => { try { return window.localStorage; } catch { return null; } })() }) }),
     ready: () => loaded.then(() => writes).then(() => undefined),
     onChange: (listener) => { changeListeners.add(listener); return () => changeListeners.delete(listener); },
     state: () => ({ busy: chat.busy, full: chat.full, handover: how.handover === true, showNotes, project: projectId, readOnly, loading, kept, messages: chat.messages.length, chats: chat.chats, checkpoint: { open: !readOnly && checkpoint.open, readerChanges: !readOnly && checkpoint.userChanged, summary: readOnly ? null : checkpoint.summary() } }),
@@ -454,7 +457,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     on: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     confirmWith: (next) => { ask = next; },
   };
-  (window as unknown as { __circAgent?: DevAgent }).__circAgent = agent;
+  if (options.expose !== false) (window as unknown as { __circAgent?: DevAgent }).__circAgent = agent;
   if (options.panel) mountPanel(options.panel, agent);
   void enter(projectId);
   return agent;

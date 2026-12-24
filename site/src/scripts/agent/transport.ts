@@ -5,12 +5,15 @@ const unreachable = (message: string): TurnEvent => ({ event: 'error', data: { c
 /** The service answered and the stream ended before its reply was whole. */
 const dropped = (message: string): TurnEvent => ({ event: 'error', data: { code: 'STREAM_DROPPED', message, retryable: true } });
 
-/** `turn` for `LoopDeps`, against a service at `base` (no trailing slash). */
-export function fetchTurn(base: string, fetcher: typeof fetch = fetch): (request: TurnRequest, signal: AbortSignal) => AsyncIterable<TurnEvent> {
+/** `turn` for `LoopDeps`, against a service at `base` (no trailing slash).
+ *  `credentials` is for the hosted service, which knows the reader by a
+ *  cookie on its own origin: `include` sends it. Left out, the browser's
+ *  default holds, which sends no cookie to another origin. */
+export function fetchTurn(base: string, fetcher: typeof fetch = fetch, credentials?: RequestCredentials): (request: TurnRequest, signal: AbortSignal) => AsyncIterable<TurnEvent> {
   return async function* turn(request, signal) {
     let response: Response;
     try {
-      response = await fetcher(`${base}/v1/agent/turn`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request), signal });
+      response = await fetcher(`${base}/v1/agent/turn`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request), signal, ...(credentials ? { credentials } : {}) });
     } catch (error) {
       if (signal.aborted) return;
       yield unreachable('The agent service could not be reached.');

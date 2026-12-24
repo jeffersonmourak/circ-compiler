@@ -1,8 +1,11 @@
-// The embedded agent is a private prototype. Three things keep it out of what
-// ships, and each is held here:
+// The embedded agent is in a build only when the build is made for it. Three
+// things keep it out of every other build, and each is held here:
 //
-//   1. The page only ever reaches agent code behind `import.meta.env.DEV`,
-//      which the production build replaces with `false` and removes.
+//   1. The page only ever reaches agent code behind `import.meta.env.DEV`
+//      or the build constant `__CIRC_AGENT_HOSTED__`. A production build
+//      replaces the first with `false`; the second is `false` unless
+//      CIRC_AGENT_API named the hosted service when the build was made
+//      (src/utils/agent-flag.mjs). With both false the code is removed.
 //   2. Nothing of it is in the built site. This reads `dist/` (run
 //      `bun run build` first, as the other build tests need) and fails on any
 //      agent string.
@@ -12,6 +15,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { agentApiOrigin } from '../src/utils/agent-flag.mjs';
 
 const SITE = resolve(import.meta.dir, '..');
 const REPO = resolve(SITE, '..');
@@ -36,25 +40,55 @@ describe('the gate in the page', () => {
     expect(island).toContain("const agentDev = import.meta.env.DEV && !!process.env.CIRC_AGENT_URL;");
   });
 
-  test('every mention of the agent in the page script sits inside the DEV branch', () => {
-    const start = island.indexOf("if (import.meta.env.DEV && el.dataset.agentDev === 'true') {");
+  test('the hosted flag is a build setting: unset it is null, and the constant the page tests is made from it', () => {
+    expect(island).toContain('const agentApi = agentApiOrigin(process.env.CIRC_AGENT_API);');
+    expect(island).toContain('data-agent-api={agentApi ?? undefined}');
+    const config = readFileSync(resolve(SITE, 'astro.config.mjs'), 'utf8');
+    expect(config).toContain('const agentHosted = agentApiOrigin(process.env.CIRC_AGENT_API) !== null;');
+    expect(config).toContain('define: { __CIRC_AGENT_HOSTED__: JSON.stringify(agentHosted) }');
+    for (const unset of [undefined, null, '', '   ']) expect(agentApiOrigin(unset)).toBeNull();
+  });
+
+  test('the flag takes an origin over https, or http on this machine, and fails the build on anything else', () => {
+    expect(agentApiOrigin('https://api.circ-lang.org')).toBe('https://api.circ-lang.org');
+    expect(agentApiOrigin(' https://api.circ-lang.org/ ')).toBe('https://api.circ-lang.org');
+    expect(agentApiOrigin('http://localhost:8787')).toBe('http://localhost:8787');
+    expect(agentApiOrigin('http://127.0.0.1:8787')).toBe('http://127.0.0.1:8787');
+    for (const wrong of ['http://api.circ-lang.org', 'api.circ-lang.org', '1', 'true', 'https://api.circ-lang.org/v1', 'https://api.circ-lang.org?x=1', 'https://user:pw@api.circ-lang.org', 'javascript:alert(1)']) expect(() => agentApiOrigin(wrong)).toThrow('CIRC_AGENT_API must be');
+  });
+
+  test('the development globals are not set for the hosted service, and the hosted entry exposes none', () => {
+    const start = island.indexOf('if (agentApi) {');
+    // The other side is development's alone, and a build drops it.
+    const orElse = island.indexOf('} else if (import.meta.env.DEV) {', start);
+    expect(orElse).toBeGreaterThan(start);
+    expect(start).toBeGreaterThan(0);
+    expect(island.slice(start, orElse)).not.toContain('__circAgent');
+    const entry = readFileSync(resolve(SITE, 'src/scripts/agent/entry.ts'), 'utf8');
+    expect(entry).toContain("credentials: 'include', auth: null, expose: false");
+  });
+
+  test('every mention of the agent in the page script sits inside the branch', () => {
+    const start = island.indexOf("if ((import.meta.env.DEV && el.dataset.agentDev === 'true') || (__CIRC_AGENT_HOSTED__ && !!el.dataset.agentApi)) {");
     const end = island.indexOf('agentInstallation = installPageApi(el, {');
     const script = island.slice(island.indexOf('<script>'));
     const offset = island.length - script.length;
-    const uses = [...script.matchAll(/__circAgent\w*|agentHost|agentUrl|installAgent/g)].map((match) => match.index + offset);
+    const uses = [...script.matchAll(/__circAgent\w*|agentHost|agentUrl|agentApi|installAgent|installHostedAgent/g)].map((match) => match.index + offset);
     expect(uses.length).toBeGreaterThan(3);
     for (const index of uses) expect(index > start && index < end).toBe(true);
   });
 
-  test('the loop is loaded by one dynamic import, inside the DEV branch', () => {
-    const start = island.indexOf("if (import.meta.env.DEV && el.dataset.agentDev === 'true') {");
+  test('the loop is loaded by a dynamic import for each kind of service, both inside the branch', () => {
+    const start = island.indexOf("if ((import.meta.env.DEV && el.dataset.agentDev === 'true') || (__CIRC_AGENT_HOSTED__ && !!el.dataset.agentApi)) {");
     const end = island.indexOf('agentInstallation = installPageApi(el, {');
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
     const dynamic = [...island.matchAll(/import\('[^']*scripts\/agent\/[^']*'\)/g)];
-    expect(dynamic.map((match) => match[0])).toEqual(["import('../scripts/agent/dev-entry.ts')"]);
-    expect(dynamic[0].index).toBeGreaterThan(start);
-    expect(dynamic[0].index).toBeLessThan(end);
+    expect(dynamic.map((match) => match[0])).toEqual(["import('../scripts/agent/entry.ts')", "import('../scripts/agent/dev-entry.ts')"]);
+    for (const one of dynamic) {
+      expect(one.index).toBeGreaterThan(start);
+      expect(one.index).toBeLessThan(end);
+    }
     // The branch closes before the registry is installed: nothing after it is conditional on DEV.
     const branch = island.slice(start, end);
     expect(branch.split('{').length).toBe(branch.split('}').length);
@@ -121,6 +155,11 @@ describe('the built site', () => {
     'Revert anyway',
     'data-agent-dev',
     'data-agent-url',
+    'data-agent-api',
+    'agentApi',
+    'CIRC_AGENT_API',
+    '__CIRC_AGENT_HOSTED__',
+    'installHostedAgent',
     'DECLINED_BY_READER',
     'One tool round is left',
     'discardReaderChanges',
