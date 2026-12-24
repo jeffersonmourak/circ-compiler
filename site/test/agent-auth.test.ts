@@ -166,6 +166,10 @@ describe('what deleting says it removes and keeps', () => {
     expect(text.kept('Jan 1')).toHaveLength(5);
     expect(text.kept('Jan 1')[0]).toContain(', until Jan 1.');
     expect(text.kept(null)[0]).toContain(', until the month ends.');
+    // A suspended account is told that the suspension outlasts it.
+    expect(text.kept('Jan 1', true)).toHaveLength(6);
+    expect(text.kept('Jan 1', true)[0]).toContain('A new account made with the same sign-in or address is suspended too.');
+    expect(text.kept('Jan 1', false).join(' ')).not.toContain('suspended');
     for (const line of [...text.removed, ...text.kept('Jan 1'), text.final]) expect(line).toMatch(/^[A-Z].*\.$/);
     // What deletion cannot reach is said, not left out.
     const kept = text.kept(null).join(' ');
@@ -197,6 +201,8 @@ describe('what the composer says while the reader may not send', () => {
     expect(describeLock({ status: 'signed_in', user: { name: '', email: '', providers: [], plan: '' } })).toBeNull();
     expect(describeLock({ status: 'signed_out' })).toEqual({ placeholder: 'Sign in to ask…', foot: 'not signed in' });
     expect(describeLock({ status: 'expired' })?.placeholder).toBe('Sign in again to ask…');
+    // A suspended account is signed in and cannot ask.
+    expect(describeLock({ status: 'signed_in', user: { name: '', email: '', providers: [], plan: '' }, suspended: true })).toEqual({ placeholder: 'This account is suspended.', foot: 'suspended' });
     expect(describeLock({ status: 'consent', user: { name: '', email: '', providers: [], plan: '' } })?.foot).toBe('not started');
     expect(describeLock({ status: 'checking' })).toEqual({ placeholder: 'Checking sign-in…', foot: 'checking sign-in' });
     expect(describeLock({ status: 'signed_out', reason: 'denied' })?.foot).toBe('not signed in');

@@ -32,7 +32,7 @@ export type AuthState =
   | { status: 'signed_out'; reason?: AuthReason; deleted?: true }
   /** Signed in, on an earlier policy than the one in force: the terms are to be agreed again. */
   | { status: 'consent'; user: AuthUser; problem?: AuthProblem }
-  | { status: 'signed_in'; user: AuthUser; problem?: AuthProblem }
+  | { status: 'signed_in'; user: AuthUser; problem?: AuthProblem; suspended?: true }
   /** The session ended while the tab was open. The chat stays; a new sign-in continues it. */
   | { status: 'expired' };
 

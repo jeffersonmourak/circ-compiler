@@ -9,7 +9,7 @@ const API = 'https://api.circ-lang.org';
 const account = (over: Partial<Me> = {}): Me => ({
   user: { id: 'u1', email: 'ada@example.org', displayName: 'Ada L.', createdAt: '2026-12-01T00:00:00.000Z', providers: ['github'] },
   today: { limit: 30, used: 3, left: 27, resetsAt: '2026-12-24T00:00:00.000Z' },
-  month: { limitMicros: 2_000_000, usedMicros: 10_000, leftMicros: 1_990_000, resetsAt: '2027-01-01T00:00:00.000Z' }, consent: { version: POLICY_VERSION, at: '2026-12-01T00:00:00.000Z', current: true }, agentOn: true, ...over,
+  month: { limitMicros: 2_000_000, usedMicros: 10_000, leftMicros: 1_990_000, resetsAt: '2027-01-01T00:00:00.000Z' }, consent: { version: POLICY_VERSION, at: '2026-12-01T00:00:00.000Z', current: true }, agentOn: true, suspended: false, ...over,
 });
 
 /** A page and a service, as the Auth sees them. */
@@ -182,6 +182,22 @@ describe('while signed in', () => {
     w.service.me = null;
     await w.auth.refresh();
     expect(w.auth.state()).toEqual({ status: 'expired' });
+  });
+});
+
+describe('a suspended account', () => {
+  test('is signed in and marked suspended, can still export and delete, and is clear again once the service says so', async () => {
+    const w = world({ me: account({ suspended: true }) });
+    await w.auth.ready;
+    expect(w.auth.state()).toMatchObject({ status: 'signed_in', suspended: true });
+    expect(await w.auth.exportData()).not.toBeNull();
+    w.service.me = account();
+    await w.auth.refresh();
+    expect(w.auth.state()).not.toHaveProperty('suspended');
+    w.service.me = account({ suspended: true });
+    await w.auth.refresh();
+    expect(await w.auth.deleteAccount()).toBe(true);
+    expect(w.auth.state()).toEqual({ status: 'signed_out', deleted: true });
   });
 });
 

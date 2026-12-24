@@ -91,7 +91,8 @@ export type TurnErrorCode =
   | 'STREAM_DROPPED'
   | 'INTERNAL_ERROR'
   | 'AGENT_OFF'
-  | 'CONSENT_REQUIRED';
+  | 'CONSENT_REQUIRED'
+  | 'ACCOUNT_SUSPENDED';
 
 /** `retryAfterSeconds` is how long to wait before sending again, where the
  *  service knows (a rate limit). `resetsAt` is when a limit lifts, as an ISO
@@ -107,7 +108,11 @@ export type TurnErrorCode =
  *
  *  `CONSENT_REQUIRED` is for an account that is signed in but agreed to an
  *  earlier privacy policy than the one in force. The page shows the policy
- *  and, once agreed, the same message can be sent. */
+ *  and, once agreed, the same message can be sent.
+ *
+ *  `ACCOUNT_SUSPENDED` is for an account the operator suspended for abuse.
+ *  No message of it is taken until the operator restores it; signing in,
+ *  exporting and deleting the account still work. */
 export interface TurnError { code: TurnErrorCode; message: string; retryable: boolean; retryAfterSeconds?: number; resetsAt?: string }
 
 export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
@@ -126,6 +131,7 @@ export const TURN_ERROR_STATUS: Record<TurnErrorCode, number> = {
   INTERNAL_ERROR: 500,
   AGENT_OFF: 503,
   CONSENT_REQUIRED: 403,
+  ACCOUNT_SUSPENDED: 403,
 };
 
 /** `closing` marks the one call a message gets after its tool rounds are

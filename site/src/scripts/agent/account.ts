@@ -2,7 +2,7 @@
 // None of it is in the transcript: it is the reader's standing with the
 // service, not part of a chat, so nothing here is stored with one.
 import type { Auth, AuthProblem, AuthProvider, AuthReason, AuthState, AuthUsage } from './auth.ts';
-import { describeDay, describeWait } from './states.ts';
+import { SUSPENDED_TEXT, describeDay, describeWait } from './states.ts';
 
 /** What the screens say. The numbers and the provider are the service's promises, written once here. */
 /** How far back the service's backups reach, in days: `snapshot.retention` in its litestream.yml. The account page and the privacy policy quote it. */
@@ -36,7 +36,8 @@ export const ACCOUNT_TEXT = {
     ],
     keptTitle: 'Kept',
     /** `until` is the day the month's allowance starts again, or null when the page does not know it. */
-    kept: (until: string | null): string[] => [
+    kept: (until: string | null, suspended = false): string[] => [
+      ...(suspended ? [SUSPENDED_TEXT.kept] : []),
       `What you used this month and today, as three numbers under a keyed hash, with no email, name or id${until ? `, until ${until}` : ', until the month ends'}. If you sign up again before then, the new account starts from them.`,
       'Totals across all accounts. They name nobody.',
       `Backups of the database made before now, for about ${BACKUP_DAYS} days. After that the account cannot be restored from them.`,
@@ -99,6 +100,7 @@ export function describeLock(state: AuthState): { placeholder: string; foot: str
   if (state.status === 'expired') return { placeholder: 'Sign in again to ask…', foot: 'not signed in' };
   if (state.status === 'consent') return { placeholder: 'Agree to start…', foot: 'not started' };
   if (state.status === 'checking') return { placeholder: ACCOUNT_TEXT.checking.placeholder, foot: ACCOUNT_TEXT.checking.foot };
+  if (state.status === 'signed_in' && state.suspended) return { placeholder: SUSPENDED_TEXT.placeholder, foot: SUSPENDED_TEXT.foot };
   return null;
 }
 
@@ -250,7 +252,7 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
   }
 
   /** The "Your data" section: the two buttons, or the question that deleting asks first. */
-  function dataSection(until: string | null, problem: AuthProblem | undefined): HTMLElement {
+  function dataSection(until: string | null, problem: AuthProblem | undefined, suspended: boolean): HTMLElement {
     const text = ACCOUNT_TEXT.data;
     const section = make('section', 'pg-chat-section');
     section.dataset.section = 'data';
@@ -299,7 +301,7 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     no.addEventListener('click', () => { confirming = false; redraw(); });
     const row = make('div', 'pg-chat-row');
     row.append(no, yes);
-    section.append(make('h4', 'pg-side-title', text.confirmTitle), make('strong', '', text.removedTitle), list(text.removed, 'removed'), make('strong', '', text.keptTitle), list(text.kept(until), 'kept'), make('p', '', text.final), row);
+    section.append(make('h4', 'pg-side-title', text.confirmTitle), make('strong', '', text.removedTitle), list(text.removed, 'removed'), make('strong', '', text.keptTitle), list(text.kept(until, suspended), 'kept'), make('p', '', text.final), row);
     return section;
   }
 
@@ -332,11 +334,16 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
       }
     }
     account.append(make('h4', 'pg-side-title', 'Account'), who, facts);
+    if (state.suspended) {
+      const notice = make('p', '', `${SUSPENDED_TEXT.title} ${SUSPENDED_TEXT.what} ${SUSPENDED_TEXT.still} ${SUSPENDED_TEXT.appeal}`);
+      notice.dataset.notice = 'suspended';
+      account.append(notice);
+    }
     const privacy = make('section', 'pg-chat-section');
     privacy.append(make('h4', 'pg-side-title', 'Privacy'), make('p', '', ACCOUNT_TEXT.kept), make('p', '', ACCOUNT_TEXT.analytics));
     if (state.problem === 'sign_out' || state.problem === 'consent') privacy.append(problemLine(state.problem));
     const monthEnd = usage ? Date.parse(usage.month.resetsAt) : Number.NaN;
-    page.append(account, privacy, dataSection(Number.isFinite(monthEnd) ? describeDay(monthEnd) : null, state.problem));
+    page.append(account, privacy, dataSection(Number.isFinite(monthEnd) ? describeDay(monthEnd) : null, state.problem, state.suspended === true));
     if (auth.standIn) page.append(make('p', 'pg-chat-standin', auth.standIn));
   }
 

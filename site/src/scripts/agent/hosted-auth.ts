@@ -53,7 +53,7 @@ export function createHostedAuth(deps: { api: string; fetch: Fetcher; page: Auth
   const set = (next: AuthState) => { state = next; for (const listener of Array.from(listeners)) listener(); };
   /** The state an account's standing with the service comes to. */
   const standing = (account: Me, problem?: AuthProblem): AuthState => account.consent.current
-    ? { status: 'signed_in', user: userOf(account), ...(problem ? { problem } : {}) }
+    ? { status: 'signed_in', user: userOf(account), ...(problem ? { problem } : {}), ...(account.suspended ? { suspended: true as const } : {}) }
     : { status: 'consent', user: userOf(account), ...(problem ? { problem } : {}) };
   const known = (account: Me, problem?: AuthProblem) => { me = account; set(standing(account, problem)); };
 

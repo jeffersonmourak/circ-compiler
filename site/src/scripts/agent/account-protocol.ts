@@ -57,6 +57,8 @@ export interface Me {
   consent: { version: string; at: string; current: boolean };
   /** False when the agent is switched off for everyone. */
   agentOn: boolean;
+  /** True for an account the operator suspended: the agent takes no message of it. */
+  suspended: boolean;
 }
 
 /** What `PATCH /v1/me` takes: this and nothing else. `consent` must name the policy in force. */

@@ -22,9 +22,20 @@ export interface PanelState {
   action?: 'retry' | 'continue';
 }
 
+/** What a suspended account is told: in the card when a message is refused, and on its Account page. */
+export const SUSPENDED_TEXT = {
+  title: 'This account is suspended.',
+  what: 'The agent takes no messages from it. The Terms say what leads to this.',
+  still: 'You can still export your data or delete the account, under Account. Everything else in the playground still works.',
+  appeal: 'If you think this is a mistake, write to the address in the Privacy policy.',
+  placeholder: 'This account is suspended.',
+  foot: 'suspended',
+  kept: 'That this account is suspended, under a keyed hash with no email, name or id. A new account made with the same sign-in or address is suspended too.',
+};
+
 /** The codes that stop a message before the model has seen it, for a reason
  *  that sending again at once will not cure. */
-const BLOCKS: ReadonlySet<TurnErrorCode> = new Set(['DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'UNAUTHENTICATED', 'AGENT_OFF', 'CONSENT_REQUIRED']);
+const BLOCKS: ReadonlySet<TurnErrorCode> = new Set(['DAILY_LIMIT', 'MONTHLY_CEILING', 'FREE_TIER_EXHAUSTED', 'RATE_LIMITED', 'UNAUTHENTICATED', 'AGENT_OFF', 'CONSENT_REQUIRED', 'ACCOUNT_SUSPENDED']);
 export const isBlock = (code: TurnErrorCode): boolean => BLOCKS.has(code);
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -87,6 +98,8 @@ export function describeError(error: TurnError, how: { kept: boolean; standing: 
       return { key: error.code, title: 'The agent is switched off for now.', lines: ['It is off for everyone, not only for you.', `${kept ? 'Your message is kept below.' : partWay} Everything else in the playground still works.`] };
     case 'CONSENT_REQUIRED':
       return { key: error.code, title: 'The privacy policy changed.', lines: ['Agree to the new one to go on.', kept ? 'Your message is kept below.' : partWay] };
+    case 'ACCOUNT_SUSPENDED':
+      return { key: error.code, title: SUSPENDED_TEXT.title, lines: [SUSPENDED_TEXT.what, SUSPENDED_TEXT.still, `${kept ? 'Your message is kept below.' : partWay} ${SUSPENDED_TEXT.appeal}`] };
     case 'STREAM_DROPPED':
       return { key: error.code, title: 'Connection lost.', lines: [partWay, 'Retry continues the same message.'], action: 'retry' };
     default:
