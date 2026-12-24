@@ -22,6 +22,7 @@ describe('the two texts', () => {
     for (const name of ['GitHub', 'Google', 'Anthropic', 'PostHog', 'Fly.io', 'Tigris', 'United States']) expect(text).toContain(name);
     expect(text).toContain(`for about ${BACKUP_DAYS} days`);
     expect(text).toContain('A sign-in lasts 30 days.');
+    expect(text).toContain('uses your IP address, in memory only, to limit sign-in attempts, and does not store or log it');
     expect(text).toContain('kept for 12 months');
     expect(text).toContain('It never sends the text of a message.');
     expect(text).toContain('on the basis of your consent');
