@@ -13,6 +13,7 @@
     "libcirc": "bun run scripts/build-libcirc.ts",
     "playground": "bun run scripts/dev-playground.ts",
     "bundle": "bun run scripts/check-bundle.ts",
+    "agent-in-build": "bun run scripts/check-agent-in-build.ts",
     "test": "bun test",
     "typecheck": "astro check"
   },

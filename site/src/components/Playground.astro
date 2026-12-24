@@ -1,5 +1,6 @@
 ---
 import { url } from '../utils/url.ts';
+import { agentApiOrigin, agentPreviewGate } from '../utils/agent-flag.mjs';
 import { ICONS } from '../scripts/icons.ts';
 import ThemeToggle from './ThemeToggle.astro';
 import { examples } from '../content/examples.ts';
@@ -17,6 +18,16 @@ const wasmHref = url('/wasm/libcirc.wasm');
 // Set by `bun run playground` only: the dev playground keeps its projects on
 // disk (scripts/dev-playground.ts). Never true in a build.
 const diskWorkspace = import.meta.env.DEV && !!process.env.CIRC_PLAYGROUND_ROOT;
+// Set by hand for the embedded agent prototype only: the address of the local
+// process that holds the model key (the dev server of the circ-services
+// repository). Never true in a build.
+const agentDev = import.meta.env.DEV && !!process.env.CIRC_AGENT_URL;
+// The hosted agent: in a build only when CIRC_AGENT_API names its service
+// (src/utils/agent-flag.mjs). Unset, as in every build not made for it, null.
+const agentApi = agentApiOrigin(process.env.CIRC_AGENT_API);
+// The preview gate (CIRC_AGENT_PREVIEW): the agent is in the build, and the
+// page loads it only in a browser that holds the preview key.
+const agentPreview = agentPreviewGate(process.env.CIRC_AGENT_PREVIEW) && agentApi !== null;
 const agentReferenceHref = url('/agent-reference/manifest.json');
 // One call feeds the sidebar rows, the embedded blob and the default pick, so
 // they cannot drift from each other or from the shipped content.
@@ -30,6 +41,12 @@ const groups = displayGroups(catalogue, []);
   style="--pg-term-h: 36px"
   data-libcirc-wasm={wasmHref}
   data-disk-workspace={diskWorkspace ? 'true' : undefined}
+  data-agent-dev={agentDev ? 'true' : undefined}
+  data-agent-url={agentDev ? process.env.CIRC_AGENT_URL : undefined}
+  data-agent-api={agentApi ?? undefined}
+  data-agent-preview={agentPreview ? 'true' : undefined}
+  data-legal-terms={agentDev || agentApi ? url('/terms') : undefined}
+  data-legal-privacy={agentDev || agentApi ? url('/privacy') : undefined}
   data-supported-versions={supportedVersions.join(',')}
   data-manifest-full-version={manifest.full_version.toString()}
   data-manifest-version={manifest.version}
@@ -692,6 +709,8 @@ const groups = displayGroups(catalogue, []);
   import { SHARE_CAP, decodeShare, decodeShareImages, decodeShareUi, encodeShare, readHash, shareUrl, webStreamsCodec, type ShareImages, type ShareUi } from '../utils/share-link.ts';
   import { generateSillyName } from '../utils/sillyname.ts';
   import { DiskFileSource, diskWorkspace, httpDiskApi } from '../scripts/disk-storage.ts';
+  import { restoreInto, type Checkpointed } from '../scripts/agent/checkpoint.ts';
+  import { readPreview } from '../scripts/agent/preview.ts';
   import {
     ClockPacer, RateMeter, DEFAULT_HZ,
     clockable, clampHz, formatHz, maxHzFor, nextLevel, parseHz, pickClockPin,
@@ -2055,9 +2074,18 @@ const groups = displayGroups(catalogue, []);
     function shareEntry(): string | undefined {
       return state.tabs.active === rootIndex(state.tabs) ? undefined : activeFile(state.tabs).name;
     }
+    /** Told of a switch to another project: `before` may refuse it and go
+     *  through with it later, `after` hears of it. Nothing sets this in a
+     *  build; a development page's chat panel does. */
+    let projectWatch: { before(id: string, name: string, proceed: () => void): boolean; after(id: string): void } | null = null;
     function loadProject(id: string, opts: { restoreFile?: string | null } = {}) {
       const text = resolveSource(id, catalogue, store.envelope.scratch);
       if (text === null) return false;
+      const switching = store.envelope.activeId !== id;
+      if (switching && projectWatch) {
+        const name = store.envelope.scratch.find((project) => project.id === id)?.name ?? catalogue.find((item) => item.id === id)?.label ?? 'that project';
+        if (!projectWatch.before(id, name, () => { loadProject(id, opts); })) return false;
+      }
       state.tabs = fromSource(text);
       state.tabs = selectTab(state.tabs, entryIndex(state.tabs, opts.restoreFile));
       source.value = toSource(state.tabs);
@@ -2080,6 +2108,7 @@ const groups = displayGroups(catalogue, []);
       renderTree({ keepFocusOn: null });
       renderWorkspace();
       schedule();
+      if (switching) projectWatch?.after(id);
       return true;
     }
 
@@ -7215,6 +7244,62 @@ const groups = displayGroups(catalogue, []);
       agentSubText.textContent = lastTool ? `Last request: ${lastTool}` : 'Discovered the tools';
     };
     let agentInstallation: PageApiInstallation | null = null;
+    // The embedded agent's way into the page: read the stored workspace and
+    // put a checkpoint back. It is there in development with a local turn
+    // service, and in a build made for the hosted one (CIRC_AGENT_API). In
+    // every other build both sides of the test are constants, the branch is
+    // dead code, and it is removed.
+    //
+    // A build made with CIRC_AGENT_PREVIEW adds the preview gate: the agent
+    // is loaded only in a browser that holds the preview key, and every other
+    // browser gets the playground as it is without the agent: no chunk asked
+    // for, no call to the service. The gate keeps the agent out of sight
+    // before launch. It is not security, since anyone can set the key; the
+    // service's sign-in and limits are the protection.
+    const agentPreviewed = (): boolean => {
+      const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+      const preview = readPreview(window.location.href, storage);
+      if (preview.href !== null) window.history.replaceState(window.history.state, '', preview.href);
+      return preview.on;
+    };
+    if ((import.meta.env.DEV && el.dataset.agentDev === 'true') || (__CIRC_AGENT_HOSTED__ && !!el.dataset.agentApi && (!__CIRC_AGENT_PREVIEW__ || agentPreviewed()))) {
+      const agentHost = {
+        read: (): Checkpointed => store.envelope,
+        restore: (checkpoint: Checkpointed): void => {
+          const switched = store.envelope.activeId !== checkpoint.activeId;
+          store.update((draft) => restoreInto(draft, checkpoint));
+          // Caches built from the stored images and the open project.
+          imageContexts.clear();
+          if (switched) state.circuitFile = null;
+          if (checkpoint.activeId) loadProject(checkpoint.activeId, { restoreFile: checkpoint.activeFile });
+          refreshWorkspaceSnapshot();
+          selectImages();
+          chipFaces.refresh();
+        },
+        watch: (hooks: NonNullable<typeof projectWatch>): void => { projectWatch = hooks; },
+      };
+      // The loop itself, loaded only here, after the tool registry below is
+      // installed. The hosted service wins when both are named.
+      const agentPanel = el.querySelector<HTMLElement>('[data-side-panel="agent"] .pg-side-scroll');
+      const agentPage = () => (window as unknown as { circPlayground?: import('../scripts/playground-contract.ts').PlaygroundPageApi }).circPlayground;
+      const agentApi = __CIRC_AGENT_HOSTED__ ? el.dataset.agentApi ?? '' : '';
+      if (agentApi) {
+        void import('../scripts/agent/entry.ts').then(({ installHostedAgent }) => {
+          const page = agentPage();
+          if (page) installHostedAgent({ api: agentApi, host: agentHost, page, panel: agentPanel });
+        });
+      } else if (import.meta.env.DEV) {
+        // Development only: the checks and the eval harness reach the page through this.
+        (window as unknown as { __circAgentHost?: unknown }).__circAgentHost = agentHost;
+        const agentUrl = el.dataset.agentUrl ?? '';
+        // The stand-in sign-in is development's alone, so it is made here and not in the module both share.
+        void Promise.all([import('../scripts/agent/dev-entry.ts'), import('../scripts/agent/auth.ts')]).then(([{ installAgent }, { createStandInAuth }]) => {
+          const page = agentPage();
+          const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+          if (page) installAgent({ url: agentUrl, host: agentHost, page, panel: agentPanel, auth: createStandInAuth({ storage }), badge: 'prototype' });
+        });
+      }
+    }
     agentInstallation = installPageApi(el, {
       onAgentActivity: (activity) => {
         if (agentActivityTimer !== null) window.clearTimeout(agentActivityTimer);
