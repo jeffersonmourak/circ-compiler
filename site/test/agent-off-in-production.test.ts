@@ -15,6 +15,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { checkAgentInBuild } from '../scripts/check-agent-in-build.ts';
 import { agentApiOrigin } from '../src/utils/agent-flag.mjs';
 
 const SITE = resolve(import.meta.dir, '..');
@@ -197,9 +198,33 @@ describe('the built site', () => {
     expect(page).toContain('data-libcirc-wasm');
     expect(page).not.toContain('agent-dev');
     // No agent, so no Terms and no Privacy policy: neither page, and no word of where they would be.
+    // The check the deploy runs agrees, and would refuse this build had the variable been set.
+    expect(checkAgentInBuild(DIST, undefined)).toEqual({ asked: null, problems: [] });
+    expect(checkAgentInBuild(DIST, '')).toEqual({ asked: null, problems: [] });
+    expect(checkAgentInBuild(DIST, 'https://api.circ-lang.org').problems).toHaveLength(3);
     expect(existsSync(resolve(DIST, 'terms'))).toBe(false);
     expect(existsSync(resolve(DIST, 'privacy'))).toBe(false);
     expect(page).not.toContain('data-legal');
+  });
+});
+
+describe('the deploy workflow', () => {
+  const workflow = readFileSync(resolve(REPO, '.github/workflows/deploy-site.yml'), 'utf8');
+
+  test('takes the agent’s address from a repository variable, and from nowhere else', () => {
+    expect(workflow.match(/CIRC_AGENT_API: \$\{\{ vars\.CIRC_AGENT_API \}\}/g)).toHaveLength(2);
+    // No address written into the workflow, and no secret: emptying the variable is the off switch.
+    expect(workflow).not.toMatch(/CIRC_AGENT_API: *['"]?https?:/);
+    expect(workflow).not.toContain('secrets.CIRC_AGENT');
+    expect(workflow).not.toContain('CIRC_AGENT_URL');
+  });
+
+  test('checks the build before it is uploaded, and is still started by hand only', () => {
+    const at = (text: string) => { const index = workflow.indexOf(text); expect([text, index >= 0]).toEqual([text, true]); return index; };
+    expect(at('run: bun run build')).toBeLessThan(at('run: bun run agent-in-build'));
+    expect(at('run: bun run agent-in-build')).toBeLessThan(at('actions/upload-pages-artifact'));
+    expect(workflow).toMatch(/^on:\n  workflow_dispatch:\n\npermissions:/m);
+    expect(JSON.parse(readFileSync(resolve(SITE, 'package.json'), 'utf8')).scripts['agent-in-build']).toBe('bun run scripts/check-agent-in-build.ts');
   });
 });
 
@@ -236,6 +261,11 @@ describe('a build made for the hosted service', () => {
       expect(legal).toContain(`data-legal="${slug}"`);
       expect(legal).toMatch(/Version \d{4}-\d{2}</);
     }
+    // The check the deploy runs: this build is right for the variable it was made with, and wrong for none or another.
+    expect(checkAgentInBuild(out, 'https://api.circ-lang.org')).toEqual({ asked: 'https://api.circ-lang.org', problems: [] });
+    expect(checkAgentInBuild(out, undefined).problems).toHaveLength(4);
+    expect(checkAgentInBuild(out, 'https://api.example.org').problems).toEqual(['CIRC_AGENT_API is https://api.example.org, and the playground names https://api.circ-lang.org.']);
+    expect(() => checkAgentInBuild(out, 'api.circ-lang.org/v1')).toThrow();
     expect(page).toMatch(/data-legal-terms="[^"]*\/terms"/);
     expect(page).toMatch(/data-legal-privacy="[^"]*\/privacy"/);
   }, 120_000);
