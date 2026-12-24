@@ -330,19 +330,20 @@ describe.skipIf(!hasBuild)('the built islands run', () => {
     expect(doc.querySelector('.pg-problems')?.hasAttribute('hidden')).toBe(true);
     expect(doc.querySelector('.pg-problems .pg-diag')).not.toBeNull();
     expect(Array.from(doc.querySelectorAll('.pg-rail-btn'), (b) => b.textContent?.trim())).toEqual(['Download .wasm', 'Code', 'Library', 'Agent', 'Settings', 'Theme', 'Docs', 'Gallery']);
-    // The source column can be put away: the strip's control hides it and the
-    // rail's Code item, shown only then, brings it back.
+    // The source is a side panel: the strip's control closes it and the
+    // rail's Code item, always there, opens it again.
     const pgRoot = doc.querySelector('.pg') as unknown as { dataset: Record<string, string | undefined> };
     const codeHide = doc.querySelector('.pg-code-hide') as unknown as { click(): void; getAttribute(n: string): string | null };
-    const codeShow = doc.querySelector('.pg-code-show') as unknown as { click(): void; hidden: boolean };
-    expect(codeShow.hidden).toBe(true);
+    const codeShow = doc.querySelector('.pg-code-show') as unknown as { click(): void; hidden: boolean; getAttribute(n: string): string | null };
+    expect(codeShow.hidden).toBe(false);
+    expect(codeShow.getAttribute('aria-pressed')).toBe('true');
     codeHide.click();
     expect(pgRoot.dataset.code).toBe('hidden');
-    expect(codeShow.hidden).toBe(false);
+    expect(codeShow.getAttribute('aria-pressed')).toBe('false');
     expect(codeHide.getAttribute('aria-expanded')).toBe('false');
     codeShow.click();
     expect(pgRoot.dataset.code).toBe('shown');
-    expect(codeShow.hidden).toBe(true);
+    expect(codeShow.getAttribute('aria-pressed')).toBe('true');
     expect(doc.querySelector('.pg-side')?.hasAttribute('hidden')).toBe(true);
     expect(doc.querySelector('.pg-side [data-side-panel="settings"] .pg-settings')).not.toBeNull();
     expect(doc.querySelector('.pg-side [data-side-panel="agent"] .pg-connect-agent')).not.toBeNull();
