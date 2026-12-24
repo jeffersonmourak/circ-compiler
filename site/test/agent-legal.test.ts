@@ -24,6 +24,12 @@ describe('the two texts', () => {
     expect(text).toContain('A sign-in lasts 30 days.');
     expect(text).toContain('uses your IP address, in memory only, to limit sign-in attempts, and does not store or log it');
     expect(text).toContain('kept for 12 months');
+    // A suspension's time and reason are kept, are in the download, and go with the account.
+    expect(text).toContain('If an account is suspended or restored, it keeps the time and the reason.');
+    expect(text).toContain('The download includes each time your account was suspended or restored, with the reason.');
+    expect(text).toContain('usage records and any history of suspension are removed at once');
+    // The version is the one already agreed to: this was added before anyone but the operator had agreed.
+    expect(LEGAL_VERSION).toBe('2026-12');
     expect(text).toContain('It never sends the text of a message.');
     expect(text).toContain('on the basis of your consent');
     // What goes to the model links the agreement it is processed under, not a consumer policy.
