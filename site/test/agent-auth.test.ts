@@ -213,7 +213,14 @@ describe('what the composer says while the reader may not send', () => {
     expect(describeLock({ status: 'signed_out' })).toEqual({ placeholder: 'Sign in to ask…', foot: 'not signed in' });
     expect(describeLock({ status: 'expired' })?.placeholder).toBe('Sign in again to ask…');
     expect(describeLock({ status: 'consent', user: { name: '', email: '', providers: [], plan: '' } })?.foot).toBe('not started');
-    expect(describeLock({ status: 'checking' })).toEqual({ placeholder: 'Checking your sign-in…', foot: 'checking' });
+    expect(describeLock({ status: 'checking' })).toEqual({ placeholder: 'Checking sign-in…', foot: 'checking sign-in' });
     expect(describeLock({ status: 'signed_out', reason: 'denied' })?.foot).toBe('not signed in');
+  });
+});
+
+describe('the words for a sign-in that is still being checked', () => {
+  test('one line for the panel, and what the composer and the footer say meanwhile', async () => {
+    const { ACCOUNT_TEXT } = await import('../src/scripts/agent/account.ts');
+    expect(ACCOUNT_TEXT.checking).toEqual({ line: 'Checking whether you are signed in…', placeholder: 'Checking sign-in…', foot: 'checking sign-in' });
   });
 });

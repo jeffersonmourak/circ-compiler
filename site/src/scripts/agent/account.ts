@@ -44,7 +44,8 @@ export const ACCOUNT_TEXT = {
     cancel: 'Keep my account',
     deleted: 'Your account was deleted.',
   },
-  checking: { placeholder: 'Checking your sign-in…', foot: 'checking' },
+  /** While the page asks the service who is signed in. Nothing can be sent until it answers. `line` is for the panel, which shows no card in this state and does not use it yet. */
+  checking: { line: 'Checking whether you are signed in…', placeholder: 'Checking sign-in…', foot: 'checking sign-in' },
   /** Why a sign-in did not happen: one line for each reason the service or the page gives. */
   reasons: {
     consent: 'The privacy policy changed while you were signing in. Read it and try again.',
@@ -93,7 +94,7 @@ export function describeLock(state: AuthState): { placeholder: string; foot: str
   if (state.status === 'signed_out') return { placeholder: 'Sign in to ask…', foot: 'not signed in' };
   if (state.status === 'expired') return { placeholder: 'Sign in again to ask…', foot: 'not signed in' };
   if (state.status === 'consent') return { placeholder: 'Agree to start…', foot: 'not started' };
-  if (state.status === 'checking') return ACCOUNT_TEXT.checking;
+  if (state.status === 'checking') return { placeholder: ACCOUNT_TEXT.checking.placeholder, foot: ACCOUNT_TEXT.checking.foot };
   return null;
 }
 
