@@ -30,7 +30,7 @@ export const SUSPENDED_TEXT = {
   appeal: 'If you think this is a mistake, write to the address in the Privacy policy.',
   placeholder: 'This account is suspended.',
   foot: 'suspended',
-  kept: 'That this account is suspended, under a keyed hash with no email, name or id. A new account made with the same sign-in or address is suspended too.',
+  kept: 'That this account is suspended, for 12 months, under a keyed hash with no email, name or id. A new account made with the same sign-in or address in that time is suspended too.',
 };
 
 /** The codes that stop a message before the model has seen it, for a reason
@@ -49,7 +49,7 @@ export function describeWait(ms: number): string {
   return hours > 0 ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
 }
 
-/** "Jan 1": the day a monthly limit lifts, in UTC, as the service counts it. */
+/** "Jan 13": the day a monthly limit lifts, in UTC, as the service counts it. The service says which day; the page assumes none. */
 export function describeDay(time: number): string {
   return new Date(time).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }

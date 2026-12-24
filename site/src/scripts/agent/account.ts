@@ -38,7 +38,7 @@ export const ACCOUNT_TEXT = {
     /** `until` is the day the month's allowance starts again, or null when the page does not know it. */
     kept: (until: string | null, suspended = false): string[] => [
       ...(suspended ? [SUSPENDED_TEXT.kept] : []),
-      `What you used this month and today, as three numbers under a keyed hash, with no email, name or id${until ? `, until ${until}` : ', until the month ends'}. If you sign up again before then, the new account starts from them.`,
+      `What you used this month and today, as three numbers under a keyed hash, with no email, name or id${until ? `, until ${until}` : ', until the monthly allowance renews'}. If you sign up again before then, the new account starts from them.`,
       'Totals across all accounts. They name nobody.',
       `Backups of the database made before now, for about ${BACKUP_DAYS} days. After that the account cannot be restored from them.`,
       'Analytics events already sent to PostHog. They hold counts and outcomes only, never the text of a message, under a name that can no longer be traced to you once the account and its backups are gone.',

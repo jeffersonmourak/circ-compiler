@@ -165,10 +165,13 @@ describe('what deleting says it removes and keeps', () => {
     expect(text.removed.join(' ')).not.toContain('message text');
     expect(text.kept('Jan 1')).toHaveLength(5);
     expect(text.kept('Jan 1')[0]).toContain(', until Jan 1.');
-    expect(text.kept(null)[0]).toContain(', until the month ends.');
+    expect(text.kept(null)[0]).toContain(', until the monthly allowance renews.');
+    // The date is the service's: its month turns on the 13th.
+    expect(text.kept('Jan 13')[0]).toContain(', until Jan 13.');
     // A suspended account is told that the suspension outlasts it.
     expect(text.kept('Jan 1', true)).toHaveLength(6);
-    expect(text.kept('Jan 1', true)[0]).toContain('A new account made with the same sign-in or address is suspended too.');
+    expect(text.kept('Jan 1', true)[0]).toContain('for 12 months');
+    expect(text.kept('Jan 1', true)[0]).toContain('A new account made with the same sign-in or address in that time is suspended too.');
     expect(text.kept('Jan 1', false).join(' ')).not.toContain('suspended');
     for (const line of [...text.removed, ...text.kept('Jan 1'), text.final]) expect(line).toMatch(/^[A-Z].*\.$/);
     // What deletion cannot reach is said, not left out.
