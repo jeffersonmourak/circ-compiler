@@ -15,7 +15,7 @@ import type { TranscriptNode } from './chat-store.ts';
 import type { DevAgent, HandoverEvent, PanelView } from './dev-entry.ts';
 import { COMPILE_AFTER, type EndReason, type LoopEvent } from './loop.ts';
 import { describeCheck, describeWork } from './steps.ts';
-import { COLD_START, REQUEST_ID_TEXT, describeError, describeRoundCap, describeStopped, isBlock, reportUrl, requestIdOf, retryWait, sendAgainIn, type PanelState, type Standing } from './states.ts';
+import { COLD_START, REQUEST_ID_TEXT, RETRY_SAME, describeError, describeRoundCap, describeStopped, isBlock, reportUrl, requestIdOf, retryWait, sendAgainIn, type PanelState, type Standing } from './states.ts';
 
 const STYLE = `
 .pg-chat { --chat-ink2: color-mix(in srgb, var(--fg) 80%, var(--bg)); --chat-line: color-mix(in srgb, var(--fg) 34%, var(--bg)); --chat-warn: #8e4a0e;
@@ -361,7 +361,7 @@ export const KEEPING_TEXT = {
   memory: 'This chat could not be stored. It will not survive a reload.',
   trimmed: 'Earlier parts of this chat were dropped to make room.',
   checkpointDropped: 'The undo point for this project was dropped to make room. The change stands.',
-  interrupted: { key: 'interrupted', title: 'The reply was interrupted.', lines: ['The page was reloaded part-way through a reply.', 'Retry continues the same message.'] },
+  interrupted: { key: 'interrupted', title: 'The reply was interrupted.', lines: ['The page was reloaded part-way through a reply.', RETRY_SAME] },
   leaving: 'You opened another project.',
   joined: 'An earlier chat in this project ends here',
   notKept: 'The chat you had here could not be kept. This project’s chat is open in another tab, and a project has one chat.',
