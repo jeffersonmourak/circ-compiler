@@ -298,7 +298,8 @@ export const EMPTY_TEXT = {
   body: 'The agent writes circ, compiles it, and checks it on the Bench. Every change comes with a checkpoint you can revert to.',
   starters: [
     { key: 'explain', title: 'Explain this circuit', hint: 'Walk the signal from the inputs to the outputs', prompt: 'Explain this circuit: walk the signal from the inputs to the outputs.' },
-    { key: 'build', title: 'Build a 4-bit counter', hint: 'A new project. It asks before creating one', prompt: 'Build a 4-bit counter in a new project.' },
+    // In an untouched project there is nothing to keep apart from: the starter builds in place, and `here` is its prompt.
+    { key: 'build', title: 'Build a 4-bit counter', hint: 'Built and checked. It asks before creating a project', prompt: 'Build a 4-bit counter in a new project.', here: 'Build a 4-bit counter.' },
     { key: 'table', title: 'Check it against a truth table', hint: 'Paste or describe the table you expect', prompt: 'Check this circuit against this truth table: ' },
   ],
 };
@@ -315,6 +316,9 @@ export function readDraft(raw: string | null, project: string): string | null {
     return value && value.project === project && typeof value.text === 'string' && value.text !== '' ? value.text : null;
   } catch { return null; }
 }
+
+/** Beside the step that asked for a new project, when the work stays in the open one: by the reader's answer, or unasked in an untouched project. */
+export const USED_OPEN_PROJECT = 'using this project';
 
 /** Under the composer. */
 export const FOOT_TEXT = 'Keep or revert every change';
@@ -498,7 +502,12 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     pick.dataset.starter = starter.key;
     pick.append(make('span', '', starter.hint));
     // A starter fills the composer and sends nothing: the reader finishes the sentence.
-    pick.addEventListener('click', () => { if (input.disabled) return; input.value = starter.prompt; input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
+    const fill = (prompt: string) => { if (input.disabled) return; input.value = prompt; input.focus(); input.setSelectionRange(input.value.length, input.value.length); };
+    pick.addEventListener('click', () => {
+      const here = 'here' in starter ? starter.here : undefined;
+      if (!here || !agent.project) { fill(starter.prompt); return; }
+      void agent.project().then((open) => fill(open?.untouched ? here : starter.prompt), () => fill(starter.prompt));
+    });
     starters.append(pick);
   }
   empty.append(pitch, starters);
@@ -835,7 +844,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
         line.dataset.state = event.state;
         if (event.result) line.dataset.result = event.result;
         if (event.state !== 'done' && steps.has(event.id) && COMPILE_AFTER.has(event.name)) unchecked = Math.max(0, unchecked - 1);
-        if (event.state !== 'done') line.textContent += event.state === 'declined' ? ' · you said no' : event.state === 'not_run' ? ' · not run' : ` · failed${event.code ? ` (${event.code})` : ''}`;
+        if (event.state !== 'done') line.textContent += event.state === 'declined' ? ' · you said no' : event.state === 'here' ? ` · ${USED_OPEN_PROJECT}` : event.state === 'not_run' ? ' · not run' : ` · failed${event.code ? ` (${event.code})` : ''}`;
       }
     } else if (event.type === 'check') {
       const said = describeCheck(event.check);

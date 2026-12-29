@@ -55,7 +55,16 @@ export interface LoopDeps {
   tools: readonly ToolDescriptor[];
   checkpoint: CheckpointLog;
   confirm(confirmation: Confirmation): Promise<boolean>;
+  /** The open project, as the page sees it now. Without it no project counts as untouched. */
+  project?(): Promise<OpenProject | null>;
   emit?(event: LoopEvent): void;
+}
+
+/** What the loop needs to know of the open project. */
+export interface OpenProject {
+  name: string;
+  /** The project is as the page made it: the default name and the one starting file, with nothing changed. There is nothing of the reader's in it to protect. */
+  untouched: boolean;
 }
 
 /** How one chat is run. All of it is optional: with none set a chat ends at
@@ -79,7 +88,7 @@ export type LoopEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; id: string; name: string; input: Record<string, unknown>; state: 'running' }
   /** `result` is a few words on what the call came to, for the step list. The loop does not write it: whoever relays the event may. */
-  | { type: 'tool'; id: string; name: string; state: 'done' | 'failed' | 'declined' | 'not_run'; code?: string; result?: string }
+  | { type: 'tool'; id: string; name: string; state: 'done' | 'failed' | 'declined' | 'here' | 'not_run'; code?: string; result?: string }
   | { type: 'check'; check: CompileCheck }
   | { type: 'round'; round: number; stopReason: string; usage: TurnUsage; costUsd: number | null; model: string }
   /** A call's prompt passed the token limit: this chat takes no more calls. */
@@ -140,8 +149,27 @@ const failure = (code: string, message: string): ToolOutcome => ({ ok: false, er
 /** What the model is told when the reader says no. */
 export const DECLINED = {
   delete_files: 'The reader said no to this. Do not try it again or reach the same result another way; carry on without it or ask what they would prefer.',
-  create_project: 'The reader chose to use the open project and not to create a new one. Do not create a project. Do the work in the project that is open, or ask what they would prefer.',
 };
+
+const named = (name: string) => (name ? `“${name.slice(0, 80)}”` : 'the open project');
+
+/**
+ * What the model is told when a new project is not made. Neither is a refusal:
+ * the reader answered the question, or there was no question to ask. Both say
+ * where the work goes and that it goes on now.
+ */
+export const USE_OPEN_PROJECT = {
+  /** The reader was asked, and chose the open project. */
+  chosen: (name: string) => `No project was created. The reader was asked and answered: use the open project ${named(name)}. That is their choice of where to build, and it approves changing that project's files for this request. Do the work there now with circ_update_project, in this same reply. Do not ask again where to build and do not create a project. The project holds the reader's own work: add the new circuit in new files where that serves the request, and replace an existing file only when the request needs it. If the new circuit should be what the reader sees run, make its file the entry with circ_select_entry. Say in your reply which files you added and which, if any, you replaced. The reader can revert everything you change.`,
+  /** The open project is untouched, so the reader was not asked. */
+  untouched: (name: string) => `No project was created, and the reader was not asked: the open project ${named(name)} is new and untouched. It holds only the page's starting file, which nobody has edited, so there is nothing of the reader's to protect. Build in it now with circ_update_project: replace the starting file and add the files you need. Do not ask where to build.`,
+};
+
+/** The first words of a note the page puts ahead of a reader's message. The prompt names this tag. */
+export const PAGE_NOTE = '<page-note>';
+
+/** The fact about an untouched project, ahead of the reader's message: a build request is built in place. */
+export const untouchedNote = (name: string) => `${PAGE_NOTE}The open project ${named(name)} is new and untouched: it holds only the page's starting file, which nobody has edited. If the message below asks you to build something, build it in this project, replacing the starting file. Do not create a project and do not ask where to build.</page-note>`;
 
 export class AgentChat {
   /** The conversation, exactly as the turn service will be sent it. */
@@ -181,7 +209,8 @@ export class AgentChat {
   /** Send a reader message and run until the model is done or something stops it. */
   /** `carried` marks a request an earlier chat ran out of room for: the reader
    *  sent it once, so it does not open a second checkpoint. */
-  async send(text: string, signal: AbortSignal, how: { carried?: boolean } = {}): Promise<EndReason> {
+  /** `note` is a fact from the page about the open project, put ahead of the text. */
+  async send(text: string, signal: AbortSignal, how: { carried?: boolean; note?: string | null } = {}): Promise<EndReason> {
     if (this.running) throw new Error('A message is already running.');
     const trimmed = text.trim();
     if (trimmed.length === 0) throw new Error('A message needs text.');
@@ -191,8 +220,9 @@ export class AgentChat {
     // (a message never answered, or results a stopped round owed). The new
     // text joins that message: two user messages in a row are not a conversation.
     const last = this.messages.at(-1);
-    if (last?.role === 'user') last.content.push({ type: 'text', text: trimmed });
-    else this.messages.push({ role: 'user', content: [...(this.messages.length === 0 && this.options.seed ? [{ type: 'text' as const, text: this.options.seed }] : []), { type: 'text', text: trimmed }] });
+    const note = how.note ? [{ type: 'text' as const, text: how.note }] : [];
+    if (last?.role === 'user') last.content.push(...note, { type: 'text', text: trimmed });
+    else this.messages.push({ role: 'user', content: [...(this.messages.length === 0 && this.options.seed ? [{ type: 'text' as const, text: this.options.seed }] : []), ...note, { type: 'text', text: trimmed }] });
     if (!how.carried) this.deps.checkpoint.beginTurn();
     return this.run(signal);
   }
@@ -206,6 +236,9 @@ export class AgentChat {
     const last = this.messages.at(-1);
     if (last?.role !== 'user' || last.content.at(-1)?.type !== 'text') return false;
     last.content.pop();
+    // The page's note came with the message and goes with it.
+    const before = last.content.at(-1);
+    if (before?.type === 'text' && before.text.startsWith(PAGE_NOTE)) last.content.pop();
     // What is left is nothing, or only the note a new chat opens with: the next message brings that again.
     const onlySeed = this.messages.length === 1 && last.content.length === 1 && last.content[0].type === 'text' && last.content[0].text === this.options.seed;
     if (last.content.length === 0 || onlySeed) this.messages.pop();
@@ -341,7 +374,7 @@ export class AgentChat {
         let stopped = false;
         for (const [index, call] of calls.entries()) {
           let outcome: ToolOutcome;
-          let state: 'done' | 'failed' | 'declined' | 'not_run';
+          let state: 'done' | 'failed' | 'declined' | 'here' | 'not_run';
           if (signal.aborted) { stopped = true; outcome = failure('STOPPED', 'The reader stopped this turn before the call ran.'); state = 'not_run'; }
           else if (reply.stopReason !== 'tool_use') { outcome = failure('REPLY_CUT_OFF', 'The reply ended before its tool calls were complete, so none of them ran. Make the call again, smaller.'); state = 'not_run'; }
           else if (lastRound) { outcome = failure('TOOL_ROUND_LIMIT', `This message has used its ${MAX_TOOL_ROUNDS} tool rounds, so the call did not run. No tool can run until the reader writes again. Tell them where things stand: what is done, what is not, and what you did not check.`); state = 'not_run'; }
@@ -350,7 +383,7 @@ export class AgentChat {
             this.emit({ type: 'tool', id: call.id, name: call.name, input: call.input, state: 'running' });
             const ran = await this.runTool(call);
             outcome = ran.outcome;
-            state = ran.declined ? 'declined' : outcome.ok ? 'done' : 'failed';
+            state = ran.declined ? 'declined' : ran.here ? 'here' : outcome.ok ? 'done' : 'failed';
           }
           this.emit({ type: 'tool', id: call.id, name: call.name, state, ...(outcome.ok ? {} : { code: outcome.error.code }) });
           const notice = !lastRound && round === MAX_TOOL_ROUNDS - 1 && index === calls.length - 1 ? 'One tool round is left for this message. Use it only if you must, then tell the reader where things stand.' : undefined;
@@ -365,16 +398,23 @@ export class AgentChat {
     }
   }
 
-  private async runTool(call: ToolUseBlock): Promise<{ outcome: ToolOutcome; declined?: boolean }> {
+  private async runTool(call: ToolUseBlock): Promise<{ outcome: ToolOutcome; declined?: boolean; here?: boolean }> {
     const descriptor = this.byName.get(call.name);
     if (!descriptor) return { outcome: failure('UNKNOWN_TOOL', `${call.name.slice(0, 64)} is not a tool you have.`) };
     // Whatever the model put in a precondition argument is dropped: they are not its to set.
     const input: Record<string, unknown> = Object.fromEntries(Object.entries(isRecord(call.input) ? call.input : {}).filter(([name]) => !isHostFilled(name)));
 
     const confirmation = confirmationFor(call.name, input);
-    if (confirmation && !(await this.deps.confirm(confirmation))) {
-      // The reader's other choice for a new project is to use the open one, and the model is told so.
-      return { declined: true, outcome: failure('DECLINED_BY_READER', confirmation.kind === 'create_project' ? DECLINED.create_project : DECLINED.delete_files) };
+    if (confirmation?.kind === 'create_project') {
+      // Neither way of not making a project is a refusal, so neither is an error: the result says where the work goes.
+      const open = await this.openProject();
+      const stay = (note: string): { outcome: ToolOutcome; here: true } => ({ here: true, outcome: { ok: true, data: { created: false, ...(open ? { openProject: open.name } : {}), note } } });
+      // Nothing of the reader's is in an untouched project: the work goes there and nobody is asked.
+      if (open?.untouched) return stay(USE_OPEN_PROJECT.untouched(open.name));
+      // The reader's other answer is to use the open project.
+      if (!(await this.deps.confirm(confirmation))) return stay(USE_OPEN_PROJECT.chosen(open?.name ?? ''));
+    } else if (confirmation && !(await this.deps.confirm(confirmation))) {
+      return { declined: true, outcome: failure('DECLINED_BY_READER', DECLINED.delete_files) };
     }
 
     const writes = WRITERS.has(call.name);
@@ -401,6 +441,11 @@ export class AgentChat {
     } finally {
       if (writes) this.deps.checkpoint.afterTool(renamed);
     }
+  }
+
+  /** The open project, or null when the page cannot say. */
+  private async openProject(): Promise<OpenProject | null> {
+    try { return (await this.deps.project?.()) ?? null; } catch { return null; }
   }
 
   /** The model's arguments plus the preconditions the tool requires, read from status now. */
