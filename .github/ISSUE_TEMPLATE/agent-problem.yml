@@ -1,0 +1,24 @@
+name: Playground agent problem
+description: Report an error card shown by the agent in the playground.
+title: "Agent: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues here are public. Please do not include personal details (your name, email address or account) or the text of your messages to the agent. The request id is enough to find what happened.
+  - type: input
+    id: error-code
+    attributes:
+      label: Error code
+      description: Filled in by the playground.
+  - type: input
+    id: request-id
+    attributes:
+      label: Request id
+      description: Filled in by the playground, or copied from the error card.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What the card said and what you were doing, in general terms. No personal details and no message text.

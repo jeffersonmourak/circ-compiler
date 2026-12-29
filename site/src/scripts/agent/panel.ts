@@ -7,15 +7,15 @@
 // It reads the playground's own tokens and button classes, so it follows the
 // theme. Its look follows the design boards for the agent panel; its icons
 // are CSS masks, so the transcript stays text and is stored as before.
-import { describeLeft, mountAccount, type AccountView } from './account.ts';
+import { describeLeft, isLow, mountAccount, type AccountView } from './account.ts';
 import { drawMarkdown, parseMarkdown } from './markdown.ts';
-import type { CheckpointSummary } from './checkpoint.ts';
+import type { ChangeList, CheckpointDetails, CheckpointSummary, FileChange } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
 import type { TranscriptNode } from './chat-store.ts';
 import type { DevAgent, HandoverEvent, PanelView } from './dev-entry.ts';
 import { COMPILE_AFTER, type EndReason, type LoopEvent } from './loop.ts';
 import { describeCheck, describeWork } from './steps.ts';
-import { COLD_START, describeError, describeRoundCap, describeStopped, isBlock, retryWait, sendAgainIn, type PanelState, type Standing } from './states.ts';
+import { COLD_START, REQUEST_ID_TEXT, describeError, describeRoundCap, describeStopped, isBlock, reportUrl, requestIdOf, retryWait, sendAgainIn, type PanelState, type Standing } from './states.ts';
 
 const STYLE = `
 .pg-chat { --chat-ink2: color-mix(in srgb, var(--fg) 80%, var(--bg)); --chat-line: color-mix(in srgb, var(--fg) 34%, var(--bg)); --chat-warn: #8e4a0e;
@@ -42,10 +42,10 @@ const STYLE = `
 .pg-chat-gate { display: flex; flex-direction: column; gap: 12px; flex: none; }
 .pg-chat .pg-chat-gate p { margin: 0; color: var(--chat-ink2); font-size: 12px; }
 .pg-chat-gate h4 { margin: 0; font: 400 24px/1.2 var(--font-prose); letter-spacing: 0; color: var(--fg); }
-.pg-chat[data-auth='signed_out'] .pg-chat-empty, .pg-chat[data-auth='consent'] .pg-chat-empty { flex: none; }
-.pg-chat[data-auth='signed_out'] .pg-chat-starters, .pg-chat[data-auth='consent'] .pg-chat-empty > * { display: none; }
-.pg-chat:is([data-auth='signed_out'], [data-auth='consent']) .pg-chat-log:empty { display: none; }
-.pg-chat:is([data-auth='signed_out'], [data-auth='consent']) .pg-chat-gate { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.pg-chat:is([data-auth='signed_out'], [data-auth='consent'], [data-auth='checking']) .pg-chat-empty { flex: none; }
+.pg-chat:is([data-auth='signed_out'], [data-auth='checking']) .pg-chat-starters, .pg-chat[data-auth='consent'] .pg-chat-empty > * { display: none; }
+.pg-chat:is([data-auth='signed_out'], [data-auth='consent'], [data-auth='checking']) .pg-chat-log:empty { display: none; }
+.pg-chat:is([data-auth='signed_out'], [data-auth='consent'], [data-auth='checking']) .pg-chat-gate { flex: 1 1 0; min-height: 0; overflow-y: auto; }
 .pg-chat-signin strong { font-size: 13px; }
 .pg-chat-providers { display: flex; flex-direction: column; gap: 8px; }
 .pg-chat-provider { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'/%3E%3Cpath d='M4 20c1.6-3.4 4.4-5 8-5s6.4 1.6 8 5'/%3E%3C/svg%3E"); display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 38px; }
@@ -54,7 +54,13 @@ const STYLE = `
 .pg-chat-provider[data-busy]::before { -webkit-mask: none; mask: none; background: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; box-sizing: border-box; animation: pg-chat-turn 0.8s linear infinite; }
 @keyframes pg-chat-turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .pg-chat-provider[data-busy]::before { animation: none; } }
-.pg-chat .pg-chat-gate .pg-chat-signin-failed { color: var(--chat-warn); }
+/* a line that says what just happened: done, a warning, or something that failed */
+.pg-chat .pg-chat-line { --line-tone: var(--chat-warn); --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4l9 16H3z'/%3E%3Cpath d='M12 10v4'/%3E%3Cpath d='M12 17v.5'/%3E%3C/svg%3E"); display: flex; gap: 8px; margin: 0; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--line-tone) 10%, transparent); color: var(--fg); font-size: 12px; line-height: 1.45; }
+.pg-chat-line::before { content: ''; flex: none; width: 15px; height: 15px; margin-top: 1px; background: var(--line-tone); -webkit-mask: var(--chat-icon) center / contain no-repeat; mask: var(--chat-icon) center / contain no-repeat; }
+.pg-chat .pg-chat-line[data-tone='danger'] { --line-tone: var(--danger); }
+.pg-chat .pg-chat-line[data-tone='ok'] { --line-tone: var(--term-ok); --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E"); }
+.pg-chat .pg-chat-gate .pg-chat-checking { display: flex; align-items: center; gap: 9px; color: var(--fg); font-size: 13px; }
+.pg-chat-checking::before { content: ''; flex: none; box-sizing: border-box; width: 12px; height: 12px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: pg-chat-turn 0.8s linear infinite; }
 .pg-chat-about { display: flex; flex-direction: column; gap: 6px; }
 .pg-chat-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .pg-chat-told { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--chat-line); border-radius: 8px; background: var(--bg); }
@@ -74,6 +80,24 @@ const STYLE = `
 .pg-chat-facts dt { color: var(--chat-ink2); }
 .pg-chat-facts dd { margin: 0; overflow-wrap: anywhere; }
 .pg-chat .pg-chat-account .pg-chat-standin { font-size: 11.5px; }
+.pg-chat-section:last-of-type { border-bottom: 0; }
+.pg-chat-meter { display: block; height: 6px; margin-top: 5px; border-radius: 3px; background: var(--pane-label-bg); overflow: hidden; }
+.pg-chat-meter::before { content: ''; display: block; width: var(--used, 0%); height: 100%; background: var(--accent); }
+.pg-chat-facts dd[data-low] .pg-chat-meter::before { background: var(--chat-warn); }
+.pg-chat-legal a { color: var(--accent); text-underline-offset: 3px; }
+.pg-chat .pg-chat-account [data-action='delete'] { border-color: var(--danger); color: var(--danger); }
+.pg-chat .pg-chat-account [data-action='confirm-delete'] { background: var(--danger); border-color: var(--danger); color: var(--bg); }
+.pg-chat .pg-chat-account .pg-chat-notice { padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px; background: var(--bg); color: var(--fg); }
+.pg-chat-notice strong { font-weight: 600; }
+.pg-chat-notice span { display: block; margin-top: 6px; color: var(--chat-ink2); }
+/* the question that deleting asks: the whole tab, its two answers held at the bottom */
+.pg-chat-account[data-confirm] .pg-chat-section { flex: none; gap: 10px; padding-bottom: 0; }
+.pg-chat-account .pg-chat-confirm-title { margin: 0; font: 400 22px/1.2 var(--font-prose); letter-spacing: 0; text-transform: none; color: var(--fg); }
+.pg-chat-account [data-confirm] > strong { font-weight: 600; font-size: 12.5px; }
+.pg-chat .pg-chat-account [data-confirm] ul { display: flex; flex-direction: column; gap: 5px; margin: 0; padding-left: 2.2ch; }
+.pg-chat .pg-chat-account [data-confirm] li { margin: 0; font-size: 12px; line-height: 1.5; color: var(--fg); }
+.pg-chat-confirm-foot { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 10px 0 2px; border-top: 1px solid var(--danger); background: var(--pane-bg); }
+.pg-chat .pg-chat-account .pg-chat-confirm-foot .pg-chat-line { color: var(--fg); font-weight: 600; }
 .pg-chat-new { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14'/%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E"); display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; margin-left: auto; padding: 0; border: 0; border-radius: 6px; background: transparent; color: color-mix(in srgb, var(--fg) 80%, var(--bg)); cursor: pointer; }
 .pg-chat-new::before { content: ''; width: 17px; height: 17px; background: currentColor; -webkit-mask: var(--chat-icon) center / contain no-repeat; mask: var(--chat-icon) center / contain no-repeat; }
 .pg-chat-new:hover:not(:disabled) { background: var(--pane-label-bg); color: var(--fg); }
@@ -181,6 +205,20 @@ const STYLE = `
 .pg-chat-state[data-state='UNAUTHENTICATED'] strong + span::before { content: none; }
 .pg-chat-state[data-state='UNAUTHENTICATED'] span + span { margin-left: 0; }
 .pg-chat-state .pg-btn { margin: 10px 0 0 -25px; }
+.pg-chat-state .pg-btn + .pg-btn { margin-left: 6px; }
+.pg-chat .pg-chat-state .pg-chat-costs { display: block; margin: 8px 0 0 -25px; font-size: 12px; color: var(--chat-ink2); }
+.pg-chat-state .pg-chat-costs::before { content: none; }
+.pg-chat-state:is([data-state='VERSION_MISMATCH'], [data-state='UPSTREAM_UNAVAILABLE']) { border-color: var(--chat-warn); }
+.pg-chat-state:is([data-state='VERSION_MISMATCH'], [data-state='UPSTREAM_UNAVAILABLE'])::before { color: var(--chat-warn); }
+.pg-chat-state[data-state='VERSION_MISMATCH'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 12a8 8 0 1 1-3-6.2'/%3E%3Cpath d='M20 4v5h-5'/%3E%3C/svg%3E"); }
+.pg-chat-state[data-state='UPSTREAM_UNAVAILABLE'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E"); }
+.pg-chat-state[data-state='REFUSED'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10H7z'/%3E%3C/svg%3E"); border-color: var(--chat-line); }
+.pg-chat-state[data-state='REFUSED']::before { color: var(--chat-line); }
+.pg-chat-reqid { display: flex; align-items: center; gap: 6px; margin: 8px 0 0 -25px; color: var(--chat-ink2); font-size: 11px; }
+.pg-chat-reqid code { color: var(--fg); font: 11px/1.5 var(--font-mono-strict); overflow-wrap: anywhere; }
+.pg-chat-copy { height: 20px; padding: 0 6px; border: 1px solid var(--chat-line); border-radius: 4px; background: var(--bg); color: var(--fg); font: 11px/1 var(--font-mono); cursor: pointer; }
+.pg-chat-copy:hover { border-color: var(--accent); }
+.pg-chat-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pg-chat-state[data-state='cold_start'] { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding: 0; border: 0; background: none; }
 .pg-chat-state[data-state='cold_start']::before { position: static; }
 .pg-chat-state[data-state='cold_start'] strong { font-weight: 400; white-space: nowrap; }
@@ -198,6 +236,22 @@ const STYLE = `
 .pg-chat .pg-chat-card p { margin: 0; color: var(--chat-ink2); font-size: 12px; }
 .pg-chat-card strong { font-weight: 600; font-size: 12.5px; overflow-wrap: anywhere; }
 .pg-chat-card[data-card='review'][data-warned='true'] { border-color: var(--chat-warn); }
+.pg-chat .pg-chat-card[data-card='review'] [data-action='revert-anyway'] { border-color: var(--danger); color: var(--danger); }
+.pg-chat-card :is(.pg-chat-files, .pg-chat-alsos) { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.pg-chat-card .pg-chat-files { max-height: 190px; overflow-y: auto; border: 1px solid color-mix(in srgb, var(--fg) 14%, var(--bg)); border-radius: 6px; }
+.pg-chat-file { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; }
+.pg-chat-file + :is(.pg-chat-file, .pg-chat-more) { border-top: 1px solid color-mix(in srgb, var(--fg) 14%, var(--bg)); }
+.pg-chat-file code { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font: 12px/1.5 var(--font-mono-strict); }
+.pg-chat-tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid var(--chat-line); border-radius: 999px; color: var(--chat-ink2); font-size: 10.5px; line-height: 16px; }
+.pg-chat-file[data-status='new'] .pg-chat-tag { border-color: var(--accent); color: var(--accent); }
+.pg-chat-file[data-status='deleted'] .pg-chat-tag { border-color: var(--danger); color: var(--danger); }
+.pg-chat-file[data-status='deleted'] code { text-decoration: line-through; }
+.pg-chat-lines { display: flex; gap: 6px; flex: none; margin-left: auto; font: 11px/1.5 var(--font-mono-strict); font-variant-numeric: tabular-nums; }
+.pg-chat-lines [data-sign='added'] { color: var(--accent); }
+.pg-chat-lines [data-sign='removed'] { color: var(--danger); }
+.pg-chat-more { padding: 4px 8px; color: var(--chat-ink2); }
+.pg-chat .pg-chat-card .pg-chat-also { margin-top: 2px; color: var(--fg); font-weight: 600; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; }
+.pg-chat-alsos li { padding-left: 14px; color: var(--chat-ink2); background: linear-gradient(currentColor, currentColor) 3px 0.75em / 5px 1px no-repeat; }
 /* Deleting is the one answer that removes something: the card and its button say so in colour. */
 .pg-chat-card[data-card='ask'][data-kind='delete_files'] { border-color: var(--danger); }
 .pg-chat .pg-chat-card[data-kind='delete_files'] [data-action='allow'] { background: var(--danger); border-color: var(--danger); color: var(--bg); }
@@ -228,6 +282,9 @@ const STYLE = `
 .pg-chat-composer:has(.pg-chat-send[data-wait]) .pg-chat-input { flex-basis: 100%; }
 .pg-chat-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; white-space: nowrap; flex: none; margin: -2px 0 0; color: var(--chat-ink2); font-size: 11.5px; }
 .pg-chat .pg-chat-foot p { margin: 0; color: inherit; font-size: inherit; }
+/* Few messages left today: the count takes the line, in the warning colour, with the time it starts again. */
+.pg-chat .pg-chat-foot .pg-chat-meta[data-low] { margin-left: auto; color: var(--chat-warn); font-weight: 600; }
+.pg-chat-foot:has(.pg-chat-meta[data-low]) > p:first-child { display: none; }
 `;
 
 const END_NOTE: Partial<Record<EndReason, string>> = {
@@ -262,13 +319,41 @@ export function readDraft(raw: string | null, project: string): string | null {
 /** Under the composer. */
 export const FOOT_TEXT = 'Keep or revert every change';
 
+/** Under the round cap's card: what its button costs. */
+export const CONTINUE_COSTS = 'Continue uses one more of today’s messages.';
+
 /** The card that offers Keep and Revert, and the warning before a revert that costs the reader their own edits. */
 export const REVIEW_TEXT = {
   title: 'Change applied',
   body: 'Revert restores the project as it was.',
   warnTitle: 'Revert your own edits too?',
   warnBody: 'You have edited the project since the agent started. Reverting puts everything back to how it was before the agent began, and your own edits since then are lost too.',
+  also: 'Also in this checkpoint',
+  yours: 'Your own edits, lost too',
 };
+
+/** How many files the card lists before it counts the rest. */
+export const REVIEW_FILES = 8;
+
+/** A file's row in the Keep and Revert card: its tag, and the lines it gained and lost. A renamed file says what it was called, and counts lines only if it was edited too. */
+export function describeFile(file: FileChange): { tag: string; counts: string } {
+  const plus = `+${file.added}`;
+  const minus = `−${file.removed}`;
+  if (file.status === 'new') return { tag: 'new', counts: plus };
+  if (file.status === 'deleted') return { tag: 'deleted', counts: minus };
+  if (file.status === 'renamed') return { tag: `was ${file.from ?? ''}`.trim(), counts: file.added + file.removed > 0 ? `${plus} ${minus}` : '' };
+  return { tag: 'edited', counts: `${plus} ${minus}` };
+}
+
+/** What a checkpoint holds beside files: chip faces, memory images, and which project and file are open. */
+export function describeAlso(changes: ChangeList, summary?: Pick<CheckpointSummary, 'projectSwitched' | 'entryChanged'>): string[] {
+  return [
+    ...changes.faces.map((face) => `Face of ${face.name}`),
+    ...changes.preloads.map((image) => `Memory image of ${image.name}`),
+    ...(summary?.projectSwitched ? ['The open project'] : []),
+    ...(summary?.entryChanged ? ['The open file'] : []),
+  ];
+}
 
 /** What the panel says about where a chat is kept and who holds it. */
 export const KEEPING_TEXT = {
@@ -465,7 +550,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   fresh.title = 'New chat';
   // Sign-in, when the agent has it: its card and the terms sit under the transcript, the account on a tab of its own.
   const showView = (view: 'chat' | 'account') => { if (view === 'account') block.dataset.view = 'account'; else delete block.dataset.view; };
-  const account: AccountView | null = agent.auth ? mountAccount(doc, agent.auth, { showChat: () => showView('chat'), showAccount: () => showView('account'), onChange: () => refresh(), connectOutside: null, beforeLeave: () => keepDraft(), legal: legalLinks(root) }) : null;
+  const account: AccountView | null = agent.auth ? mountAccount(doc, agent.auth, { showChat: () => showView('chat'), showAccount: () => showView('account'), onChange: () => refresh(), beforeLeave: () => keepDraft(), legal: legalLinks(root) }) : null;
   chatTab.addEventListener('click', () => showView('chat'));
   let locked = false;
   // The development page says what it is. The hosted build is given no badge.
@@ -543,6 +628,10 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   };
   // What the current message has come to, for the words of a turn that ends short.
   let answered = 0;
+  /** Calls of the reader's last message that were answered, across every Retry of it: what decides whether the service counted the message. */
+  let replies = 0;
+  /** The call now running has begun to answer. */
+  let heard = false;
   let unchecked = 0;
   let lastCheck: Standing['check'] = null;
   /** The reader's message of the current turn: its text and its place in the transcript. */
@@ -574,9 +663,46 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       const go = button('Continue');
       go.dataset.action = 'continue';
       go.addEventListener('click', () => { go.remove(); void submit('Continue.'); });
-      node.append(go);
+      // Continue is a message of its own, and is counted as one.
+      const costs = make('span', 'pg-chat-costs', CONTINUE_COSTS);
+      costs.dataset.transient = '';
+      node.append(costs, go);
+    }
+    if (state.action === 'reload') {
+      const again = button('Reload', 'pg-btn pg-btn-primary');
+      again.dataset.action = 'reload';
+      again.addEventListener('click', () => doc.defaultView?.location.reload());
+      node.append(again);
+    }
+    if (state.report) {
+      const report = button('Report a problem');
+      report.dataset.action = 'report';
+      // The address carries the error's code and, once known, the request id; nothing else.
+      report.dataset.href = reportUrl(state.key, null);
+      report.addEventListener('click', () => doc.defaultView?.open(report.dataset.href, '_blank', 'noopener'));
+      node.append(report);
     }
     return add(node);
+  };
+  /** Retry sits inside the card it answers. With no card to sit in, it stays above the composer. */
+  const offerRetry = (label: string, card: HTMLElement | null) => {
+    retry.textContent = label;
+    retry.hidden = false;
+    (card ?? controls).append(retry);
+  };
+  /** The id of a refused call, small, with a way to copy it. Shown and not stored. */
+  const showRequestId = (card: HTMLElement, id: string) => {
+    const row = make('div', 'pg-chat-reqid');
+    row.dataset.transient = '';
+    row.dataset.requestId = id;
+    const copy = button(REQUEST_ID_TEXT.copy, 'pg-chat-copy');
+    copy.dataset.action = 'copy-request-id';
+    copy.addEventListener('click', () => { void doc.defaultView?.navigator.clipboard?.writeText(id).then(() => { copy.textContent = REQUEST_ID_TEXT.copied; }, () => undefined); });
+    row.append(doc.createTextNode(`${REQUEST_ID_TEXT.label} `), make('code', '', id), copy);
+    row.title = REQUEST_ID_TEXT.quote;
+    // Above the card's buttons, under its words.
+    const first = card.querySelector('.pg-btn');
+    if (first) first.before(row); else card.append(row);
   };
   const add = (node: HTMLElement) => { log.append(node); log.scrollTop = log.scrollHeight; return node; };
   const note = (text: string, kind: 'info' | 'error' = 'info') => { const node = make('p', 'pg-chat-note', text); node.dataset.kind = kind; return add(node); };
@@ -603,11 +729,12 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     held.textContent = keeping;
     held.dataset.keeping = state.readOnly ? 'other-tab' : keeping ? 'memory' : '';
     const usage = agent.auth?.usage() ?? null;
-    // The hosted page shows no cost: the reader's allowance is the count beside it. The development page shows what a call cost.
-    const calls = rounds === 0 ? '' : `${rounds} model call${rounds === 1 ? '' : 's'}${priced && !state.hosted ? ` · $${cost.toFixed(4)}` : ''}`;
+    // Calls and what they cost are the development page's to show. The hosted page says only what is left.
+    const calls = rounds === 0 || state.hosted ? '' : `${rounds} model call${rounds === 1 ? '' : 's'}${priced ? ` · $${cost.toFixed(4)}` : ''}`;
     if (badge) badge.hidden = state.hosted;
     meta.textContent = lock ? lock.foot : [usage ? describeLeft(usage, Date.now()) : '', calls].filter((part) => part !== '').join(' · ');
     if (usage && !lock) meta.dataset.left = String(usage.today.left); else delete meta.dataset.left;
+    if (usage && !lock && isLow(usage)) meta.dataset.low = ''; else delete meta.dataset.low;
     renderReview(state.busy, state.checkpoint);
   }
 
@@ -619,14 +746,50 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     add(line);
   }
 
+  /** The files of a change, each with its tag and lines, then what else the checkpoint holds. */
+  function listChanges(changes: ChangeList, summary?: CheckpointSummary, heading?: string): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    const many = new Set(changes.files.map((file) => file.projectId)).size > 1;
+    if (heading && (changes.files.length > 0 || describeAlso(changes).length > 0)) out.push(make('p', 'pg-chat-also', heading));
+    if (changes.files.length > 0) {
+      const files = make('ul', 'pg-chat-files');
+      for (const file of changes.files.slice(0, REVIEW_FILES)) {
+        const { tag, counts } = describeFile(file);
+        const row = make('li', 'pg-chat-file');
+        row.dataset.status = file.status;
+        const name = make('code', '', many ? `${file.project} / ${file.path}` : file.path);
+        name.title = `${file.project} / ${file.path}`;
+        row.append(name, make('span', 'pg-chat-tag', tag));
+        if (counts) {
+          const lines = make('span', 'pg-chat-lines');
+          for (const part of counts.split(' ')) { const count = make('span', '', part); count.dataset.sign = part.startsWith('+') ? 'added' : 'removed'; lines.append(count); }
+          row.append(lines);
+        }
+        files.append(row);
+      }
+      if (changes.files.length > REVIEW_FILES) { const rest = changes.files.length - REVIEW_FILES; files.append(make('li', 'pg-chat-more', `and ${rest} more file${rest === 1 ? '' : 's'}`)); }
+      out.push(files);
+    }
+    const also = describeAlso(changes, summary);
+    if (also.length > 0) {
+      if (!heading) out.push(make('p', 'pg-chat-also', REVIEW_TEXT.also));
+      const list = make('ul', 'pg-chat-alsos');
+      for (const item of also) list.append(make('li', '', item));
+      out.push(list);
+    }
+    return out;
+  }
+
   function renderReview(busy: boolean, checkpoint: ReturnType<DevAgent['state']>['checkpoint']): void {
     // Keep and Revert are offered once the agent has stopped: reverting under a running turn would race it.
     if (busy || !checkpoint.open || !checkpoint.summary) { review.hidden = true; review.replaceChildren(); delete review.dataset.warned; shown = ''; return; }
     if (!review.hidden && review.dataset.warned === 'true') return;
     // Drawn again only when what it says changes: a button replaced under the pointer loses its click.
     const text = describeChanges(checkpoint.summary);
-    if (!review.hidden && shown === text) return;
-    shown = text;
+    const details = agent.checkpointDetails?.() ?? null;
+    const key = `${text}\n${details ? JSON.stringify([details.files, details.faces, details.preloads]) : ''}`;
+    if (!review.hidden && shown === key) return;
+    shown = key;
     review.hidden = false;
     const keep = button('Keep', 'pg-btn pg-btn-primary');
     const revert = button('Revert');
@@ -634,7 +797,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     revert.dataset.action = 'revert';
     const row = make('div', 'pg-chat-row');
     row.append(keep, revert);
-    review.replaceChildren(make('strong', '', REVIEW_TEXT.title), make('p', '', `${text} ${REVIEW_TEXT.body}`), row);
+    review.replaceChildren(make('strong', '', REVIEW_TEXT.title), make('p', '', `${text} ${REVIEW_TEXT.body}`), ...(details ? listChanges(details, checkpoint.summary) : []), row);
     keep.addEventListener('click', () => { agent.keep(); settled('kept', text); refresh(); });
     revert.addEventListener('click', () => {
       const outcome = agent.revert();
@@ -642,13 +805,14 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       // The reader edited too. Nothing was undone; say what a revert costs, and ask.
       review.dataset.warned = 'true';
       shown = '';
+      const mine = agent.checkpointDetails?.()?.reader ?? null;
       const anyway = button('Revert anyway');
       const cancel = button('Cancel', 'pg-btn pg-btn-primary');
       anyway.dataset.action = 'revert-anyway';
       cancel.dataset.action = 'cancel-revert';
       const choices = make('div', 'pg-chat-row');
       choices.append(cancel, anyway);
-      review.replaceChildren(make('strong', '', REVIEW_TEXT.warnTitle), make('p', '', REVIEW_TEXT.warnBody), choices);
+      review.replaceChildren(make('strong', '', REVIEW_TEXT.warnTitle), make('p', '', REVIEW_TEXT.warnBody), ...(mine ? listChanges(mine, undefined, REVIEW_TEXT.yours) : []), choices);
       anyway.addEventListener('click', () => { const undone = agent.revert({ discardReaderChanges: true }); if (undone.reverted) settled('reverted', text); delete review.dataset.warned; refresh(); });
       cancel.addEventListener('click', () => { delete review.dataset.warned; review.hidden = true; refresh(); });
     });
@@ -657,6 +821,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   const off = agent.on((event: LoopEvent) => {
     awake();
     if (event.type === 'text') {
+      heard = true;
       if (!streaming) { streaming = make('p', 'pg-chat-msg'); streaming.dataset.from = 'agent'; add(streaming); }
       streaming.textContent += event.text;
       log.scrollTop = log.scrollHeight;
@@ -687,6 +852,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       streaming = null;
       rounds += 1;
       answered += 1;
+      replies += 1;
+      heard = false;
       if (event.costUsd === null) priced = false; else cost += event.costUsd;
     } else {
       streaming = null;
@@ -720,13 +887,18 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
         // A limit the service named no time for: the account's own times, if the page has them.
         const known = agent.auth?.usage() ?? null;
         const timed = error.resetsAt === undefined && known && (error.code === 'DAILY_LIMIT' || error.code === 'MONTHLY_CEILING') ? { ...error, resetsAt: error.code === 'DAILY_LIMIT' ? known.today.resetsAt : known.month.resetsAt } : error;
-        const state = describeError(timed, { kept, standing: standing(), now: Date.now() });
+        const state = describeError(timed, { kept, standing: standing(), now: Date.now(), first: replies === 0, output: heard });
         // With sign-in in force the card under the transcript says it, with the way back in.
         const signedOut = error.code === 'UNAUTHENTICATED' && agent.auth !== undefined && agent.auth.state().status === 'signed_in';
         // And an account on an earlier policy is shown the terms again, there too.
         const consentDue = error.code === 'CONSENT_REQUIRED' && agent.auth !== undefined && agent.auth.state().status === 'signed_in';
-        if (signedOut) agent.auth?.expire(); else if (consentDue) agent.auth?.needConsent(); else showState(state, 'error');
-        if (state.action === 'retry') { retry.textContent = error.code === 'STREAM_DROPPED' ? 'Retry' : 'Try again'; retry.hidden = false; }
+        const card = signedOut || consentDue ? null : showState(state, 'error');
+        if (signedOut) agent.auth?.expire(); else if (consentDue) agent.auth?.needConsent();
+        const requestId = requestIdOf(error);
+        if (card && requestId) showRequestId(card, requestId);
+        const report = card?.querySelector<HTMLElement>("[data-action='report']");
+        if (report) report.dataset.href = reportUrl(error.code, requestId);
+        if (state.action === 'retry') offerRetry('Retry', card);
         const seconds = error.code === 'RATE_LIMITED' ? retryWait(error) : null;
         if (kept && seconds !== null && seconds > 0) startWait(seconds);
       }
@@ -794,6 +966,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     work = null;
     turnStarted = Date.now();
     answered = 0;
+    replies = 0;
+    heard = false;
     unchecked = 0;
     lastCheck = null;
     // A service that is waking says nothing for a while: say so, until anything arrives.
@@ -807,11 +981,11 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   send.addEventListener('click', () => { void submit(); });
   input.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit(); } });
   stop.addEventListener('click', () => { agent.stop(); if (!ask.hidden) { ask.querySelector<HTMLButtonElement>('[data-action="deny"]')?.click(); } });
-  retry.addEventListener('click', () => { retry.hidden = true; answered = 0; work = null; turnStarted = Date.now(); const running = agent.retry(); refresh(); void running.catch(() => undefined).then(() => { settle(); refresh(); }); });
+  retry.addEventListener('click', () => { retry.hidden = true; answered = 0; heard = false; work = null; turnStarted = Date.now(); const running = agent.retry(); refresh(); void running.catch(() => undefined).then(() => { settle(); refresh(); }); });
   fresh.addEventListener('click', () => { log.replaceChildren(); agent.newChat(); awake(); endWait(); pending = null; work = null; steps.clear(); streaming = null; writing = null; cost = 0; rounds = 0; priced = true; retry.hidden = true; refresh(); });
   // The reader's own edits change what the review card must say; look again when they return to the panel.
   // ---- the chat of one project put away, and another brought out ----
-  const reset = () => { awake(); endWait(); ended = null; pending = null; work = null; leaving = false; steps.clear(); streaming = null; writing = null; answered = 0; unchecked = 0; lastCheck = null; retry.hidden = true; ask.hidden = true; leave.hidden = true; leave.replaceChildren(); };
+  const reset = () => { awake(); endWait(); ended = null; pending = null; work = null; leaving = false; steps.clear(); streaming = null; writing = null; answered = 0; replies = 0; heard = false; unchecked = 0; lastCheck = null; retry.hidden = true; ask.hidden = true; leave.hidden = true; leave.replaceChildren(); };
   agent.attachPanel({
     take: () => { settle(); return { transcript: toNodes(log), meta: { rounds, cost, priced } }; },
     show: (view: PanelView) => {
@@ -823,7 +997,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       if (view.trimmed) { const first = make('p', 'pg-chat-note', KEEPING_TEXT.trimmed); first.dataset.transient = ''; log.prepend(first); }
       if (view.checkpointDropped) note(KEEPING_TEXT.checkpointDropped);
       if (view.notKept) { const lost = note(KEEPING_TEXT.notKept, 'error'); lost.dataset.keeping = 'not-kept'; lost.dataset.transient = ''; }
-      if (view.interrupted) { showState(KEEPING_TEXT.interrupted, 'error'); retry.textContent = 'Retry'; retry.hidden = false; }
+      if (view.interrupted) { replies = 1; offerRetry('Retry', showState(KEEPING_TEXT.interrupted, 'error')); }
       log.scrollTop = log.scrollHeight;
       refresh();
     },
@@ -849,10 +1023,12 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     }),
   });
   const offChange = agent.onChange(() => refresh());
+  // What the card lists may have changed by the agent's doing: draw it again.
+  const offCheckpoint = agent.onCheckpoint?.(() => { if (review.dataset.warned !== 'true') { shown = ''; refresh(); } });
   const onFocus = () => refresh();
   block.addEventListener('focusin', onFocus);
   block.addEventListener('pointerenter', onFocus);
   refresh();
 
-  return { destroy: () => { off(); offHandover(); offChange(); awake(); endWait(); watcher.disconnect(); follow?.disconnect(); fresh.remove(); account?.destroy(); block.remove(); } };
+  return { destroy: () => { off(); offHandover(); offChange(); offCheckpoint?.(); awake(); endWait(); watcher.disconnect(); follow?.disconnect(); fresh.remove(); account?.destroy(); block.remove(); } };
 }

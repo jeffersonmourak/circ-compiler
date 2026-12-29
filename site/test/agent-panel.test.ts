@@ -107,3 +107,21 @@ describe('the words around the transcript', () => {
     expect(describeSettled('reverted', 'The agent made changes.')).toBe('Reverted · made changes');
   });
 });
+
+describe('the rows of the Keep and Revert card', () => {
+  const file = (more: object) => ({ project: 'Adder', projectId: 'p1', path: 'main.circ', status: 'changed' as const, added: 0, removed: 0, ...more });
+  test('each status has its tag, and counts only the lines it can have', async () => {
+    const { describeFile } = await import('../src/scripts/agent/panel.ts');
+    expect(describeFile(file({ added: 12, removed: 4 }))).toEqual({ tag: 'edited', counts: '+12 −4' });
+    expect(describeFile(file({ status: 'new', added: 9 }))).toEqual({ tag: 'new', counts: '+9' });
+    expect(describeFile(file({ status: 'deleted', removed: 7 }))).toEqual({ tag: 'deleted', counts: '−7' });
+    expect(describeFile(file({ status: 'renamed', from: 'add.circ' }))).toEqual({ tag: 'was add.circ', counts: '' });
+    expect(describeFile(file({ status: 'renamed', from: 'add.circ', added: 2, removed: 1 }))).toEqual({ tag: 'was add.circ', counts: '+2 −1' });
+  });
+  test('faces, memory images and what is open are listed beside the files', async () => {
+    const { describeAlso } = await import('../src/scripts/agent/panel.ts');
+    const named = (name: string) => ({ project: 'Adder', projectId: 'p1', file: `${name}.circ`, name });
+    expect(describeAlso({ files: [], faces: [named('full_adder')], preloads: [named('boot')] }, { projectSwitched: false, entryChanged: true })).toEqual(['Face of full_adder', 'Memory image of boot', 'The open file']);
+    expect(describeAlso({ files: [], faces: [], preloads: [] })).toEqual([]);
+  });
+});

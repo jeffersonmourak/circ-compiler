@@ -14,8 +14,6 @@ export const ACCOUNT_TEXT = {
   again: { title: 'Sign in again to continue', body: 'Your session ended. This chat and your message are kept in this tab.' },
   sent: 'Your messages and the files the agent reads are sent to Anthropic, the model provider.',
   kept: `circ’s server keeps your email, your sign-in id and usage counts. It stores no prompts, replies or project source. Its backups reach back about ${BACKUP_DAYS} days.`,
-  outside: 'Rather use your own agent?',
-  outsideLink: 'Connect an outside agent',
   consent: { title: 'Before you start', again: 'The privacy policy changed', cancelBefore: 'Cancel', sentTitle: 'Sent to the model provider', keptTitle: 'Kept by circ', agree: 'I agree to the Terms and the Privacy policy', agreeHint: 'Needed to use the agent.', start: 'Start', cancel: 'Cancel and sign out' },
   account: { signOut: 'Sign out' },
   legal: { terms: 'Terms of use', privacy: 'Privacy policy', version: (version: string) => `version ${version}` },
@@ -40,7 +38,7 @@ export const ACCOUNT_TEXT = {
     /** `until` is the day the month's allowance starts again, or null when the page does not know it. */
     kept: (until: string | null, suspended = false): string[] => [
       ...(suspended ? [SUSPENDED_TEXT.kept] : []),
-      `What you used this month and today, as three numbers under a keyed hash, with no email, name or id${until ? `, until ${until}` : ', until the monthly allowance renews'}. If you sign up again before then, the new account starts from them.`,
+      `What you used this month and today, as three numbers under a keyed hash, with no email, name or id. They are kept until ${until ?? 'the monthly allowance renews'}; if you sign up again before then, the new account starts from them.`,
       'Totals across all accounts. They name nobody.',
       `Backups of the database made before now, for about ${BACKUP_DAYS} days. After that the account cannot be restored from them.`,
       'Analytics events already sent to PostHog. They hold counts and outcomes only, never the text of a message, under a name that can no longer be traced to you once the account and its backups are gone.',
@@ -52,7 +50,7 @@ export const ACCOUNT_TEXT = {
     cancel: 'Keep my account',
     deleted: 'Your account was deleted.',
   },
-  /** While the page asks the service who is signed in. Nothing can be sent until it answers. `line` is for the panel, which shows no card in this state and does not use it yet. */
+  /** While the page asks the service who is signed in. Nothing can be sent until it answers. `line` is what the panel says in place of the sign-in card. */
   checking: { line: 'Checking whether you are signed in…', placeholder: 'Checking sign-in…', foot: 'checking sign-in' },
   /** Why a sign-in did not happen: one line for each reason the service or the page gives. */
   reasons: {
@@ -78,11 +76,15 @@ export const ACCOUNT_TEXT = {
 export const PROVIDER_NAME: Record<AuthProvider, string> = { github: 'GitHub', google: 'Google' };
 
 /** What the composer and the footer say while the reader may not send. Null when they may. */
-/** "27 left today", and when none is left, when the count starts again. */
+/** Below this many messages left today, the footer warns and says when the count starts again. */
+export const LOW_LEFT = 5;
+export const isLow = (usage: AuthUsage): boolean => usage.today.left < LOW_LEFT;
+
+/** "27 left today", and once few are left, when the count starts again. */
 export function describeLeft(usage: AuthUsage, now: number): string {
   const resets = Date.parse(usage.today.resetsAt);
-  if (usage.today.left > 0 || !Number.isFinite(resets) || resets <= now) return `${usage.today.left} left today`;
-  return `0 left today · resets in ${describeWait(resets - now)}`;
+  if (!isLow(usage) || !Number.isFinite(resets) || resets <= now) return `${usage.today.left} left today`;
+  return `${usage.today.left} left today · resets in ${describeWait(resets - now)}`;
 }
 
 /** The two lines of the account page: today's messages and the month's allowance. */
@@ -93,7 +95,7 @@ export function describeUsage(usage: AuthUsage, now: number): { today: string; m
   return {
     today: `${usage.today.left} of ${usage.today.limit} messages left${Number.isFinite(day) && day > now ? ` · resets in ${describeWait(day - now)}` : ''}`,
     // Anything used shows as at least 1%, and only an allowance used up shows as 100%.
-    month: `${usage.month.used > 0 && share === 0 ? 1 : usage.month.used < 1 && share === 100 ? 99 : share}% of the monthly allowance used${Number.isFinite(month) ? ` · resets on ${describeDay(month)}` : ''}`,
+    month: `${usage.month.used > 0 && share === 0 ? 1 : usage.month.used < 1 && share === 100 ? 99 : share}% used this month${Number.isFinite(month) ? ` · resets on ${describeDay(month)}` : ''}`,
   };
 }
 
@@ -119,7 +121,7 @@ export interface AccountView {
 }
 
 /** `beforeLeave` is called just before a sign-in takes the reader off the page. */
-export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): void; showAccount(): void; onChange(): void; connectOutside: (() => void) | null; beforeLeave?: () => void; legal?: { terms: string; privacy: string } | null }): AccountView {
+export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): void; showAccount(): void; onChange(): void; beforeLeave?: () => void; legal?: { terms: string; privacy: string } | null }): AccountView {
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => { const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
   const button = (label: string, className = 'pg-btn'): HTMLButtonElement => { const node = make('button', className, label); node.type = 'button'; return node; };
   const gate = make('div', 'pg-chat-gate');
@@ -186,9 +188,11 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     const text = again ? ACCOUNT_TEXT.again : ACCOUNT_TEXT.signIn;
     const card = make('div', 'pg-chat-card pg-chat-signin');
     card.dataset.card = again ? 'sign-in-again' : 'sign-in';
-    card.append(make('strong', '', text.title), make('p', '', text.body), providers());
-    if (deleted) { const gone = make('p', '', ACCOUNT_TEXT.data.deleted); gone.setAttribute('role', 'status'); gone.dataset.notice = 'deleted'; card.append(gone); }
-    if (reason) { const sorry = make('p', 'pg-chat-signin-failed', ACCOUNT_TEXT.reasons[reason] ?? ACCOUNT_TEXT.failed); sorry.setAttribute('role', 'alert'); sorry.dataset.reason = reason; card.append(sorry); }
+    card.append(make('strong', '', text.title));
+    // What just happened comes first, above the way in.
+    if (deleted) { const gone = make('p', 'pg-chat-line', ACCOUNT_TEXT.data.deleted); gone.setAttribute('role', 'status'); gone.dataset.notice = 'deleted'; gone.dataset.tone = 'ok'; card.append(gone); }
+    if (reason) { const sorry = make('p', 'pg-chat-line pg-chat-signin-failed', ACCOUNT_TEXT.reasons[reason] ?? ACCOUNT_TEXT.failed); sorry.setAttribute('role', 'alert'); sorry.dataset.reason = reason; sorry.dataset.tone = 'warn'; card.append(sorry); }
+    card.append(make('p', '', text.body), providers());
     if (!again) card.append(make('p', '', ACCOUNT_TEXT.signIn.terms));
     return card;
   }
@@ -199,19 +203,17 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
       gate.append(...terms({ before: picked }));
     } else if (state.status === 'signed_out') {
       const about = make('div', 'pg-chat-about');
-      const outside = make('p', '', `${ACCOUNT_TEXT.outside} `);
-      if (hooks.connectOutside) {
-        const link = button(ACCOUNT_TEXT.outsideLink, 'pg-chat-link');
-        link.addEventListener('click', hooks.connectOutside);
-        outside.append(link, doc.createTextNode('.'));
-      }
       about.append(make('p', '', ACCOUNT_TEXT.sent), make('p', '', ACCOUNT_TEXT.kept));
-      if (hooks.connectOutside) about.append(outside);
       gate.append(signInCard(false, state.reason, state.deleted === true), about);
     } else if (state.status === 'expired') {
       gate.append(signInCard(true));
     } else if (state.status === 'consent') {
       gate.append(...terms({ again: state.problem }));
+    } else if (state.status === 'checking') {
+      const line = make('p', 'pg-chat-checking', ACCOUNT_TEXT.checking.line);
+      line.setAttribute('role', 'status');
+      line.dataset.state = 'checking';
+      gate.append(line);
     }
   }
 
@@ -315,14 +317,20 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
     no.addEventListener('click', () => { confirming = false; redraw(); });
     const row = make('div', 'pg-chat-row');
     row.append(no, yes);
-    section.append(make('h4', 'pg-side-title', text.confirmTitle), make('strong', '', text.removedTitle), list(text.removed, 'removed'), make('strong', '', text.keptTitle), list(text.kept(until, suspended), 'kept'), make('p', '', text.final), row);
+    // The last word and the two answers stay in view under the lists, however long those are.
+    const foot = make('div', 'pg-chat-confirm-foot');
+    const final = make('p', 'pg-chat-line', text.final);
+    final.dataset.tone = 'danger';
+    foot.append(final, row);
+    section.append(make('h4', 'pg-chat-confirm-title', text.confirmTitle), make('strong', '', text.removedTitle), list(text.removed, 'removed'), make('strong', '', text.keptTitle), list(text.kept(until, suspended), 'kept'), foot);
     return section;
   }
 
   function problemLine(problem: AuthProblem): HTMLElement {
-    const line = make('p', 'pg-chat-signin-failed', ACCOUNT_TEXT.problems[problem]);
+    const line = make('p', 'pg-chat-line pg-chat-signin-failed', ACCOUNT_TEXT.problems[problem]);
     line.setAttribute('role', 'alert');
     line.dataset.problem = problem;
+    line.dataset.tone = 'danger';
     return line;
   }
 
@@ -344,22 +352,36 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
       for (const [name, value, key] of [['Today', lines.today, 'today'], ['This month', lines.month, 'month']] as const) {
         const told = make('dd', '', value);
         told.dataset.usage = key;
+        // The same number as a bar: the part used, of the day's messages or of the month's allowance.
+        const used = key === 'today' ? (usage.today.limit > 0 ? 1 - usage.today.left / usage.today.limit : 1) : usage.month.used;
+        const meter = make('span', 'pg-chat-meter');
+        meter.setAttribute('aria-hidden', 'true');
+        meter.style.setProperty('--used', `${Math.round(Math.min(1, Math.max(0, used)) * 100)}%`);
+        if (key === 'today' && isLow(usage)) told.dataset.low = '';
+        told.append(meter);
         facts.append(make('dt', '', name), told);
       }
     }
     account.append(make('h4', 'pg-side-title', 'Account'), who, facts);
     if (state.suspended) {
-      const notice = make('p', '', `${SUSPENDED_TEXT.title} ${SUSPENDED_TEXT.what} ${SUSPENDED_TEXT.still} ${SUSPENDED_TEXT.appeal}`);
+      // The same words as before, as a notice: its title, what it means, then what is still open and where to write.
+      const notice = make('p', 'pg-chat-notice');
+      notice.setAttribute('role', 'alert');
+      notice.append(make('strong', '', SUSPENDED_TEXT.title), doc.createTextNode(` ${SUSPENDED_TEXT.what} `), make('span', '', SUSPENDED_TEXT.still), doc.createTextNode(' '), make('span', '', SUSPENDED_TEXT.appeal));
       notice.dataset.notice = 'suspended';
       account.append(notice);
     }
     const privacy = make('section', 'pg-chat-section');
+    account.dataset.section = 'account';
+    privacy.dataset.section = 'privacy';
     privacy.append(make('h4', 'pg-side-title', 'Privacy'), make('p', '', ACCOUNT_TEXT.kept), make('p', '', ACCOUNT_TEXT.analytics));
     const legal = legalLine();
     if (legal) privacy.append(legal);
     if (state.problem === 'sign_out' || state.problem === 'consent') privacy.append(problemLine(state.problem));
     const monthEnd = usage ? Date.parse(usage.month.resetsAt) : Number.NaN;
-    page.append(account, privacy, dataSection(Number.isFinite(monthEnd) ? describeDay(monthEnd) : null, state.problem, state.suspended === true));
+    const data = dataSection(Number.isFinite(monthEnd) ? describeDay(monthEnd) : null, state.problem, state.suspended === true);
+    // The question about deleting takes the whole tab: nothing else competes with what it lists.
+    if (confirming) { page.dataset.confirm = 'delete'; page.append(data); } else { delete page.dataset.confirm; page.append(account, privacy, data); }
     if (auth.standIn) page.append(make('p', 'pg-chat-standin', auth.standIn));
   }
 
@@ -375,7 +397,7 @@ export function mountAccount(doc: Document, auth: Auth, hooks: { showChat(): voi
       drawn = key;
       drawGate(state);
       drawPage(state);
-      gate.hidden = !(state.status === 'signed_out' || state.status === 'expired' || state.status === 'consent');
+      gate.hidden = !(state.status === 'signed_out' || state.status === 'expired' || state.status === 'consent' || state.status === 'checking');
       tab.hidden = state.status !== 'signed_in';
     }
     return describeLock(state);
