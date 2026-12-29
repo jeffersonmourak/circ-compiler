@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "room": {
+      "type": "http",
+      "url": "https://bridge.jeffersonmourak.com/mcp",
+      "headers": { "Authorization": "Bearer ${ROOM_BRIDGE_TOKEN}" }
+    }
+  }
+}
