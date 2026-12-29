@@ -208,6 +208,8 @@ const STYLE = `
 .pg-chat-state .pg-btn + .pg-btn { margin-left: 6px; }
 .pg-chat .pg-chat-state .pg-chat-costs { display: block; margin: 8px 0 0 -25px; font-size: 12px; color: var(--chat-ink2); }
 .pg-chat-state .pg-chat-costs::before { content: none; }
+.pg-chat .pg-chat-state .pg-chat-break { display: block; height: 0; margin: 0; }
+.pg-chat-state .pg-chat-break::before { content: none; }
 .pg-chat-state:is([data-state='VERSION_MISMATCH'], [data-state='UPSTREAM_UNAVAILABLE']) { border-color: var(--chat-warn); }
 .pg-chat-state:is([data-state='VERSION_MISMATCH'], [data-state='UPSTREAM_UNAVAILABLE'])::before { color: var(--chat-warn); }
 .pg-chat-state[data-state='VERSION_MISMATCH'] { --chat-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 12a8 8 0 1 1-3-6.2'/%3E%3Cpath d='M20 4v5h-5'/%3E%3C/svg%3E"); }
@@ -654,6 +656,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     waitTimer = setInterval(() => { wait = Math.max(0, wait - 1); labelSend(sendAgainIn(wait), true); if (wait === 0 && waitTimer !== null) { clearInterval(waitTimer); waitTimer = null; } refresh(); }, 1000);
   };
   /** A state of the panel: a title, what it means, and at most one thing to do about it. */
+  /** A card's first line runs on from its title, so a button after a one-line card would sit in the text. This starts a new line. Shown and not stored. */
+  const lineBreak = () => { const gap = make('span', 'pg-chat-break'); gap.dataset.transient = ''; return gap; };
   const showState = (state: PanelState, kind: 'info' | 'error'): HTMLElement => {
     const node = make('div', 'pg-chat-note pg-chat-state');
     node.dataset.kind = kind;
@@ -672,7 +676,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       const again = button('Reload', 'pg-btn pg-btn-primary');
       again.dataset.action = 'reload';
       again.addEventListener('click', () => doc.defaultView?.location.reload());
-      node.append(again);
+      node.append(lineBreak(), again);
     }
     if (state.report) {
       const report = button('Report a problem');
@@ -688,7 +692,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   const offerRetry = (label: string, card: HTMLElement | null) => {
     retry.textContent = label;
     retry.hidden = false;
-    (card ?? controls).append(retry);
+    if (card) card.append(lineBreak(), retry); else controls.append(retry);
   };
   /** The id of a refused call, small, with a way to copy it. Shown and not stored. */
   const showRequestId = (card: HTMLElement, id: string) => {
