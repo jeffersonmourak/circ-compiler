@@ -6,7 +6,7 @@
 // (the call fails, or the reader stops it) the new chat starts all the same,
 // and every earlier chat stays readable in `closed`.
 import { seedText } from './handover.ts';
-import { AgentChat, type EndReason, type LoopDeps, type LoopEvent, type LoopOptions } from './loop.ts';
+import { AgentChat, untouchedNote, type EndReason, type LoopDeps, type LoopEvent, type LoopOptions } from './loop.ts';
 import type { TurnMessage } from './turn-protocol.ts';
 
 /** A chat was closed and a new one took its place. `note` is null when none
@@ -50,14 +50,19 @@ export class AgentSession {
     this.lastEnd = null;
     // The chat closed on an answer: this message opens the next one.
     if (this.options.handover && this.chat.full) await this.handOver(signal, false);
-    let reason = await this.chat.send(text, signal);
+    let reason = await this.chat.send(text, signal, { note: await this.pageNote() });
     // The chat closed in the middle of this request: it goes on in the next
     // one, once. A request too large for a whole chat ends as full.
     if (this.options.handover && reason === 'chat_full') {
       await this.handOver(signal, true);
-      reason = signal.aborted ? 'stopped' : await this.chat.send(text, signal, { carried: true });
+      reason = signal.aborted ? 'stopped' : await this.chat.send(text, signal, { carried: true, note: await this.pageNote() });
     }
     return this.finish(reason);
+  }
+
+  /** What the page tells the model about the open project ahead of a message: today, only that it is untouched. */
+  private async pageNote(): Promise<string | null> {
+    try { const open = await this.chatDeps.project?.(); return open?.untouched ? untouchedNote(open.name) : null; } catch { return null; }
   }
 
   async retry(signal: AbortSignal): Promise<EndReason> {

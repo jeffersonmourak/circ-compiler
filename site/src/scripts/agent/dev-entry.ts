@@ -7,11 +7,12 @@ import type { PlaygroundPageApi } from '../playground-contract.ts';
 import { ChatStore, indexedDbBackend, memoryBackend, resumable, type StoredChat, type TranscriptNode } from './chat-store.ts';
 import { CheckpointLog, type CheckpointDetails, type CheckpointSummary, type Checkpointed } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
-import type { EndReason, LoopEvent, ToolOutcome } from './loop.ts';
+import type { EndReason, LoopEvent, OpenProject, ToolOutcome } from './loop.ts';
 import { AgentSession, type Handover } from './session.ts';
 import { pinnedDescriptors } from './model-tools.ts';
 import { describeResult, lineDelta, touchedFiles } from './steps.ts';
 import { uniqueName } from '../../utils/playground-store.ts';
+import { openProject } from './open-project.ts';
 import { browserLocks, chatLockName, type Held, type TabLocks } from './tab-lock.ts';
 import type { Auth } from './auth.ts';
 import { watchUsage } from './usage-watch.ts';
@@ -139,6 +140,8 @@ export interface DevAgent {
   on(listener: (event: LoopEvent) => void): () => void;
   /** Replace how the reader is asked. The default is the browser's own dialog. */
   confirmWith(ask: (confirmation: Confirmation) => Promise<boolean>): void;
+  /** The open project, and whether it is untouched. Null when the page cannot say. */
+  project(): Promise<OpenProject | null>;
 }
 
 /** The assertion on a project the agent just made: it has no stored chat, because its id is new. */
@@ -279,6 +282,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
       const stays = status.ok ? (status.data as { project?: { name?: string } }).project?.name : undefined;
       return ask({ ...confirmation, finalName: uniqueName(confirmation.name, host.read().scratch.map((project) => project.name)), ...(stays ? { stays } : {}) });
     },
+    project: () => openProject(page),
     emit: (given: LoopEvent) => {
       let event = given;
       if (event.type === 'tool' && event.state === 'done' && lastResult) event = { ...event, result: lastResult };
@@ -507,6 +511,7 @@ export function installAgent(options: { url: string; host: AgentHost; page: Play
     events,
     on: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     confirmWith: (next) => { ask = next; },
+    project: () => openProject(page).catch(() => null),
   };
   if (options.expose !== false) (window as unknown as { __circAgent?: DevAgent }).__circAgent = agent;
   // The count is the service's: it is asked for again as each message ends.

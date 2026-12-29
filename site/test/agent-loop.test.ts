@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import { toolDescriptors } from '../src/scripts/agent-tools/catalogue.ts';
 import { CheckpointLog, type Checkpointed } from '../src/scripts/agent/checkpoint.ts';
 import type { Confirmation } from '../src/scripts/agent/confirm.ts';
-import { AgentChat, FILLED_ARGUMENTS, type LoopEvent, type ToolOutcome, DECLINED } from '../src/scripts/agent/loop.ts';
+import { AgentChat, FILLED_ARGUMENTS, type LoopEvent, type OpenProject, type ToolOutcome, DECLINED, PAGE_NOTE, USE_OPEN_PROJECT, untouchedNote } from '../src/scripts/agent/loop.ts';
 import { isHostFilled, pinnedDescriptors } from '../src/scripts/agent/model-tools.ts';
 import { AgentSession, type Handover } from '../src/scripts/agent/session.ts';
 import { seedText } from '../src/scripts/agent/handover.ts';
@@ -59,7 +59,7 @@ function world(options: { session?: boolean; onCall?: (name: string) => void; hu
   return { log, state, callTool, edit: (text: string) => { (state.scratch[0] as { source: string }).source += text; } };
 }
 
-function chat(replies: Reply[], page = world(), extra: { confirm?: (c: Confirmation) => Promise<boolean>; stop?: AbortController } = {}) {
+function chat(replies: Reply[], page = world(), extra: { confirm?: (c: Confirmation) => Promise<boolean>; stop?: AbortController; project?: OpenProject } = {}) {
   const requests: TurnRequest[] = [];
   const events: LoopEvent[] = [];
   const asked: Confirmation[] = [];
@@ -75,7 +75,7 @@ function chat(replies: Reply[], page = world(), extra: { confirm?: (c: Confirmat
     for (const block of reply.content) if (block.type === 'text') yield { event: 'text', data: { text: block.text as string } };
     yield { event: 'message', data: { message: { role: 'assistant', content: reply.content }, stopReason: reply.stopReason ?? 'end_turn', usage: reply.usage ?? usage, model: 'm', costUsd: 0.001 } };
   };
-  const agent = new AgentChat({ callTool: page.callTool, turn, tools: pinned, checkpoint, confirm: extra.confirm ?? (async (c) => { asked.push(c); return true; }), emit: (event) => events.push(event) });
+  const agent = new AgentChat({ callTool: page.callTool, turn, tools: pinned, checkpoint, confirm: extra.confirm ?? (async (c) => { asked.push(c); return true; }), ...(extra.project ? { project: async () => extra.project! } : {}), emit: (event) => events.push(event) });
   const stop = extra.stop ?? new AbortController();
   return { agent, requests, events, asked, checkpoint, page, stop, send: (text: string) => agent.send(text, stop.signal) };
 }
@@ -248,15 +248,62 @@ describe('what the reader is asked', () => {
     expect(t.page.log.map((call) => call.name)).toContain('circ_update_project');
   });
 
-  test('a no to a new project tells the model the reader chose the open project', async () => {
-    const make = use(['t1', 'circ_create_project', { name: 'Counter', files: [{ name: 'main.circ', body: 'input a\n' }] }]);
-    const t = chat([make, say('Working here instead.')], world(), { confirm: async () => false });
+  const make = use(['t1', 'circ_create_project', { name: 'Counter', files: [{ name: 'main.circ', body: 'input a\n' }] }]);
+
+  test('"Use this project" is an answer, not a refusal: the result is no error and says the reader chose and approves', async () => {
+    const t = chat([make, say('Built it here.')], world(), { confirm: async () => false, project: { name: 'Adder', untouched: false } });
     await t.send('Build a counter.');
     expect(t.page.log).toEqual([]);
     const [result] = resultsOf(t.requests[1]);
-    expect((result as { content: { error: { code: string; message: string } } }).content.error).toMatchObject({ code: 'DECLINED_BY_READER', message: DECLINED.create_project });
-    expect(DECLINED.create_project).toContain('use the open project');
-    expect(DECLINED.create_project).not.toBe(DECLINED.delete_files);
+    expect(result.is_error).toBeUndefined();
+    expect(result.content).toEqual({ ok: true, data: { created: false, openProject: 'Adder', note: USE_OPEN_PROJECT.chosen('Adder') } });
+    expect(JSON.stringify(result)).not.toMatch(/declin|refus|said no|DECLINED/i);
+    expect(USE_OPEN_PROJECT.chosen('Adder')).toContain('answered: use the open project “Adder”');
+    expect(USE_OPEN_PROJECT.chosen('Adder')).toContain('approves changing that project\'s files for this request');
+    expect(USE_OPEN_PROJECT.chosen('Adder')).toContain('in this same reply');
+    expect(USE_OPEN_PROJECT.chosen('Adder')).toContain('can revert');
+    expect(USE_OPEN_PROJECT.chosen('Adder')).toContain('add the new circuit in new files where that serves the request, and replace an existing file only when the request needs it');
+    expect(USE_OPEN_PROJECT.chosen('Adder')).toContain('which files you added and which, if any, you replaced');
+    expect(USE_OPEN_PROJECT.untouched('Untitled')).toContain('replace the starting file');
+    expect(t.events).toContainEqual({ type: 'tool', id: 't1', name: 'circ_create_project', state: 'here' });
+  });
+
+  test('in an untouched project a new project is not asked about: the model is sent to build in place', async () => {
+    const asked: Confirmation[] = [];
+    const t = chat([make, say('Built it here.')], world(), { confirm: async (c) => { asked.push(c); return true; }, project: { name: 'Untitled', untouched: true } });
+    await t.send('Build a counter.');
+    expect(asked).toEqual([]);
+    expect(t.page.log).toEqual([]);
+    const [result] = resultsOf(t.requests[1]);
+    expect(result.is_error).toBeUndefined();
+    expect(result.content).toEqual({ ok: true, data: { created: false, openProject: 'Untitled', note: USE_OPEN_PROJECT.untouched('Untitled') } });
+    expect(USE_OPEN_PROJECT.untouched('Untitled')).toContain('the reader was not asked');
+    expect(t.events).toContainEqual({ type: 'tool', id: 't1', name: 'circ_create_project', state: 'here' });
+  });
+
+  test('a project with the reader\'s work is still asked about, and a yes creates it', async () => {
+    const t = chat([make, say('Made it.')], world(), { project: { name: 'Adder', untouched: false } });
+    await t.send('Build a counter.');
+    expect(t.asked).toEqual([{ kind: 'create_project', name: 'Counter', files: ['main.circ'] }]);
+    expect(t.page.log.map((call) => call.name)).toContain('circ_create_project');
+  });
+
+  test('with no word from the page about the project, it is asked about', async () => {
+    const t = chat([make, say('Made it.')]);
+    await t.send('Build a counter.');
+    expect(t.asked).toHaveLength(1);
+  });
+
+  test('a note from the page goes ahead of the reader\'s text, and is taken back with it', async () => {
+    const t = chat([say('ok')]);
+    const note = untouchedNote('Untitled');
+    expect(note.startsWith(PAGE_NOTE)).toBe(true);
+    await t.agent.send('Build a counter.', t.stop.signal, { note });
+    expect(t.requests[0].messages[0].content).toEqual([{ type: 'text', text: note }, { type: 'text', text: 'Build a counter.' }]);
+    const blocked = chat([{ error: { code: 'DAILY_LIMIT', message: 'x', retryable: false } }]);
+    await blocked.agent.send('Build a counter.', blocked.stop.signal, { note });
+    expect(blocked.agent.withdraw()).toBe(true);
+    expect(blocked.agent.messages).toEqual([]);
   });
 
   test('on a no the tool does not run and the model is told not to try another way', async () => {
@@ -498,6 +545,33 @@ describe('failure', () => {
     expect(t.agent.messages).toHaveLength(1);
   });
 
+});
+
+describe('what the page says about the open project', () => {
+  const run = async (project: OpenProject | null) => {
+    const page = world();
+    const requests: TurnRequest[] = [];
+    const turn = async function* (request: TurnRequest): AsyncIterable<TurnEvent> {
+      requests.push(JSON.parse(JSON.stringify(request)));
+      yield { event: 'message', data: { message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, stopReason: 'end_turn', usage, model: 'm', costUsd: 0.001 } };
+    };
+    const session = new AgentSession({ callTool: page.callTool, turn, tools: pinned, checkpoint: new CheckpointLog(() => page.state), confirm: async () => true, project: async () => project });
+    await session.send('Build a counter.', new AbortController().signal);
+    return requests[0].messages[0].content;
+  };
+
+  test('an untouched project is said ahead of the message, in a note the request check accepts', async () => {
+    const content = await run({ name: 'Untitled', untouched: true });
+    expect(content).toEqual([{ type: 'text', text: untouchedNote('Untitled') }, { type: 'text', text: 'Build a counter.' }]);
+    expect(validateTurnRequest({ apiVersion: 1, messages: [{ role: 'user', content }] }, names).ok).toBe(true);
+    expect(untouchedNote('Untitled')).toContain('new and untouched');
+    expect(untouchedNote('Untitled')).toContain('Do not create a project and do not ask where to build.');
+  });
+
+  test('a project with work in it, or one the page cannot describe, adds nothing', async () => {
+    expect(await run({ name: 'Adder', untouched: false })).toEqual([{ type: 'text', text: 'Build a counter.' }]);
+    expect(await run(null)).toEqual([{ type: 'text', text: 'Build a counter.' }]);
+  });
 });
 
 describe('a chat that reaches its limit hands over to a new one', () => {
