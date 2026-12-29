@@ -9,13 +9,13 @@
 // are CSS masks, so the transcript stays text and is stored as before.
 import { describeLeft, isLow, mountAccount, type AccountView } from './account.ts';
 import { drawMarkdown, parseMarkdown } from './markdown.ts';
-import type { CheckpointSummary } from './checkpoint.ts';
+import type { ChangeList, CheckpointDetails, CheckpointSummary, FileChange } from './checkpoint.ts';
 import type { Confirmation } from './confirm.ts';
 import type { TranscriptNode } from './chat-store.ts';
 import type { DevAgent, HandoverEvent, PanelView } from './dev-entry.ts';
 import { COMPILE_AFTER, type EndReason, type LoopEvent } from './loop.ts';
 import { describeCheck, describeWork } from './steps.ts';
-import { COLD_START, REPORT_URL, REQUEST_ID_TEXT, describeError, describeRoundCap, describeStopped, isBlock, requestIdOf, retryWait, sendAgainIn, type PanelState, type Standing } from './states.ts';
+import { COLD_START, REQUEST_ID_TEXT, describeError, describeRoundCap, describeStopped, isBlock, reportUrl, requestIdOf, retryWait, sendAgainIn, type PanelState, type Standing } from './states.ts';
 
 const STYLE = `
 .pg-chat { --chat-ink2: color-mix(in srgb, var(--fg) 80%, var(--bg)); --chat-line: color-mix(in srgb, var(--fg) 34%, var(--bg)); --chat-warn: #8e4a0e;
@@ -236,6 +236,22 @@ const STYLE = `
 .pg-chat .pg-chat-card p { margin: 0; color: var(--chat-ink2); font-size: 12px; }
 .pg-chat-card strong { font-weight: 600; font-size: 12.5px; overflow-wrap: anywhere; }
 .pg-chat-card[data-card='review'][data-warned='true'] { border-color: var(--chat-warn); }
+.pg-chat .pg-chat-card[data-card='review'] [data-action='revert-anyway'] { border-color: var(--danger); color: var(--danger); }
+.pg-chat-card :is(.pg-chat-files, .pg-chat-alsos) { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.pg-chat-card .pg-chat-files { max-height: 190px; overflow-y: auto; border: 1px solid color-mix(in srgb, var(--fg) 14%, var(--bg)); border-radius: 6px; }
+.pg-chat-file { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; }
+.pg-chat-file + :is(.pg-chat-file, .pg-chat-more) { border-top: 1px solid color-mix(in srgb, var(--fg) 14%, var(--bg)); }
+.pg-chat-file code { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font: 12px/1.5 var(--font-mono-strict); }
+.pg-chat-tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid var(--chat-line); border-radius: 999px; color: var(--chat-ink2); font-size: 10.5px; line-height: 16px; }
+.pg-chat-file[data-status='new'] .pg-chat-tag { border-color: var(--accent); color: var(--accent); }
+.pg-chat-file[data-status='deleted'] .pg-chat-tag { border-color: var(--danger); color: var(--danger); }
+.pg-chat-file[data-status='deleted'] code { text-decoration: line-through; }
+.pg-chat-lines { display: flex; gap: 6px; flex: none; margin-left: auto; font: 11px/1.5 var(--font-mono-strict); font-variant-numeric: tabular-nums; }
+.pg-chat-lines [data-sign='added'] { color: var(--accent); }
+.pg-chat-lines [data-sign='removed'] { color: var(--danger); }
+.pg-chat-more { padding: 4px 8px; color: var(--chat-ink2); }
+.pg-chat .pg-chat-card .pg-chat-also { margin-top: 2px; color: var(--fg); font-weight: 600; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; }
+.pg-chat-alsos li { padding-left: 14px; color: var(--chat-ink2); background: linear-gradient(currentColor, currentColor) 3px 0.75em / 5px 1px no-repeat; }
 /* Deleting is the one answer that removes something: the card and its button say so in colour. */
 .pg-chat-card[data-card='ask'][data-kind='delete_files'] { border-color: var(--danger); }
 .pg-chat .pg-chat-card[data-kind='delete_files'] [data-action='allow'] { background: var(--danger); border-color: var(--danger); color: var(--bg); }
@@ -312,7 +328,32 @@ export const REVIEW_TEXT = {
   body: 'Revert restores the project as it was.',
   warnTitle: 'Revert your own edits too?',
   warnBody: 'You have edited the project since the agent started. Reverting puts everything back to how it was before the agent began, and your own edits since then are lost too.',
+  also: 'Also in this checkpoint',
+  yours: 'Your own edits, lost too',
 };
+
+/** How many files the card lists before it counts the rest. */
+export const REVIEW_FILES = 8;
+
+/** A file's row in the Keep and Revert card: its tag, and the lines it gained and lost. A renamed file says what it was called, and counts lines only if it was edited too. */
+export function describeFile(file: FileChange): { tag: string; counts: string } {
+  const plus = `+${file.added}`;
+  const minus = `−${file.removed}`;
+  if (file.status === 'new') return { tag: 'new', counts: plus };
+  if (file.status === 'deleted') return { tag: 'deleted', counts: minus };
+  if (file.status === 'renamed') return { tag: `was ${file.from ?? ''}`.trim(), counts: file.added + file.removed > 0 ? `${plus} ${minus}` : '' };
+  return { tag: 'edited', counts: `${plus} ${minus}` };
+}
+
+/** What a checkpoint holds beside files: chip faces, memory images, and which project and file are open. */
+export function describeAlso(changes: ChangeList, summary?: Pick<CheckpointSummary, 'projectSwitched' | 'entryChanged'>): string[] {
+  return [
+    ...changes.faces.map((face) => `Face of ${face.name}`),
+    ...changes.preloads.map((image) => `Memory image of ${image.name}`),
+    ...(summary?.projectSwitched ? ['The open project'] : []),
+    ...(summary?.entryChanged ? ['The open file'] : []),
+  ];
+}
 
 /** What the panel says about where a chat is kept and who holds it. */
 export const KEEPING_TEXT = {
@@ -587,6 +628,10 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   };
   // What the current message has come to, for the words of a turn that ends short.
   let answered = 0;
+  /** Calls of the reader's last message that were answered, across every Retry of it: what decides whether the service counted the message. */
+  let replies = 0;
+  /** The call now running has begun to answer. */
+  let heard = false;
   let unchecked = 0;
   let lastCheck: Standing['check'] = null;
   /** The reader's message of the current turn: its text and its place in the transcript. */
@@ -632,7 +677,9 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     if (state.report) {
       const report = button('Report a problem');
       report.dataset.action = 'report';
-      report.addEventListener('click', () => doc.defaultView?.open(REPORT_URL, '_blank', 'noopener'));
+      // The address carries the error's code and, once known, the request id; nothing else.
+      report.dataset.href = reportUrl(state.key, null);
+      report.addEventListener('click', () => doc.defaultView?.open(report.dataset.href, '_blank', 'noopener'));
       node.append(report);
     }
     return add(node);
@@ -699,14 +746,50 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     add(line);
   }
 
+  /** The files of a change, each with its tag and lines, then what else the checkpoint holds. */
+  function listChanges(changes: ChangeList, summary?: CheckpointSummary, heading?: string): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    const many = new Set(changes.files.map((file) => file.projectId)).size > 1;
+    if (heading && (changes.files.length > 0 || describeAlso(changes).length > 0)) out.push(make('p', 'pg-chat-also', heading));
+    if (changes.files.length > 0) {
+      const files = make('ul', 'pg-chat-files');
+      for (const file of changes.files.slice(0, REVIEW_FILES)) {
+        const { tag, counts } = describeFile(file);
+        const row = make('li', 'pg-chat-file');
+        row.dataset.status = file.status;
+        const name = make('code', '', many ? `${file.project} / ${file.path}` : file.path);
+        name.title = `${file.project} / ${file.path}`;
+        row.append(name, make('span', 'pg-chat-tag', tag));
+        if (counts) {
+          const lines = make('span', 'pg-chat-lines');
+          for (const part of counts.split(' ')) { const count = make('span', '', part); count.dataset.sign = part.startsWith('+') ? 'added' : 'removed'; lines.append(count); }
+          row.append(lines);
+        }
+        files.append(row);
+      }
+      if (changes.files.length > REVIEW_FILES) { const rest = changes.files.length - REVIEW_FILES; files.append(make('li', 'pg-chat-more', `and ${rest} more file${rest === 1 ? '' : 's'}`)); }
+      out.push(files);
+    }
+    const also = describeAlso(changes, summary);
+    if (also.length > 0) {
+      if (!heading) out.push(make('p', 'pg-chat-also', REVIEW_TEXT.also));
+      const list = make('ul', 'pg-chat-alsos');
+      for (const item of also) list.append(make('li', '', item));
+      out.push(list);
+    }
+    return out;
+  }
+
   function renderReview(busy: boolean, checkpoint: ReturnType<DevAgent['state']>['checkpoint']): void {
     // Keep and Revert are offered once the agent has stopped: reverting under a running turn would race it.
     if (busy || !checkpoint.open || !checkpoint.summary) { review.hidden = true; review.replaceChildren(); delete review.dataset.warned; shown = ''; return; }
     if (!review.hidden && review.dataset.warned === 'true') return;
     // Drawn again only when what it says changes: a button replaced under the pointer loses its click.
     const text = describeChanges(checkpoint.summary);
-    if (!review.hidden && shown === text) return;
-    shown = text;
+    const details = agent.checkpointDetails?.() ?? null;
+    const key = `${text}\n${details ? JSON.stringify([details.files, details.faces, details.preloads]) : ''}`;
+    if (!review.hidden && shown === key) return;
+    shown = key;
     review.hidden = false;
     const keep = button('Keep', 'pg-btn pg-btn-primary');
     const revert = button('Revert');
@@ -714,7 +797,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     revert.dataset.action = 'revert';
     const row = make('div', 'pg-chat-row');
     row.append(keep, revert);
-    review.replaceChildren(make('strong', '', REVIEW_TEXT.title), make('p', '', `${text} ${REVIEW_TEXT.body}`), row);
+    review.replaceChildren(make('strong', '', REVIEW_TEXT.title), make('p', '', `${text} ${REVIEW_TEXT.body}`), ...(details ? listChanges(details, checkpoint.summary) : []), row);
     keep.addEventListener('click', () => { agent.keep(); settled('kept', text); refresh(); });
     revert.addEventListener('click', () => {
       const outcome = agent.revert();
@@ -722,13 +805,14 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       // The reader edited too. Nothing was undone; say what a revert costs, and ask.
       review.dataset.warned = 'true';
       shown = '';
+      const mine = agent.checkpointDetails?.()?.reader ?? null;
       const anyway = button('Revert anyway');
       const cancel = button('Cancel', 'pg-btn pg-btn-primary');
       anyway.dataset.action = 'revert-anyway';
       cancel.dataset.action = 'cancel-revert';
       const choices = make('div', 'pg-chat-row');
       choices.append(cancel, anyway);
-      review.replaceChildren(make('strong', '', REVIEW_TEXT.warnTitle), make('p', '', REVIEW_TEXT.warnBody), choices);
+      review.replaceChildren(make('strong', '', REVIEW_TEXT.warnTitle), make('p', '', REVIEW_TEXT.warnBody), ...(mine ? listChanges(mine, undefined, REVIEW_TEXT.yours) : []), choices);
       anyway.addEventListener('click', () => { const undone = agent.revert({ discardReaderChanges: true }); if (undone.reverted) settled('reverted', text); delete review.dataset.warned; refresh(); });
       cancel.addEventListener('click', () => { delete review.dataset.warned; review.hidden = true; refresh(); });
     });
@@ -737,6 +821,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   const off = agent.on((event: LoopEvent) => {
     awake();
     if (event.type === 'text') {
+      heard = true;
       if (!streaming) { streaming = make('p', 'pg-chat-msg'); streaming.dataset.from = 'agent'; add(streaming); }
       streaming.textContent += event.text;
       log.scrollTop = log.scrollHeight;
@@ -767,6 +852,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       streaming = null;
       rounds += 1;
       answered += 1;
+      replies += 1;
+      heard = false;
       if (event.costUsd === null) priced = false; else cost += event.costUsd;
     } else {
       streaming = null;
@@ -800,7 +887,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
         // A limit the service named no time for: the account's own times, if the page has them.
         const known = agent.auth?.usage() ?? null;
         const timed = error.resetsAt === undefined && known && (error.code === 'DAILY_LIMIT' || error.code === 'MONTHLY_CEILING') ? { ...error, resetsAt: error.code === 'DAILY_LIMIT' ? known.today.resetsAt : known.month.resetsAt } : error;
-        const state = describeError(timed, { kept, standing: standing(), now: Date.now(), begun: answered > 0 });
+        const state = describeError(timed, { kept, standing: standing(), now: Date.now(), first: replies === 0, output: heard });
         // With sign-in in force the card under the transcript says it, with the way back in.
         const signedOut = error.code === 'UNAUTHENTICATED' && agent.auth !== undefined && agent.auth.state().status === 'signed_in';
         // And an account on an earlier policy is shown the terms again, there too.
@@ -809,6 +896,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
         if (signedOut) agent.auth?.expire(); else if (consentDue) agent.auth?.needConsent();
         const requestId = requestIdOf(error);
         if (card && requestId) showRequestId(card, requestId);
+        const report = card?.querySelector<HTMLElement>("[data-action='report']");
+        if (report) report.dataset.href = reportUrl(error.code, requestId);
         if (state.action === 'retry') offerRetry('Retry', card);
         const seconds = error.code === 'RATE_LIMITED' ? retryWait(error) : null;
         if (kept && seconds !== null && seconds > 0) startWait(seconds);
@@ -877,6 +966,8 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     work = null;
     turnStarted = Date.now();
     answered = 0;
+    replies = 0;
+    heard = false;
     unchecked = 0;
     lastCheck = null;
     // A service that is waking says nothing for a while: say so, until anything arrives.
@@ -890,11 +981,11 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
   send.addEventListener('click', () => { void submit(); });
   input.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit(); } });
   stop.addEventListener('click', () => { agent.stop(); if (!ask.hidden) { ask.querySelector<HTMLButtonElement>('[data-action="deny"]')?.click(); } });
-  retry.addEventListener('click', () => { retry.hidden = true; answered = 0; work = null; turnStarted = Date.now(); const running = agent.retry(); refresh(); void running.catch(() => undefined).then(() => { settle(); refresh(); }); });
+  retry.addEventListener('click', () => { retry.hidden = true; answered = 0; heard = false; work = null; turnStarted = Date.now(); const running = agent.retry(); refresh(); void running.catch(() => undefined).then(() => { settle(); refresh(); }); });
   fresh.addEventListener('click', () => { log.replaceChildren(); agent.newChat(); awake(); endWait(); pending = null; work = null; steps.clear(); streaming = null; writing = null; cost = 0; rounds = 0; priced = true; retry.hidden = true; refresh(); });
   // The reader's own edits change what the review card must say; look again when they return to the panel.
   // ---- the chat of one project put away, and another brought out ----
-  const reset = () => { awake(); endWait(); ended = null; pending = null; work = null; leaving = false; steps.clear(); streaming = null; writing = null; answered = 0; unchecked = 0; lastCheck = null; retry.hidden = true; ask.hidden = true; leave.hidden = true; leave.replaceChildren(); };
+  const reset = () => { awake(); endWait(); ended = null; pending = null; work = null; leaving = false; steps.clear(); streaming = null; writing = null; answered = 0; replies = 0; heard = false; unchecked = 0; lastCheck = null; retry.hidden = true; ask.hidden = true; leave.hidden = true; leave.replaceChildren(); };
   agent.attachPanel({
     take: () => { settle(); return { transcript: toNodes(log), meta: { rounds, cost, priced } }; },
     show: (view: PanelView) => {
@@ -906,7 +997,7 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
       if (view.trimmed) { const first = make('p', 'pg-chat-note', KEEPING_TEXT.trimmed); first.dataset.transient = ''; log.prepend(first); }
       if (view.checkpointDropped) note(KEEPING_TEXT.checkpointDropped);
       if (view.notKept) { const lost = note(KEEPING_TEXT.notKept, 'error'); lost.dataset.keeping = 'not-kept'; lost.dataset.transient = ''; }
-      if (view.interrupted) offerRetry('Retry', showState(KEEPING_TEXT.interrupted, 'error'));
+      if (view.interrupted) { replies = 1; offerRetry('Retry', showState(KEEPING_TEXT.interrupted, 'error')); }
       log.scrollTop = log.scrollHeight;
       refresh();
     },
@@ -932,10 +1023,12 @@ export function mountPanel(root: HTMLElement, agent: DevAgent): { destroy(): voi
     }),
   });
   const offChange = agent.onChange(() => refresh());
+  // What the card lists may have changed by the agent's doing: draw it again.
+  const offCheckpoint = agent.onCheckpoint?.(() => { if (review.dataset.warned !== 'true') { shown = ''; refresh(); } });
   const onFocus = () => refresh();
   block.addEventListener('focusin', onFocus);
   block.addEventListener('pointerenter', onFocus);
   refresh();
 
-  return { destroy: () => { off(); offHandover(); offChange(); awake(); endWait(); watcher.disconnect(); follow?.disconnect(); fresh.remove(); account?.destroy(); block.remove(); } };
+  return { destroy: () => { off(); offHandover(); offChange(); offCheckpoint?.(); awake(); endWait(); watcher.disconnect(); follow?.disconnect(); fresh.remove(); account?.destroy(); block.remove(); } };
 }
